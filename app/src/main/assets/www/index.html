@@ -93,6 +93,9 @@
         <button class="mini-btn solid" id="memoAddPhoto">＋ 사진</button>
         <button class="mini-btn" id="memoAddNote">＋ 글상자</button>
         <button class="mini-btn" id="memoZoom" aria-pressed="false">확대</button>
+        <!-- v1.2.2 — 사진 배치 토글. 꺼짐이면 종이처럼 보기만 하고, 켜면 사진·글상자를 옮기고 크기를 바꾼다 -->
+        <button class="mini-btn memo-place-btn" id="memoPhotoMode" aria-pressed="false"
+          title="사진·글상자를 옮기고 크기를 바꿉니다" aria-label="사진 배치">🖼️ 사진 배치</button>
         <span class="memo-topbar-hint" id="memoCount"></span>
       </div>
 
@@ -121,9 +124,10 @@
         <button class="mini-btn" id="mmCrop" disabled>✂️ 자르기</button>
         <button class="mini-btn" id="mmFront" disabled>앞으로</button>
         <button class="mini-btn danger" id="mmDelete" disabled>삭제</button>
+        <button class="mini-btn solid" id="mmDone">완료</button>
       </div>
 
-      <div class="memo-hint" id="memoHint">사진을 끌면 이동 · 오른쪽 아래 모서리를 끌면 크기 조절 · 글상자는 글자를 살짝 그으면 이동, 톡 누르면 글자 고치기</div>
+      <div class="memo-hint" id="memoHint">종이처럼 보는 화면입니다 · 🖼️ 사진 배치를 켜면 옮기고 크기를 바꿉니다</div>
 
       <!-- 그 달 한 줄 메모 -->
       <div class="memo-line">

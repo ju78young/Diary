@@ -1237,3 +1237,18 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   font-size:6pt;color:#8A6A20;font-weight:700;border:0.25mm solid #E8D2A6;background:#FBF0DC;
   border-radius:1.2mm;padding:.2mm 1.4mm;align-self:flex-start;white-space:nowrap;flex:none;margin:0 0 1mm;
 }
+
+/* ══ v1.2.2 — 월별 메모 ‘사진 배치’ 버튼 (켜고 끄기) ══════════════════════
+   꺼짐(기본) = 종이처럼 보는 화면: 사진·글상자를 터치·드래그해도 선택·이동·크기
+   조절이 전혀 되지 않고(포인터를 아예 받지 않는다), ✕ 삭제·선택 테두리·모서리
+   손잡이·아래 편집 툴바도 숨긴다. 켜짐(.edit-mode) = v1.2.1 규칙 그대로. */
+.memo-view:not(.edit-mode) .mm-item{pointer-events:none;cursor:default;touch-action:auto}
+.memo-view:not(.edit-mode) .mm-item .mm-note-text{pointer-events:none;touch-action:auto;cursor:default}
+.memo-view:not(.edit-mode) .mm-item .mm-handle,
+.memo-view:not(.edit-mode) .mm-item .mm-del{display:none !important}
+.memo-view:not(.edit-mode) .mm-item.sel{outline:none;box-shadow:none}
+.memo-view:not(.edit-mode) .memo-tools{display:none}
+.memo-view.edit-mode .memo-tools{display:flex}
+/* 토글 버튼 — 켜져 있으면 solid(짙은 색)로 바뀐다 */
+.memo-place-btn{font-weight:800}
+.memo-place-btn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}

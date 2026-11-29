@@ -349,8 +349,23 @@ def main():
                     "#memoCanvas .mm-item",
                     "els => { const e = els[%d]; const r = e.getBoundingClientRect(); return {x:r.x, y:r.y, w:r.width, h:r.height}; }" % idx)
 
+            def memo_edit(on=True):
+                """월별 메모 ‘사진 배치’ 모드 켜고 끄기 (v1.2.2 — 기본은 꺼짐)"""
+                cur = page.evaluate("() => window.NurungjiTest.memoDebug().photoMode")
+                if bool(cur) != bool(on):
+                    page.click("#memoPhotoMode")
+                    page.wait_for_timeout(380)
+                return page.evaluate("() => window.NurungjiTest.memoDebug().photoMode")
+
             def memo_drag_to(idx, px, py):
-                """아이템을 끜어 캔버스의 (px%, py%) 자리로 옮긴다 (마우스 드래그 = 터치와 같은 포인터 이벤트)"""
+                """아이템을 끜어 캔버스의 (px%, py%) 자리로 옮긴다 (마우스 드래그 = 터치와 같은 포인터 이벤트)
+                v1.2.1 — 선택되지 않은 항목은 첫 터치에 선택만 되므로, 먼저 골라 둔 뒤에 끈다."""
+                item_id = page.eval_on_selector_all(
+                    "#memoCanvas .mm-item",
+                    "els => els[%d] ? els[%d].dataset.id : ''" % (idx, idx))
+                if item_id:
+                    page.evaluate("(id) => window.NurungjiTest.memoSelect(id)", item_id)
+                    page.wait_for_timeout(140)
                 cb = memo_canvas_box()
                 b = memo_item_box(idx)
                 tx = cb["x"] + cb["w"] * px / 100 + b["w"] / 2
@@ -680,6 +695,139 @@ def main():
                 ok("탭 3개(일간·주간·월별 메모)", page.eval_on_selector_all(".tab", "els => els.map(e => e.textContent)") == ["일간", "주간", "월별 메모"],
                    str(page.eval_on_selector_all(".tab", "els => els.map(e => e.textContent)")))
 
+                # ── v1.2.2 — ‘🖼️ 사진 배치’가 꺼져 있으면 종이처럼 보기만 한다 ──
+                off_state = page.evaluate("() => window.NurungjiTest.memoDebug()")
+                off_btn = (page.text_content("#memoPhotoMode") or "").strip()
+                ok("사진 배치 기본은 꺼짐",
+                   off_state.get("photoMode") is False and off_btn == "🖼️ 사진 배치"
+                   and page.get_attribute("#memoPhotoMode", "aria-pressed") == "false"
+                   and "edit-mode" not in (page.get_attribute("#memoView", "class") or ""),
+                   f"mode={off_state.get('photoMode')} 버튼='{off_btn}'")
+                ok("종이 보기에서 아래 편집 툴바 숨김", page.is_hidden("#memoTools"))
+                v_del = page.locator("#memoCanvas .mm-del:visible").count()
+                v_handle = page.locator("#memoCanvas .mm-handle:visible").count()
+                ok("종이 보기에서 ✕·선택 테두리·모서리 손잡이 숨김", v_del == 0 and v_handle == 0,
+                   f"✕ {v_del}개 · 손잡이 {v_handle}개")
+                cs_off = page.eval_on_selector("#memoCanvas .mm-item",
+                    "e => { const cs = getComputedStyle(e); return cs.pointerEvents + '|' + cs.touchAction + '|' + cs.cursor; }")
+                ok("종이 보기에서 사진이 손가락을 받지 않음(스크롤·확대 그대로)", cs_off.startswith("none"), cs_off)
+                # 아무리 끌어도 선택·이동이 없다 (마우스 = 터치와 같은 포인터 이벤트)
+                off_items0 = page.evaluate("() => window.NurungjiTest.memoDebug().rec.items")
+                b0 = memo_item_box(0)
+                page.mouse.move(b0["x"] + b0["w"] / 2, b0["y"] + b0["h"] / 2)
+                page.mouse.down()
+                page.mouse.move(b0["x"] + b0["w"] / 2 + 40, b0["y"] + b0["h"] / 2 + 26, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(500)
+                off_after = page.evaluate("() => window.NurungjiTest.memoDebug()")
+                it0 = off_after["rec"]["items"][0]
+                ok("종이 보기에서 사진을 끌어도 자리 그대로·미선택",
+                   abs(it0["x"] - off_items0[0]["x"]) < 0.01 and abs(it0["y"] - off_items0[0]["y"]) < 0.01
+                   and off_after.get("sel") is None,
+                   f"{off_items0[0]['x']:.2f},{off_items0[0]['y']:.2f} → {it0['x']:.2f},{it0['y']:.2f} · 선택 {off_after.get('sel')}")
+                # 터치 포인터로도 자리·선택이 그대로다
+                page.evaluate("""(a) => {
+                    const el = document.querySelectorAll('#memoCanvas .mm-item')[a.idx];
+                    const r = el.getBoundingClientRect();
+                    const base = { bubbles: true, cancelable: true, pointerId: 9, pointerType: 'touch', isPrimary: true, button: 0 };
+                    const send = (type, ax, ay, target) => target.dispatchEvent(new PointerEvent(type, Object.assign({}, base, {
+                      clientX: r.x + r.width / 2 + ax, clientY: r.y + r.height / 2 + ay })));
+                    send('pointerdown', 0, 0, el);
+                    send('pointermove', a.dx / 2, a.dy / 2, window);
+                    send('pointermove', a.dx, a.dy, window);
+                    send('pointerup', a.dx, a.dy, window);
+                  }""", {"idx": 1, "dx": 46, "dy": 28})
+                page.wait_for_timeout(500)
+                touch_off = page.evaluate("() => window.NurungjiTest.memoDebug()")
+                it1 = touch_off["rec"]["items"][1]
+                ok("종이 보기에서 손가락으로 그어도 자리 그대로·미선택",
+                   abs(it1["x"] - off_items0[1]["x"]) < 0.01 and abs(it1["y"] - off_items0[1]["y"]) < 0.01
+                   and touch_off.get("sel") is None,
+                   f"{off_items0[1]['x']:.2f},{off_items0[1]['y']:.2f} → {it1['x']:.2f},{it1['y']:.2f} · 선택 {touch_off.get('sel')}")
+                # 사진을 톡 눌러도 선택도 전체화면도 없다
+                b1 = memo_item_box(1)
+                page.mouse.click(b1["x"] + b1["w"] / 2, b1["y"] + b1["h"] / 2)
+                page.wait_for_timeout(500)
+                ok("종이 보기에서 사진을 톡 눌러도 선택·전체화면 없음",
+                   page.evaluate("() => window.NurungjiTest.memoDebug().sel") is None and page.is_hidden("#lightbox"),
+                   str(page.evaluate("() => window.NurungjiTest.memoDebug().sel")))
+                # 확대해서 손가락으로 밀어도 사진이 걸리지 않는다
+                page.click("#memoZoom")
+                page.wait_for_timeout(600)
+                zb = memo_item_box(0)
+                page.mouse.move(zb["x"] + zb["w"] / 2, zb["y"] + zb["h"] / 2)
+                page.mouse.down()
+                page.mouse.move(zb["x"] + zb["w"] / 2 - 60, zb["y"] + zb["h"] / 2, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(500)
+                zoom_off = page.evaluate("() => window.NurungjiTest.memoDebug()")
+                ok("확대해서 밀어도 사진 자리·선택 그대로",
+                   abs(zoom_off["rec"]["items"][0]["x"] - it0["x"]) < 0.01 and zoom_off.get("sel") is None,
+                   f"x {it0['x']:.2f} → {zoom_off['rec']['items'][0]['x']:.2f} · 선택 {zoom_off.get('sel')}")
+                page.click("#memoZoom")
+                page.wait_for_timeout(400)
+
+                # ── ‘🖼️ 사진 배치’를 켜면 v1.2.1 규칙 그대로 동작한다 ──
+                page.click("#memoPhotoMode")
+                page.wait_for_timeout(420)
+                on_state = page.evaluate("() => window.NurungjiTest.memoDebug()")
+                on_btn = (page.text_content("#memoPhotoMode") or "").strip()
+                ok("사진 배치 켜기 — 버튼이 ‘배치 중’",
+                   on_state.get("photoMode") is True and on_btn == "🖼️ 배치 중"
+                   and page.get_attribute("#memoPhotoMode", "aria-pressed") == "true"
+                   and "edit-mode" in (page.get_attribute("#memoView", "class") or ""),
+                   f"mode={on_state.get('photoMode')} 버튼='{on_btn}'")
+                on_del = page.locator("#memoCanvas .mm-del:visible").count()
+                ok("배치 중에는 편집 툴바·✕ 표시", page.is_visible("#memoTools") and on_del == 3, str(on_del))
+                ok("배치 중에는 사진이 손가락을 받음",
+                   page.eval_on_selector("#memoCanvas .mm-item", "e => getComputedStyle(e).pointerEvents") == "auto")
+                b2 = memo_item_box(0)
+                page.mouse.click(b2["x"] + b2["w"] / 2, b2["y"] + b2["h"] / 2)
+                page.wait_for_timeout(450)
+                ok("배치 중 첫 톡에 선택", page.evaluate("() => window.NurungjiTest.memoDebug().sel") == off_items0[0]["id"],
+                   str(page.evaluate("() => window.NurungjiTest.memoDebug().sel")))
+                if page.is_visible("#lightbox"):
+                    page.keyboard.press("Escape")
+                    page.wait_for_timeout(300)
+                # 완료를 누르면 배치가 끝나고 선택도 풀린다
+                page.click("#mmDone")
+                page.wait_for_timeout(450)
+                done_state = page.evaluate("() => window.NurungjiTest.memoDebug()")
+                ok("완료를 누르면 배치 종료(선택 해제)",
+                   done_state.get("photoMode") is False and done_state.get("sel") is None
+                   and page.is_hidden("#memoTools") and page.is_hidden("#memoCanvas .mm-del"),
+                   f"mode={done_state.get('photoMode')} sel={done_state.get('sel')}")
+                memo_edit(True)          # 이어지는 v1.2.1 규칙 점검을 위해 다시 켜 둔다
+                page.wait_for_timeout(300)
+                ok("다시 켜면 이전 선택은 없다", page.evaluate("() => window.NurungjiTest.memoDebug().sel") is None)
+
+                # 360px 폭(작은 폰)에서도 상단 버튼 4개가 넘치지 않고 두 줄 안에 들어온다
+                page.set_viewport_size({"width": 360, "height": 780})
+                page.wait_for_timeout(700)
+                narrow = page.evaluate("""() => {
+                    const bar = document.querySelector('.memo-topbar');
+                    const btns = Array.from(bar.querySelectorAll('.mini-btn'));
+                    const tops = btns.map(b => b.getBoundingClientRect().top).sort((a, b) => a - b);
+                    let rows = 1;
+                    for (let i = 1; i < tops.length; i++) if (tops[i] - tops[i - 1] > 12) rows++;
+                    return {
+                      n: btns.length,
+                      labels: btns.map(b => b.textContent.trim()),
+                      rows,
+                      maxRight: Math.max.apply(null, btns.map(b => b.getBoundingClientRect().right)),
+                      over: bar.scrollWidth - bar.clientWidth,
+                      vw: innerWidth
+                    };
+                  }""")
+                ok("360px 폭에서도 사진·글상자·확대·사진 배치 버튼이 넘치지 않음",
+                   narrow["n"] == 4 and narrow["over"] <= 1 and narrow["maxRight"] <= narrow["vw"]
+                   and narrow["rows"] <= 2,
+                   f"{narrow['n']}개 · {narrow['rows']}줄 · 오른끝 {narrow['maxRight']:.0f}/{narrow['vw']} · 넘침 {narrow['over']}")
+                page.screenshot(path=str(SHOT / "preview_v122_memo_360.png"))
+                print("· preview_v122_memo_360.png 저장 (360px 폭 월별 메모 상단 버튼)")
+                page.set_viewport_size({"width": 412, "height": 915})
+                page.wait_for_timeout(600)
+
                 st = page.evaluate("() => window.NurungjiTest.memoDebug()")
                 m_items = (st.get("rec") or {}).get("items") or []
                 ok("올린 사진 3장", len([i for i in m_items if i["type"] == "photo"]) == 3,
@@ -856,9 +1004,14 @@ def main():
                 from PIL import Image as _PIL
                 big_memo = ROOT / "tools" / "_big_memo.png"
                 _PIL.new("RGB", (2400, 1800), (206, 190, 160)).save(big_memo)
+                off_before_add = page.evaluate("() => window.NurungjiTest.memoDebug().photoMode")
                 page.set_input_files("#memoPhotoInput", str(big_memo))
                 page.wait_for_selector("#memoCanvas .mm-item", timeout=15000)
                 page.wait_for_timeout(1200)
+                ok("＋ 사진으로 올리면 사진 배치가 저절로 켜짐",
+                   off_before_add is False and page.evaluate("() => window.NurungjiTest.memoDebug().photoMode") is True
+                   and (page.text_content("#memoPhotoMode") or "").strip() == "🖼️ 배치 중",
+                   f"{off_before_add} → {page.evaluate('() => window.NurungjiTest.memoDebug().photoMode')}")
                 meta_memo = page.evaluate("""async () => {
                     const r = await window.NurungjiTest.getMemo('2026-03');
                     const it = r.items[r.items.length - 1];
@@ -1453,8 +1606,12 @@ def main():
                 page.click('.tab[data-view="memo"]')
                 page.wait_for_selector("#memoCanvas .mm-item", timeout=6000)
                 page.wait_for_timeout(900)
+                ok("페이지를 새로 열면 사진 배치는 꺼진 채 시작",
+                   page.evaluate("() => window.NurungjiTest.memoDebug().photoMode") is False
+                   and (page.text_content("#memoPhotoMode") or "").strip() == "🖼️ 사진 배치")
+                memo_edit(True)          # ✕ · 편집은 배치 중에만
                 m0 = page.locator("#memoCanvas .mm-item").count()
-                ok("메모 사진 ✕ 버튼", page.locator("#memoCanvas .mm-del").count() == 3, str(page.locator("#memoCanvas .mm-del").count()))
+                ok("메모 사진 ✕ 버튼", page.locator("#memoCanvas .mm-del:visible").count() == 3, str(page.locator("#memoCanvas .mm-del:visible").count()))
                 page.locator("#memoCanvas .mm-del").first.click()
                 page.wait_for_timeout(1200)
                 m1 = page.locator("#memoCanvas .mm-item").count()
@@ -1559,6 +1716,7 @@ def main():
                 page.click('.tab[data-view="memo"]')
                 page.wait_for_selector("#memoView:not(.hidden)", timeout=6000)
                 page.wait_for_timeout(800)
+                memo_edit(True)
                 note_ids = page.evaluate("() => (window.NurungjiTest.memoDebug().rec.items || []).filter(i => i.type === 'note').map(i => i.id)")
 
                 def note_rect(nid):
@@ -2180,6 +2338,7 @@ def main():
                 page.click('.tab[data-view="memo"]')
                 page.wait_for_selector("#memoView:not(.hidden)", timeout=6000)
                 page.wait_for_timeout(900)
+                memo_edit(True)
                 memo_pid = page.evaluate("""() => {
                     const el = document.querySelector('#memoCanvas .mm-item img');
                     if (!el) return null;

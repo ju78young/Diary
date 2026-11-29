@@ -217,6 +217,13 @@ def main():
                     "els => { const e = els[%d]; const r = e.getBoundingClientRect(); return {x:r.x, y:r.y, w:r.width, h:r.height}; }" % idx)
 
             def memo_drag_to(idx, px, py):
+                # v1.2.1 — 선택되지 않은 사진은 첫 터치에 선택만 되므로 먼저 골라 둔다
+                item_id = page.eval_on_selector_all(
+                    "#memoCanvas .mm-item",
+                    "els => els[%d] ? els[%d].dataset.id : ''" % (idx, idx))
+                if item_id:
+                    page.evaluate("(id) => window.NurungjiTest.memoSelect(id)", item_id)
+                    page.wait_for_timeout(150)
                 cb = memo_canvas_box()
                 b = memo_item_box(idx)
                 tx = cb["x"] + cb["w"] * px / 100 + b["w"] / 2
@@ -248,6 +255,9 @@ def main():
             page.wait_for_timeout(900)
             page.fill("#memoLineInput", "관리비 자동이체 · 급여 입금 확인")
             page.wait_for_timeout(1200)
+            # v1.2.2 — 배치를 끝내고 종이처럼 보는 화면으로 되돌린 뒤 찍는다
+            page.click("#memoPhotoMode")
+            page.wait_for_timeout(500)
             shot("preview_monthly_memo.png", "월별 메모 캔버스")
             page.click("#memoZoom")
             page.wait_for_timeout(600)

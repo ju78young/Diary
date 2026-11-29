@@ -630,7 +630,7 @@
     prevView: 'week',
     day: todayStr(),
     dayData: null,
-    memo: { rec: null, sel: null, selAt: 0, legacy: null },
+    memo: { rec: null, sel: null, selAt: 0, legacy: null, photoMode: false },
     lightbox: { list: [], idx: 0 }
   };
 
@@ -901,6 +901,7 @@
     state.view = view;
     const diary = view === 'week' && state.weekMode === 'diary';
     if (!diary && state.photoMode) setPhotoMode(false);
+    if (view !== 'memo' && state.memo.photoMode) setMemoPhotoMode(false);   // 월별 메모를 떠나면 종이 보기로 돌아간다 (v1.2.2)
     $('#weekBar').classList.toggle('hidden', view !== 'week');
     $('#weekView').classList.toggle('hidden', view !== 'week' || diary);
     $('#weekDiary').classList.toggle('hidden', !diary);
@@ -2033,7 +2034,7 @@
     const sorted = rec.items.slice().sort((a, b) => (a.z || 1) - (b.z || 1));
     for (const item of sorted) canvas.appendChild(await buildMemoItem(item));
     if (state.memo.sel && !rec.items.some(i => i.id === state.memo.sel)) state.memo.sel = null;
-    markMemoSelection();
+    paintMemoPhotoMode();          // 사진 배치 중이면 선택 표시·툴바·버튼 글자를 되살린다 (v1.2.2)
     const photos = rec.items.filter(i => i.type === 'photo').length;
     const notes = rec.items.length - photos;
     $('#memoCount').textContent = rec.items.length ? `사진 ${photos}장 · 글상자 ${notes}개` : '아직 비어 있음';
@@ -2091,6 +2092,9 @@
       const onHandle = !!(ev.target.closest && ev.target.closest('.mm-handle'));
       const wasSel = state.memo.sel === item.id;
       const already = wasSel && (Date.now() - (state.memo.selAt || 0)) < 700;
+      // v1.2.2 — 사진 배치가 꺼져 있으면 캔버스는 종이다: 선택·이동·크기 조절을 받지 않고
+      // 손가락은 그대로 스크롤·확대로 흘려보낸다 (preventDefault 도 하지 않는다)
+      if (!state.memo.photoMode) return;
       if (!onHandle && ev.target.closest && ev.target.closest('.mm-note-text')) {
         return;                       // 글자 영역은 memoNoteTextDown 이 직접 다룬다
       }
@@ -2124,6 +2128,7 @@
       v1.2.1: 선택되지 않은 상자는 먼저 선택만 하고, 미선택 상태에서는 끌어도 움직이지 않는다. */
   function memoNoteTextDown(ev, item, textEl) {
     if (ev.button !== undefined && ev.button !== 0) return;
+    if (!state.memo.photoMode) return;        // 종이 보기에서는 글자 고치기·이동 없음 (v1.2.2)
     const wasSel = state.memo.sel === item.id;
     if (!wasSel) {
       selectMemoItem(item.id);
@@ -2160,6 +2165,13 @@
     return rec.items.find(i => i.id === state.memo.sel) || null;
   }
   function selectMemoItem(id) {
+    // v1.2.2 — 사진 배치가 꺼져 있으면(종이처럼 보는 화면) 아무것도 선택되지 않는다
+    if (!state.memo.photoMode) {
+      state.memo.sel = null;
+      markMemoSelection();
+      updateMemoTools();
+      return;
+    }
     state.memo.sel = id || null;
     state.memo.selAt = Date.now();
     markMemoSelection();
@@ -2187,12 +2199,44 @@
     if (el) applyMemoGeom(el, item);
   }
 
+  /* v1.2.2 — 월별 메모의 ‘사진 배치’ 모드
+     꺼짐(기본) = 종이처럼 보는 화면. 사진·글상자는 터치·드래그로 선택·이동·크기 조절이
+       전혀 되지 않고, ✕ 삭제·선택 테두리·모서리 손잡이·아래 편집 툴바도 숨긴다.
+     켜짐 = v1.2.1 규칙 그대로. 미선택 항목은 첫 터치에 선택만, 선택된 항목만 이동·크기 조절. */
+  function setMemoPhotoMode(on) {
+    const next = !!on;
+    state.memo.photoMode = next;
+    if (!next) { state.memo.sel = null; state.memo.selAt = 0; }
+    paintMemoPhotoMode();
+    if (next) toast('사진·글상자를 눌러 선택한 뒤 끌어 옮기고, 모서리를 끌면 크기가 바뀝니다 · 완료를 누르면 종이 보기로 돌아갑니다', 3800);
+  }
+  /** 다시 그린 뒤에도 모드 표시(클래스·버튼 글자·안내문)를 맞춘다 */
+  function paintMemoPhotoMode() {
+    const host = $('#memoView');
+    if (host) host.classList.toggle('edit-mode', !!state.memo.photoMode);
+    const btn = $('#memoPhotoMode');
+    if (btn) {
+      btn.setAttribute('aria-pressed', state.memo.photoMode ? 'true' : 'false');
+      btn.classList.toggle('solid', !!state.memo.photoMode);
+      btn.textContent = state.memo.photoMode ? '🖼️ 배치 중' : '🖼️ 사진 배치';
+    }
+    const hint = $('#memoHint');
+    if (hint) {
+      hint.textContent = state.memo.photoMode
+        ? '사진·글상자를 눌러 선택한 뒤 끌어 옮기고, 모서리를 끌면 크기 조절 · ✕ 삭제 · 완료로 종이 보기'
+        : '종이처럼 보는 화면입니다 · 🖼️ 사진 배치를 켜면 옮기고 크기를 바꿉니다';
+    }
+    markMemoSelection();
+    updateMemoTools();
+  }
+
   /** 손가락·마우스로 끌기 (Pointer Events — 터치와 마우스를 같이 받는다)
       선택된 항목만 옮긴다 — 미선택 항목이면 고르기만 하고 끝낸다 (v1.2.1) */
   function memoDragStart(ev, item, mode, wasSelected) {
     const rec = state.memo.rec;
     const canvas = $('#memoCanvas');
     if (!rec || !canvas) return;
+    if (!state.memo.photoMode) return;        // 종이 보기에서는 끌기 자체를 받지 않는다 (v1.2.2)
     if (state.memo.sel !== item.id) { selectMemoItem(item.id); return; }
     const box = canvas.getBoundingClientRect();
     if (!box.width || !box.height) return;
@@ -2315,9 +2359,11 @@
       }
       await putMemo(rec);
       revokeAll();
+      // v1.2.2 — 방금 올린 사진을 바로 옮길 수 있도록 사진 배치를 저절로 켜 준다
+      if (added) state.memo.photoMode = true;
       await paintMemo();
       updateMemoTools();
-      toast(`사진 ${added}장을 올렸습니다 · 끌어서 자리를 옮기세요`, 3000);
+      toast(`사진 ${added}장을 올렸습니다 · 배치 중 — 사진을 눌러 선택한 뒤 끌어서 자리를 옮기세요`, 3200);
     } catch (err) {
       toast('사진 저장 실패: ' + err.message, 4000);
     } finally { busy(false); }
@@ -2331,6 +2377,7 @@
     };
     clampMemoItem(item);
     rec.items.push(item);
+    state.memo.photoMode = true;          // 새로 넣은 글상자를 바로 고칠 수 있게 배치 모드로 (v1.2.2)
     state.memo.sel = item.id;
     await putMemo(rec);
     await paintMemo();
@@ -4931,6 +4978,9 @@
     });
     $('#memoAddNote').addEventListener('click', addMemoNote);
     $('#memoZoom').addEventListener('click', toggleMemoZoom);
+    // v1.2.2 — 월별 메모 ‘사진 배치’ 토글 · 완료
+    $('#memoPhotoMode').addEventListener('click', () => setMemoPhotoMode(!state.memo.photoMode));
+    $('#mmDone').addEventListener('click', () => setMemoPhotoMode(false));
     $('#mmSizeDown').addEventListener('click', () => scaleSelectedMemoItem(1 / 1.12));
     $('#mmSizeUp').addEventListener('click', () => scaleSelectedMemoItem(1.12));
     const mmEditBtn = $('#mmEdit');
@@ -4949,6 +4999,7 @@
     });
     const memoCanvasEl = $('#memoCanvas');
     if (memoCanvasEl) memoCanvasEl.addEventListener('pointerdown', e => {
+      if (!state.memo.photoMode) return;      // 종이 보기에서는 선택 해제도 받지 않는다 (v1.2.2)
       if (e.target === memoCanvasEl || (e.target.classList && e.target.classList.contains('memo-empty'))) selectMemoItem(null);
     });
 
@@ -5437,6 +5488,7 @@
     } : null),
     photoMeta: async pid => { const r = await getPhoto(pid); return r ? { w: r.w, h: r.h, size: r.blob ? r.blob.size : 0 } : null; },
     setPhotoMode,
+    setMemoPhotoMode,
     syncPhotoHeights,
     memoSelect: id => selectMemoItem(id || null),
     goDiaryMemo: async (year, month) => { await goDiaryMemo(year, month); },
@@ -5479,7 +5531,7 @@
     getPhoto,
     // 미리보기 점검용: 지금 열린 달 메모의 상태와 배치를 그대로 돌려준다
     memoDebug: () => ({
-      view: state.view, month: state.memoMonth, sel: state.memo.sel,
+      view: state.view, month: state.memoMonth, sel: state.memo.sel, photoMode: state.memo.photoMode,
       rec: state.memo.rec ? {
         month: state.memo.rec.month, note: state.memo.rec.note || '',
         items: state.memo.rec.items.map(i => ({
