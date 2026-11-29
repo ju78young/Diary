@@ -173,6 +173,71 @@
   }
   function readJSON(s) { try { return JSON.parse(s); } catch (e) { return null; } }
 
+
+  /* ---------------- ☁️ 날씨 가져오기 (Open-Meteo · 무료) ----------------
+     지금 보고 있는 날짜의 날씨 아이콘과 최저/최고 기온을 채운다.
+     채운 뒤에도 날씨 버튼·기온 칸은 그대로 손으로 고칠 수 있다. */
+  const WEATHER_PLACE = '부산 기장 정관';
+  const WEATHER_LAT = 35.326, WEATHER_LON = 129.174;
+  const WMO_KEY = {
+    0: 'sunny', 1: 'cloud', 2: 'cloud', 3: 'overcast', 45: 'overcast', 48: 'overcast',
+    51: 'rain', 53: 'rain', 55: 'rain', 56: 'rain', 57: 'rain',
+    61: 'rain', 63: 'rain', 65: 'rain', 66: 'rain', 67: 'rain',
+    71: 'snow', 73: 'snow', 75: 'snow', 77: 'snow',
+    80: 'rain', 81: 'rain', 82: 'rain', 85: 'snow', 86: 'snow',
+    95: 'rain', 96: 'rain', 99: 'rain'
+  };
+  function weatherKeyOf(code) { return WMO_KEY[Number(code)] || null; }
+  /** 인터넷에서 글자 받기 — 폰은 네이티브 브리지, PC 는 fetch */
+  async function getText(url) {
+    if (hasBridge) {
+      const r = await netRequest('', 'GET', url, {});
+      return { status: r.status, text: r.body || '' };
+    }
+    const r = await fetch(url);
+    return { status: r.status, text: await r.text() };
+  }
+  async function fillWeatherForDay(day) {
+    if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day.date || '')) return false;
+    const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + WEATHER_LAT +
+      '&longitude=' + WEATHER_LON +
+      '&daily=weathercode,temperature_2m_max,temperature_2m_min' +
+      '&timezone=Asia%2FSeoul&past_days=7&forecast_days=16';
+    const btn = $('#weatherFetch');
+    if (btn) btn.disabled = true;
+    busy(true, '☁️ ' + WEATHER_PLACE + ' 날씨를 가져오는 중…');
+    try {
+      const r = await getText(url);
+      if (r.status !== 200) throw new Error('날씨 서버 응답 ' + r.status);
+      const obj = readJSON(r.text);
+      const daily = obj && obj.daily;
+      if (!daily || !Array.isArray(daily.time)) throw new Error('날씨 자료를 읽을 수 없습니다');
+      const i = daily.time.indexOf(day.date);
+      if (i < 0) {
+        toast('이 날짜는 자동으로 받을 수 없습니다 (오늘 기준 7일 전 ~ 15일 후)', 4200);
+        return false;
+      }
+      const key = weatherKeyOf((daily.weathercode || [])[i]);
+      const tmin = (daily.temperature_2m_min || [])[i];
+      const tmax = (daily.temperature_2m_max || [])[i];
+      if (key) day.weather = key;
+      if (typeof tmin === 'number' && typeof tmax === 'number') {
+        day.temp = '최저 ' + Math.round(tmin) + '° / 최고 ' + Math.round(tmax) + '°';
+      }
+      await putDay(day);
+      await renderDay();
+      const label = key && WEATHERS.find(w => w.k === key) ? WEATHERS.find(w => w.k === key).label : '';
+      toast(WEATHER_PLACE + ' 날씨 · ' + (label || '—') + (day.temp ? ' · ' + day.temp : '') + ' (직접 고칠 수 있어요)', 3600);
+      return true;
+    } catch (e) {
+      toast('날씨를 가져오지 못했습니다: ' + (e.message || e), 4200);
+      return false;
+    } finally {
+      busy(false);
+      if (btn) btn.disabled = false;
+    }
+  }
+
   /* ---------------- 날짜별 입력 격리 ----------------
      날짜를 옮길 때 (1) 늦게 도착한 옛 날짜의 읽기가 새 화면을 덮어쓰지 않게 하고,
      (2) 아직 저장되지 않은 입력은 그 입력이 적힌 날짜에 마저 저장해
@@ -1133,12 +1198,15 @@
       ? `<span class="wd-sh ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].short}</span>` : '';
     const we = WEATHERS.find(w => w.k === day.weather);
     const mo = moodOpt(day);
+    // 💊 약 복용은 일정란 대신 머리줄에 작은 배지로 (v1.3.0)
+    const med = day.meds && day.meds.done
+      ? `<span class="wd-med" title="약 복용${day.meds.time ? ' ' + esc(day.meds.time) : ''}">💊</span>` : '';
     return `<div class="wd-dhead">
         <span class="wd-ddate">${mmd(d)}</span>
         <span class="wd-dwd${wd === 0 ? ' sun' : (wd === 6 ? ' sat' : '')}">${WEEKDAYS[wd]}</span>
         ${sh}${we ? `<span class="wd-w">${we.e}</span>` : ''}${mo ? `<span class="wd-mood" title="${mo.label}">${mo.e}</span>` : ''}
         ${day.temp ? `<span class="wd-temp">${esc(day.temp)}</span>` : ''}
-        ${evHeadBadge(day, 'wd', evSum)}
+        ${med}${evHeadBadge(day, 'wd', evSum)}
       </div>`;
   }
   /** 주간 다이어리 한 장의 HTML — #wdPage 안에 그대로 그린다 */
@@ -3738,10 +3806,11 @@
       ? `<span class="yw-sh ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].label}</span>` : '';
     const we = WEATHERS.find(w => w.k === day.weather);
     const mo = moodOpt(day);
+    const med = day.meds && day.meds.done ? `<span class="yw-med" title="약 복용">💊</span>` : '';
     return sh + (we ? `<span class="yw-w">${we.e}</span>` : '') +
       (mo ? `<span class="yw-mood" title="${mo.label}">${mo.e}</span>` : '') +
       (day.temp ? `<span class="yw-temp">${esc(day.temp)}</span>` : '') +
-      evHeadBadge(day, 'yw', evSum);
+      med + evHeadBadge(day, 'yw', evSum);
   }
   function shortWon(n) {
     const v = Math.round(Number(n) || 0);
@@ -3784,8 +3853,6 @@
     for (const s of list) {
       out += `<div class="${P}-line">${s.time ? `<b>${esc(s.time)}</b> ` : ''}${esc(s.title)}${s.done ? ' <span class="${P}-done">✓</span>' : ''}</div>`;
     }
-    // 처방약은 이모티콘만
-    if (day.meds.done) out += `<div class="${P}-med">💊${day.meds.time ? ' ' + esc(day.meds.time) : ''}</div>`;
     const meals = [['점심', day.meals.lunch], ['저녁', day.meals.dinner]]
       .filter(([, v]) => v).map(([l, v]) => `${l} ${esc(v)}`);
     if (meals.length) out += `<div class="${P}-meal">${meals.join(' · ')}</div>`;
@@ -3860,9 +3927,12 @@
           </div>
           <div class="yw-dbody yw-ruled${cellDensityClass(day)}">
             <div class="yw-darea">
-              ${dayCellInner(day, prevMap[ds])}
+              <div class="yw-dinner">
+                ${dayCellInner(day, prevMap[ds], { skipAccount: true })}
+              </div>
               ${photos}
             </div>
+            ${accountOneLine(day, prevMap[ds], 'yw-acc-line')}
           </div>
         </div>`);
     }
@@ -4542,11 +4612,12 @@
     const memo = String(day.memo || '').trim();
     const memoTxt = memo.replace(/\n/g, '');
     const memoLines = memo ? Math.max(memo.split('\n').length, Math.ceil(memoTxt.length / 20)) : 0;
-    const extras = ((day.meds && (day.meds.done || day.meds.note)) ? 1 : 0)
+    const extras = ((day.meds && day.meds.note) ? 1 : 0)
       + ((day.meals && (day.meals.lunch || day.meals.dinner)) ? 1 : 0);
     const lines = sched + memoLines + extras;
-    if (sched >= 5 || lines >= 9) return ' dense2';
-    if (sched >= 3 || lines >= 6) return ' dense1';
+    // v1.3.0 — 일정 4개 이상이거나 8줄을 넘을 때만 그 칸만 살짝 좁힌다
+    if (sched >= 6 || lines >= 12) return ' dense2';
+    if (sched >= 4 || lines >= 8) return ' dense1';
     return '';
   }
 
@@ -5036,6 +5107,13 @@
     if (memoCanvasEl) memoCanvasEl.addEventListener('pointerdown', e => {
       if (!state.memo.photoMode) return;      // 종이 보기에서는 선택 해제도 받지 않는다 (v1.2.2)
       if (e.target === memoCanvasEl || (e.target.classList && e.target.classList.contains('memo-empty'))) selectMemoItem(null);
+    });
+
+    const weatherBtn = $('#weatherFetch');
+    if (weatherBtn) weatherBtn.addEventListener('click', async () => {
+      const day = dayForEdit();
+      if (!day) { toast('먼저 날짜를 열어 주세요'); return; }
+      await fillWeatherForDay(day);
     });
 
     const temp = $('#tempInput');

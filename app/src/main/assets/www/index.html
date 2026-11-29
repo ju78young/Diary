@@ -142,7 +142,13 @@
       <div class="day-scroll" id="dayScroll">
 
         <div class="card">
-          <div class="card-head"><span class="card-label">날씨</span><span class="card-hint" id="tempState">기온 메모</span></div>
+          <div class="card-head">
+            <span class="card-label">날씨</span>
+            <span class="card-head-right">
+              <span class="card-hint" id="tempState">기온 메모</span>
+              <button type="button" class="mini-btn" id="weatherFetch" title="이 날짜의 날씨·기온을 인터넷에서 가져옵니다">☁️ 날씨 가져오기</button>
+            </span>
+          </div>
           <div class="weather-row" id="weatherRow"></div>
           <div class="temp-row">
             <input type="text" id="tempInput" class="text-input" inputmode="text" maxlength="24" placeholder="예) 최저 4° / 최고 12°, 바람 약함">
@@ -515,5 +521,6 @@
 <div id="yearPrint" class="year-print hidden" aria-hidden="true"></div>
 
 <script src="app.js"></script>
+<script src="sync.js"></script>
 </body>
 </html>

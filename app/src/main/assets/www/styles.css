@@ -1081,21 +1081,21 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .yw-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;gap:1mm}
 .yw-cell{border:0.3mm solid #CBBFA6;border-radius:0.9mm;overflow:hidden;display:flex;flex-direction:column;min-height:0;background:#fff}
 .yw-dhead{display:flex;align-items:center;gap:1.2mm;padding:0.7mm 1.3mm;border-bottom:0.25mm solid #DED3BD;background:#FBF7EE;flex:none}
-.yw-ddate{font-size:7.2pt;font-weight:700;color:#43504C}
-.yw-dwd{font-size:5.6pt;letter-spacing:.08em;color:#8A7F6A}
+.yw-ddate{font-size:10pt;font-weight:700;color:#43504C}
+.yw-dwd{font-size:7.2pt;letter-spacing:.08em;color:#8A7F6A}
 .yw-dwd.sun{color:#B4482F}
 .yw-dwd.sat{color:#3F6E9A}
-.yw-sh{font-size:5pt;padding:0 0.9mm;border-radius:0.8mm;background:#E8F0E2;color:#3F5533;white-space:nowrap}
+.yw-sh{font-size:6.6pt;padding:0 1.1mm;border-radius:0.8mm;background:#E8F0E2;color:#3F5533;white-space:nowrap}
 .yw-sh.afternoon{background:#FBEFD9;color:#8A6A20}
 .yw-sh.night{background:#E7E4F3;color:#4B4276}
 .yw-sh.off,.yw-sh.vacation{background:#F0EDE6;color:#7A6E58}
 .yw-sh.sick{background:#FBE6E2;color:#9A4A38}
 .yw-sh.holiday{background:#F8E7BC;color:#8A6512}
 .yw-sh.halfpm{background:#F4E3ED;color:#8E4A6B}
-.yw-w{font-size:6pt}
-.yw-mood{font-size:6pt}
-.yw-temp{font-size:5pt;color:#8A7F6A}
-.yw-dbody{flex:1;min-height:0;padding:0.5mm 1.3mm 1mm;font-size:5.9pt;line-height:1.4;color:#3A4744;overflow:hidden;position:relative;display:flex;flex-direction:column}
+.yw-w{font-size:8.4pt}
+.yw-mood{font-size:8.4pt}
+.yw-temp{font-size:7pt;color:#8A7F6A}
+.yw-dbody{flex:1;min-height:0;padding:0.8mm 1.4mm 1.2mm;font-size:8.2pt;line-height:1.38;color:#3A4744;overflow:hidden;position:relative;display:flex;flex-direction:column}
 .yw-darea{flex:1 1 auto;min-height:0;position:relative;display:flex;flex-direction:column}
 .yw-ruled{background-image:repeating-linear-gradient(#fff 0 4.3mm,#EDE6D6 4.3mm 4.55mm)}
 .yw-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1124,12 +1124,12 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .yw-acc-line{color:#3F6E9A}
 .yw-meal{color:#6B6153;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:5.2pt;letter-spacing:-.02em}
 .yw-note{color:#8A7F6A;font-size:5.2pt}
-.yw-dbody.dense1{font-size:5.4pt;line-height:1.26}
-.yw-dbody.dense1 .yw-meal,.yw-dbody.dense1 .yw-note{font-size:4.9pt}
-.yw-dbody.dense1 .yw-acc-line{font-size:5.2pt}
-.yw-dbody.dense2{font-size:4.9pt;line-height:1.18}
-.yw-dbody.dense2 .yw-meal,.yw-dbody.dense2 .yw-note{font-size:4.5pt}
-.yw-dbody.dense2 .yw-acc-line{font-size:4.8pt}
+.yw-dbody.dense1{font-size:7.4pt;line-height:1.28}
+.yw-dbody.dense1 .yw-meal,.yw-dbody.dense1 .yw-note{font-size:6.8pt}
+.yw-dbody.dense1 .yw-acc-line{font-size:6.6pt}
+.yw-dbody.dense2{font-size:6.8pt;line-height:1.22}
+.yw-dbody.dense2 .yw-meal,.yw-dbody.dense2 .yw-note{font-size:6.2pt}
+.yw-dbody.dense2 .yw-acc-line{font-size:6pt}
 .yw-memo-head{font-size:5.8pt;letter-spacing:.24em;color:#A79A82;padding:0.7mm 1.3mm;
   border-bottom:0.25mm solid #DED3BD;text-align:center;flex:none}
 .yw-memo-body{flex:1;min-height:0}
@@ -1256,3 +1256,15 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 /* 토글 버튼 — 켜져 있으면 solid(짙은 색)로 바뀐다 */
 .memo-place-btn{font-weight:800}
 .memo-place-btn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+
+/* ── 날씨 카드 머리 오른쪽: 기온 메모 + ☁️ 날씨 가져오기 ── */
+.card-head-right{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.card-head-right .field-hint,.card-head-right .card-hint{white-space:nowrap}
+
+/* ── 💊 약 복용 배지 (일정란 대신 머리줄) ── */
+.wd-dhead .wd-med{font-size:10px;line-height:1;color:#3F5533}
+.yw-dhead .yw-med{font-size:7.6pt;line-height:1;color:#3F5533}
+.wd-dbody.dense1 .wd-note,.wd-dbody.dense2 .wd-note{font-size:8.2px}
+
+/* PDF 날짜 칸도 화면과 같은 구조 — 본문(.yw-darea)이 자리를 채우고 계좌 줄은 칸 바닥에 */
+.yw-dinner{flex:0 0 auto;min-height:0;display:flex;flex-direction:column;gap:0.2mm}

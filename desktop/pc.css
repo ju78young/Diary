@@ -1,0 +1,129 @@
+/* ============================================================
+   누룽지 다이어리 · Windows PC 화면 다듬기 (v1.3.0)
+   PC 판에서만 불러온다 — 폰 화면(styles.css)은 그대로 둔다.
+   ============================================================ */
+
+/* ── 바탕 : 책상 위에 종이를 올린 느낌 ── */
+@media (min-width: 1000px) {
+  body {
+    background-color: #EFE7D6;
+    background-image:
+      radial-gradient(circle at 50% -10%, rgba(255,255,255,.9), rgba(255,255,255,0) 55%),
+      radial-gradient(circle at 10% 100%, rgba(198,176,140,.22), rgba(255,255,255,0) 45%),
+      radial-gradient(circle at 92% 90%, rgba(198,176,140,.20), rgba(255,255,255,0) 45%);
+  }
+  .app {
+    max-width: 1500px;
+    margin: 0 auto;
+    height: 100dvh;
+    background: var(--paper);
+    box-shadow: 0 0 0 1px rgba(150,128,90,.16), 0 24px 60px -30px rgba(70,52,26,.45);
+  }
+}
+
+/* ── 상단 바 ── */
+@media (min-width: 1000px) {
+  .topbar { padding: 4px 12px 5px; gap: 9px; }
+  .topbar h1 { font-size: 17px; }
+  .subtitle { font-size: 11.5px; }
+  .tabs .tab { padding: 7px 20px; font-size: 13.5px; }
+  .chip { padding: 7px 13px; font-size: 13px; border-radius: 10px; }
+  .chip:hover { background: var(--paper-3); }
+  .icon-btn:hover { background: var(--paper-3); }
+  .week-seg .seg-btn { padding: 8px 20px; font-size: 13px; }
+  .mini-btn:hover { background: var(--paper-3); }
+}
+
+/* ── 주간 종이 다이어리 : 넓은 화면에선 칸 높이를 조금 더 ── */
+@media (min-width: 1200px) {
+  .wd-page { min-height: calc(100dvh - 124px); padding: 6px 8px 8px; gap: 4px; }
+  .wd-grid { grid-template-rows: repeat(2, minmax(300px, auto)); }
+  .wd-cell { min-height: 300px; }
+  .wd-dbody { font-size: 10.2px; line-height: 1.4; }
+  .wd-ddate { font-size: 14px; }
+  .wd-acc-line { font-size: 10.5px; }
+  .week-grid { grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 10px 12px 0; }
+}
+
+/* ── 일간 : 한 줄이 너무 길지 않게 ── */
+@media (min-width: 1000px) {
+  .day-scroll { max-width: 1040px; }
+  .sect, .memo-view { --pc-pad: 18px; }
+  .views { scrollbar-gutter: stable; }
+}
+
+/* ── 일간 : 넓은 PC 화면에서는 작은 칸을 두 줄로 나란히 ── */
+@media (min-width: 1280px) {
+  .day-scroll {
+    max-width: 1220px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px 12px;
+    align-items: start;
+    align-content: start;
+  }
+  /* 폭을 다 쓰는 칸 — 하루 일과 메모 · 사진 · 계좌 현황 · 아래 버튼 */
+  .day-scroll > .memo-card,
+  .day-scroll > .account-card,
+  .day-scroll > .day-foot,
+  .day-scroll > .card:has(#photoGrid) { grid-column: 1 / -1; }
+  .day-scroll > .card { margin: 0; }
+  .day-scroll .memo-input { min-height: 200px; }
+}
+
+/* ── 백업·설정 창 : PC 에서는 넓게, 읽기 좋게 ── */
+@media (min-width: 900px) {
+  .modal-backdrop { align-items: center; }
+  .sheet {
+    max-width: 780px;
+    border-radius: 22px;
+    box-shadow: 0 30px 80px -30px rgba(50,36,18,.55);
+    max-height: 92dvh;
+  }
+  .sheet-head { padding: 12px 18px 8px; }
+  .sheet-head h3 { font-size: 17px; }
+  .sheet-body { padding: 2px 18px 16px; }
+  .sect { padding: 12px 0; }
+  .sect-title { font-size: 14.5px; }
+  .sect-desc { font-size: 12.5px; line-height: 1.6; }
+  .field-note { font-size: 12px; }
+  .btn { padding: 9px 16px; font-size: 13px; }
+  .google-card { padding: 12px 14px; }
+  .text-input { font-size: 13.5px; padding: 9px 11px; }
+}
+
+/* ── 스크롤바 ── */
+@media (min-width: 900px) {
+  .views::-webkit-scrollbar, .sheet-body::-webkit-scrollbar { width: 10px; }
+  .views::-webkit-scrollbar-thumb, .sheet-body::-webkit-scrollbar-thumb {
+    background: rgba(150,128,90,.30); border-radius: 8px; border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  .views::-webkit-scrollbar-track, .sheet-body::-webkit-scrollbar-track { background: transparent; }
+}
+
+/* ── PC 에서는 안 쓰는 안드로이드 전용 카드(원터치 구글 연결)를 숨긴다 ── */
+body.pc-mode .sect-google { display: none; }
+body.pc-mode .sect-sync { border-top: none; }
+
+/* ── 월별 메모 캔버스 : PC 에서는 가로 폭을 조금 남겨 한눈에 ── */
+@media (min-width: 1200px) {
+  .memo-stage { max-width: 1180px; margin: 0 auto; }
+}
+
+/* ── 사진·글자 선택 시 마우스 포인터 ── */
+@media (hover: hover) {
+  .wd-ph, .memo-item, .mm-item { cursor: pointer; }
+  .day-card:hover { transform: translateY(-1px); box-shadow: 0 8px 24px -14px rgba(93,74,44,.5); }
+}
+
+/* ── 상단 `오늘` 버튼은 PC 에서 조금 더 크게 (사용자 요청) ── */
+@media (min-width: 1000px) {
+  .topbar-actions #todayBtn {
+    padding: 9px 20px;
+    font-size: 14.5px;
+    font-weight: 800;
+    border-radius: 11px;
+    box-shadow: 0 1px 2px rgba(93,74,44,.10);
+  }
+}
