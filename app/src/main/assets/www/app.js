@@ -1278,7 +1278,7 @@
       ? blocks.join('')
       : `<div class="wms-empty"><b>${ym.month}월 메모</b><span>(비어 있음)</span></div>`;
     host.dataset.page = 'memo';
-    const evSum = await evMonthSum(ym.year, ym.month);
+    // v1.2.2 — ○월 메모 장에는 ⚡ 충전 합계를 넣지 않는다 (자유 배치 공간을 가리지 않게)
     host.innerHTML = `
       ${wdMonthTabs(ym.month, true)}
       <div class="wd-head">
@@ -1287,7 +1287,6 @@
         <span class="wd-year">${ym.year}</span>
         <span class="wd-range">${ym.month}월 결산 · 가로 A4</span>
       </div>
-      ${evMonthLineHtml(evSum, 'wms-ev')}
       <div class="wms-wrap"><div class="wms-stage" id="wmsStage">${stage}</div></div>
       <div class="wms-bar">
         <button type="button" class="mini-btn" id="wmsPrev">‹ ${ym.month}월 마지막 주</button>
@@ -2000,13 +1999,6 @@
     }
     $('#memoStageTitle').innerHTML = `<b>${ym.month}</b>월 메모`;
     $('#memoStageYear').textContent = String(ym.year);
-    // ⚡ 전기차 충전 — 그 달 합계도 함께 (기록이 있을 때만)
-    const evSum = await evMonthSum(ym.year, ym.month);
-    const evEl = $('#memoEv');
-    if (evEl) {
-      evEl.innerHTML = evMonthLineHtml(evSum, 'memo-ev');
-      evEl.classList.toggle('hidden', !(evSum && evSum.sum > 0));
-    }
 
     const rec = await getMemo(key);
     if (seq !== memoLoadSeq || state.view !== 'memo' || state.memoMonth !== key) return;   // 그 사이 달을 옮겼다
@@ -2600,12 +2592,6 @@
     }
     const v = evChargeOf(day);
     return v > 0 ? `<span class="${P}-ev" title="전기차 충전">⚡${evWonText(v)}</span>` : '';
-  }
-  /** ○월 메모 장·월별 메모에 작게 붙이는 그 달 충전 합계 줄 */
-  function evMonthLineHtml(s, cls) {
-    if (!s || !(s.sum > 0)) return '';
-    return `<div class="${cls || 'wms-ev'}" title="${s.month}월 전기차 충전 합계">` +
-      `⚡ ${s.month}월 충전 합계 ${evWonText(s.sum)}` + (s.n ? ` · ${s.n}회` : '') + `</div>`;
   }
   /** 그날의 자금현황 합계 — 퇴직연금 + ISA. 둘 다 없으면 총 자산 칸에 적힌 값. */
   function accountTotal(day) {
@@ -3767,7 +3753,7 @@
 
   /** 월별 메모 1장 — 그 달 캔버스에 놓은 사진·글상자를 놓은 자리 그대로 가로 A4에 찍는다.
       아무것도 놓지 않은 달도 ‘○월 메모 (비어 있음)’ 한 장으로 자리를 지켜 12장을 꼭 맞춘다. */
-  async function buildYearMemoPage(year, month, memoRec, legacyRec, evSum) {
+  async function buildYearMemoPage(year, month, memoRec, legacyRec) {
     const page = document.createElement('div');
     page.className = 'year-page yp-memo';
     page.dataset.page = `memo-${pad(month)}`;
@@ -3800,7 +3786,6 @@
         <span class="yp-sub">${rec.note ? esc(rec.note) : (photos ? `사진 ${photos}장` : '자유 배치 메모')}</span>
       </div>
       ${legacy}
-      ${evMonthLineHtml(evSum, 'yq-ev')}
       <div class="yq-wrap"><div class="yq-stage">${stage}</div></div>`;
     return page;
   }
@@ -3912,7 +3897,7 @@
       }
       const key = `${year}-${pad(m)}`;
       const memoRec = await getMemo(key);          // 없으면 예전 보관함 사진에서 한 번 옮긴다
-      host.appendChild(await buildYearMemoPage(year, m, memoRec, legacyRecs[key], evSumOf(days, year, m)));
+      host.appendChild(await buildYearMemoPage(year, m, memoRec, legacyRecs[key]));
       order.push(`memo-${pad(m)}`);
     }
     const rule = $('#pageRule');

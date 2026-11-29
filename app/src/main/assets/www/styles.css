@@ -1211,15 +1211,6 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .ev-line{font-size:11px;color:var(--ink-3);line-height:1.5;margin-top:6px}
 .ev-line:empty{display:none}
 
-/* ── ○월 메모 장 · 월별 메모의 그 달 충전 합계 줄 ── */
-.wms-ev,.memo-ev{
-  font-size:10.5px;color:#8A6A20;background:#FBF0DC;border:1px solid #E8D2A6;border-radius:7px;
-  padding:3px 9px;align-self:center;white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums;flex:none;
-}
-.wms-ev{font-size:10px;padding:2px 8px}
-.memo-ev-wrap{display:flex;justify-content:center}
-.memo-ev-wrap.hidden{display:none}
-
 /* ── ○월 메모 장 사진 배치 (v1.2.1) — 사진 상자·모서리 손잡이·선택 표시 ── */
 .wms-photo{
   box-sizing:border-box;background:#fff;border:1px solid #E3D9C6;border-radius:3px;display:block;
@@ -1232,12 +1223,6 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .week-diary.photo-mode #wmsStage .wms-item.wms-photo{pointer-events:auto;cursor:move;touch-action:none}
 .week-diary.photo-mode #wmsStage .wms-item.wms-photo.sel{outline:1.5px solid #B96B45;outline-offset:1px;z-index:6}
 .week-diary.photo-mode #wmsStage .wms-item.sel .wms-handle{display:block}
-/* PDF 결산 장의 ⚡ 합계 줄 */
-.yq-ev{
-  font-size:6pt;color:#8A6A20;font-weight:700;border:0.25mm solid #E8D2A6;background:#FBF0DC;
-  border-radius:1.2mm;padding:.2mm 1.4mm;align-self:flex-start;white-space:nowrap;flex:none;margin:0 0 1mm;
-}
-
 /* ══ v1.2.2 — 월별 메모 ‘사진 배치’ 버튼 (켜고 끄기) ══════════════════════
    꺼짐(기본) = 종이처럼 보는 화면: 사진·글상자를 터치·드래그해도 선택·이동·크기
    조절이 전혀 되지 않고(포인터를 아예 받지 않는다), ✕ 삭제·선택 테두리·모서리

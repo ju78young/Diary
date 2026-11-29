@@ -2902,18 +2902,22 @@ def main():
                    bool(dc_ev("2026-11-30")) and "11월 합계 32,500원" in dc_ev("2026-11-30")["text"] and dc_ev("2026-11-30")["total"],
                    json.dumps(dc_ev("2026-11-30"), ensure_ascii=False))
 
-                # ○월 메모 장 · 월별 메모에도 그 달 합계
+                # v1.2.2 — ○월 메모 장·월별 메모에는 ⚡ 충전 합계를 넣지 않는다 (사용자 지시)
                 page.evaluate("async () => { await window.NurungjiTest.goDiaryMemo(2026, 11); }")
                 page.wait_for_timeout(900)
-                wms_ev = page.text_content("#wdPage .wms-ev") or ""
-                ok("○월 메모 장에 그 달 ⚡ 충전 합계", "11월 충전 합계 32,500원" in wms_ev and "2회" in wms_ev, wms_ev)
-                page.screenshot(path=str(SHOT / "preview_v121_diary_memo_ev.png"))
-                print("· preview_v121_diary_memo_ev.png 저장 (○월 메모 장 ⚡ 합계)")
+                wms_ev_n = page.locator("#wdPage .wms-ev").count()
+                wms_txt = page.text_content("#wdPage") or ""
+                ok("○월 메모 장에는 ⚡ 충전 합계 없음", wms_ev_n == 0 and "충전 합계" not in wms_txt,
+                   f"배지 {wms_ev_n}개 / {'충전 합계' in wms_txt}")
+                page.screenshot(path=str(SHOT / "preview_v122_diary_memo_noev.png"))
+                print("· preview_v122_diary_memo_noev.png 저장 (○월 메모 장 — ⚡ 없음)")
                 page.click('.tab[data-view="memo"]')
                 page.wait_for_selector("#memoCanvas", timeout=6000)
                 page.wait_for_timeout(800)
-                memo_ev = page.text_content("#memoEv") or ""
-                ok("월별 메모에도 그 달 ⚡ 합계", "32,500원" in memo_ev, memo_ev)
+                memo_ev_n = page.locator("#memoEv .memo-ev, #memoEv:not(.hidden)").count()
+                memo_txt = page.text_content("#memoView") or ""
+                ok("월별 메모에도 ⚡ 충전 합계 없음", memo_ev_n == 0 and "충전 합계" not in memo_txt,
+                   f"배지 {memo_ev_n}개 / {'충전 합계' in memo_txt}")
 
                 # 1년 PDF — 날짜 칸 배지 + ○월 메모 장 합계
                 page.evaluate("() => document.body.classList.add('year-preview')")
@@ -2941,8 +2945,7 @@ def main():
                    and any("12,500원" in c["text"] for c in pdf_ev["cells"])
                    and any("11월 합계 32,500원" in c["text"] and c["total"] for c in pdf_ev["cells"]),
                    json.dumps(pdf_ev["cells"], ensure_ascii=False))
-                ok("1년 PDF ○월 메모에 그 달 ⚡ 합계", bool(pdf_ev["memo"]) and "32,500원" in pdf_ev["memo"],
-                   str(pdf_ev.get("memo")))
+                ok("1년 PDF ○월 메모에는 ⚡ 합계 없음", pdf_ev["memo"] is None, str(pdf_ev.get("memo")))
                 page.evaluate("() => window.NurungjiTest.clearYearPrint()")
                 page.evaluate("() => document.body.classList.remove('year-preview')")
                 page.wait_for_timeout(300)
