@@ -1,0 +1,29 @@
+# Android / Gradle
+*.iml
+.gradle/
+local.properties
+.idea/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+app/build/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 로컬 검증용 임시 파일
+tools/_export_test.json
+tools/_test.ics
+tools/_libs/
+tools/_sample_*.png
+
+# 점검용 스크린샷(금액이 들어간 시드로 찍힘) — 공개용은 tools/doc_shots.py 가 만든다
+preview_run/
+tools/_doc_*.png
+tools/_sample_*.jpg
+tools/_sample_*.png
+
+# Python
+__pycache__/

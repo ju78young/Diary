@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 사진을 고른 직후 네이티브에서 줄여 둔 파일을 WebView 에 넘길 때 쓰는 경로 (v1.1.9) -->
+<paths>
+    <cache-path name="pick" path="pick/" />
+</paths>

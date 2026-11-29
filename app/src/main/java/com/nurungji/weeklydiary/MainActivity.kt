@@ -1,0 +1,348 @@
+package com.nurungji.weeklydiary
+
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.provider.OpenableColumns
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.File
+
+/**
+ * 누룽지 주간 다이어리 — 안드로이드 껍데기.
+ * assets/www 의 로컬 웹앱을 WebView 로 띄우고, 파일 선택·저장, PDF 출력, 구글 OAuth 를 네이티브로 처리한다.
+ */
+class MainActivity : ComponentActivity() {
+
+    lateinit var webView: WebView
+        private set
+
+    lateinit var bridge: WebAppBridge
+        private set
+
+    /** 원터치 구글 계정 연결 (Android 네이티브 OAuth) */
+    lateinit var googleAccount: GoogleAccount
+        private set
+
+    /** 앱 내 한국어 OCR */
+    var ocrReader: OcrReader? = null
+        private set
+
+    /** 구글 동의 화면(PendingIntent) 결과를 GoogleAccount 로 넘긴다. */
+    private val authResolution =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            googleAccount.onResolutionResult(result.resultCode, result.data)
+        }
+
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+
+    // 고른 사진을 네이티브에서 먼저 줄이는 일 (v1.1.9) — 화면을 막지 않게 별도 실에서 돌린다
+    private var pickWantsImages = false
+    private val photoPrep = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    // 백업 파일 저장(SAF CreateDocument)
+    private var pendingDocId: String? = null
+    private var pendingDocFile: File? = null
+
+    // 백업 파일 열기(SAF OpenDocument)
+    private var pendingPickId: String? = null
+
+    private val pickFiles =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val cb = fileChooserCallback
+            fileChooserCallback = null
+            if (cb == null) return@registerForActivityResult
+            if (result.resultCode == Activity.RESULT_OK) {
+                val data = result.data
+                val clip = data?.clipData
+                val uris: Array<Uri>? = when {
+                    clip != null && clip.itemCount > 0 -> Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+                    data?.data != null -> arrayOf(data.data!!)
+                    else -> null
+                }
+                if (uris == null || uris.isEmpty()) {
+                    cb.onReceiveValue(null)
+                    return@registerForActivityResult
+                }
+                if (!pickWantsImages) {
+                    cb.onReceiveValue(uris)
+                    return@registerForActivityResult
+                }
+                // 사진이면 WebView 에 넘기기 전에 여기서 먼저 줄인다 — 원본(수천만 화소)을
+                // 그대로 디코드하던 것이 사진 추가가 느리던 가장 큰 원인이었다.
+                val app = this
+                webView.post { try { webView.evaluateJavascript("window.NurungjiApp && window.NurungjiApp.photoPrep(true, ${uris.size})", null) } catch (t: Throwable) { } }
+                photoPrep.execute {
+                    val dir = File(cacheDir, "pick")
+                    PhotoPrep.cleanCache(dir)
+                    val prepared = Array(uris.size) { i ->
+                        try {
+                            val small = PhotoPrep.prepare(app, uris[i], dir)
+                            if (small != null) PhotoPrep.uriFor(app, small) else uris[i]
+                        } catch (t: Throwable) {
+                            uris[i]               // 줄이지 못하면 원본 그대로 넘긴다
+                        }
+                    }
+                    uiHandler.post {
+                        try {
+                            webView.evaluateJavascript("window.NurungjiApp && window.NurungjiApp.photoPrep(false, 0)", null)
+                        } catch (t: Throwable) { }
+                        try { cb.onReceiveValue(prepared) } catch (t: Throwable) { /* 화면이 닫혔으면 무시 */ }
+                    }
+                }
+            } else {
+                cb.onReceiveValue(null)
+            }
+        }
+
+    private val createDoc =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val id = pendingDocId
+            val file = pendingDocFile
+            pendingDocId = null
+            pendingDocFile = null
+            if (id == null || file == null) return@registerForActivityResult
+
+            var ok = false
+            var detail = "저장 취소"
+            try {
+                val uri = result.data?.data
+                if (result.resultCode == Activity.RESULT_OK && uri != null) {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        file.inputStream().use { input -> input.copyTo(out) }
+                    } ?: throw IllegalStateException("파일을 열 수 없습니다")
+                    ok = true
+                    detail = uri.toString()
+                }
+            } catch (t: Throwable) {
+                detail = t.message ?: "저장 실패"
+            } finally {
+                file.delete()
+            }
+            bridge.onSaveDone(id, ok, detail)
+        }
+
+    private val openDoc =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val id = pendingPickId
+            pendingPickId = null
+            if (id == null) return@registerForActivityResult
+            val uri = result.data?.data
+            if (result.resultCode != Activity.RESULT_OK || uri == null) {
+                bridge.onPickDone(id, false, "", 0L)
+                return@registerForActivityResult
+            }
+            try {
+                val target = File(cacheDir, "pk_$id.bin")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use { out -> input.copyTo(out) }
+                } ?: throw IllegalStateException("파일을 읽을 수 없습니다")
+                bridge.onPickDone(id, true, displayName(uri) ?: "가져온파일", target.length())
+            } catch (t: Throwable) {
+                bridge.onPickDone(id, false, t.message ?: "읽기 실패", 0L)
+            }
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        webView = findViewById(R.id.webView)
+        setupWebView()
+
+        googleAccount = GoogleAccount(this)
+        ocrReader = OcrReader(this)
+        bridge = WebAppBridge(this, webView, googleAccount, ocrReader!!)
+        webView.addJavascriptInterface(bridge, "NurungjiBridge")
+
+        webView.loadUrl("file:///android_asset/www/index.html")
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = handleBack()
+        })
+    }
+
+    private fun setupWebView() {
+        val s = webView.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.databaseEnabled = true
+        s.allowFileAccess = true
+        s.allowContentAccess = true
+        s.mediaPlaybackRequiresUserGesture = false
+        s.loadsImagesAutomatically = true
+        s.useWideViewPort = true
+        s.loadWithOverviewMode = false
+        s.textZoom = 100
+        s.setSupportZoom(false)
+        s.builtInZoomControls = false
+        s.displayZoomControls = false
+        s.cacheMode = WebSettings.LOAD_DEFAULT
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+
+        webView.setBackgroundColor(Color.parseColor("#FBF6EC"))
+        webView.isVerticalScrollBarEnabled = true
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val url = request.url ?: return false
+                val scheme = url.scheme ?: return false
+                if (scheme == "file") return false
+                if ((scheme == "http" || scheme == "https") && url.host != "127.0.0.1") {
+                    // 외부 안내 링크는 기본 브라우저로
+                    return try {
+                        startActivity(Intent(Intent.ACTION_VIEW, url))
+                        true
+                    } catch (t: Throwable) {
+                        false
+                    }
+                }
+                return false
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams
+            ): Boolean {
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = filePathCallback
+                // 사진 고르기(image/*)일 때만 네이티브에서 미리 줄인다 (.ics·백업 파일은 그대로)
+                val types = fileChooserParams.acceptTypes?.map { it.trim().lowercase() } ?: emptyList()
+                pickWantsImages = types.isNotEmpty() && types.all { it.startsWith("image/") }
+                return try {
+                    pickFiles.launch(fileChooserParams.createIntent())
+                    true
+                } catch (t: Throwable) {
+                    fileChooserCallback = null
+                    false
+                }
+            }
+        }
+    }
+
+    /** 웹 화면이 먼저 처리(모달 닫기, 일간→주간 등)하고, 아니면 앱 종료. */
+    private fun handleBack() {
+        webView.evaluateJavascript(
+            "(function(){try{return (window.NurungjiApp && window.NurungjiApp.handleBack()) ? 'true' : 'false';}catch(e){return 'false';}})()"
+        ) { value ->
+            val handled = value != null && value.contains("true")
+            if (!handled) finish()
+        }
+    }
+
+    /** 구글 동의 화면·계정 선택 창을 띄운다(GoogleAccount 가 부른다). */
+    fun launchAuthResolution(pendingIntent: PendingIntent) {
+        try {
+            authResolution.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+        } catch (t: Throwable) {
+            Toast.makeText(this, "구글 계정 창을 열 수 없습니다: ${t.message}", Toast.LENGTH_LONG).show()
+            googleAccount.onResolutionResult(Activity.RESULT_CANCELED, null)
+        }
+    }
+
+    /** 안드로이드 시스템 'PDF로 저장' 창을 연다. */
+    fun printToPdf(title: String, landscape: Boolean = false) {
+        runOnUiThread {
+            try {
+                val pm = getSystemService(Context.PRINT_SERVICE) as PrintManager
+                val adapter = webView.createPrintDocumentAdapter(title)
+                // 가로 인쇄는 용지 크기를 landscape 로 바꿔 지정한다(PrintAttributes.Builder 에 방향 설정은 없다)
+                val paper = if (landscape) PrintAttributes.MediaSize.ISO_A4.asLandscape()
+                            else PrintAttributes.MediaSize.ISO_A4
+                val attrs = PrintAttributes.Builder()
+                    .setMediaSize(paper)
+                    .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                    .build()
+                pm.print(title, adapter, attrs)
+            } catch (t: Throwable) {
+                Toast.makeText(this, "PDF 저장 창을 열 수 없습니다: ${t.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun launchCreateDocument(id: String, name: String, mime: String, file: File) {
+        runOnUiThread {
+            pendingDocId = id
+            pendingDocFile = file
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = if (mime.isEmpty()) "application/json" else mime
+                putExtra(Intent.EXTRA_TITLE, name)
+            }
+            try {
+                createDoc.launch(intent)
+            } catch (t: Throwable) {
+                bridge.onSaveDone(id, false, t.message ?: "저장 창을 열 수 없습니다")
+            }
+        }
+    }
+
+    fun launchOpenDocument(id: String, mime: String) {
+        runOnUiThread {
+            pendingPickId = id
+            val types = mime.split(",")
+                .map { it.trim() }
+                .filter { it.contains("/") }
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = types.firstOrNull() ?: "*/*"
+                if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
+            }
+            try {
+                openDoc.launch(intent)
+            } catch (t: Throwable) {
+                bridge.onPickDone(id, false, t.message ?: "파일 창을 열 수 없습니다", 0L)
+            }
+        }
+    }
+
+    private fun displayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            photoPrep.shutdownNow()
+        } catch (t: Throwable) {
+            // 무시
+        }
+        try {
+            ocrReader?.close()
+        } catch (t: Throwable) {
+            // 무시
+        }
+        try {
+            webView.removeJavascriptInterface("NurungjiBridge")
+            webView.stopLoading()
+            webView.destroy()
+        } catch (t: Throwable) {
+            // 무시
+        }
+        super.onDestroy()
+    }
+}
