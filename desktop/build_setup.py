@@ -20,7 +20,7 @@ import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 SRC = HERE / "src" if (HERE / "src").exists() else HERE
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 BUILD = HERE / "build" / "setup"
 PAYLOAD = BUILD / "payload"
 DIST = HERE / "dist"

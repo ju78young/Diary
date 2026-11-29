@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.2.3';
-    } catch (e) { return '1.2.3'; }
+      return v || '1.3.1';
+    } catch (e) { return '1.3.1'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -3720,6 +3720,282 @@
     return renderWeek();
   }
 
+  /* ---------------- 🔍 내용 검색 (v1.3.1) ----------------
+     전체 날짜의 일간 기록(일정·할일·메모·식단·근무현황·날씨/기온·⚡충전·약·기분·계좌 메모)과
+     월별 메모(한 줄 메모·글상자)를 한 번에 찾는다. 대소문자 구분 없이 한글·영문·숫자 모두.
+     결과는 날짜·달별로 묶어 최신(가까운) 순으로 보여 주고, 누르면 그 날짜/그 달로 이동한다. */
+  const SEARCH_MAX_ROWS = 300;
+  const SEARCH_META_DEFAULT = '검색어를 입력하면 전체 날짜의 일간 기록과 1~12월 메모에서 한 번에 찾습니다.';
+  const searchState = { q: '', scope: 'all', year: '', seq: 0 };
+
+  /** 지금 보고 있는 화면의 해 — 검색을 열면 이 해가 기본으로 골라진다 */
+  function viewYear() {
+    try {
+      if (state.view === 'memo') return memoYearMonth(state.memoMonth).year;
+      if (state.view === 'week') {
+        if (state.weekMode === 'diary' && state.diaryPage === 'memo' && state.diaryMonth) {
+          return memoYearMonth(state.diaryMonth).year;
+        }
+        return state.weekStart.getFullYear();
+      }
+      return parseYmd(state.day || todayStr()).getFullYear();
+    } catch (e) { return new Date().getFullYear(); }
+  }
+  /** 연도 목록 — 기록이 있는 해 + 지금 보는 해 + 올해 (최근 해부터) */
+  async function fillSearchYears(days, memos) {
+    const sel = $('#searchYear');
+    if (!sel) return;
+    const years = new Set();
+    (days || []).forEach(d => { const y = String(d.date || '').slice(0, 4); if (/^\d{4}$/.test(y)) years.add(y); });
+    (memos || []).forEach(m => { const y = String(m.month || '').slice(0, 4); if (/^\d{4}$/.test(y)) years.add(y); });
+    years.add(String(viewYear()));
+    years.add(String(new Date().getFullYear()));
+    const list = Array.from(years).sort().reverse();
+    if (!list.includes(searchState.year)) searchState.year = String(viewYear());
+    const sig = list.join(',');
+    if (sel.dataset.sig !== sig) {
+      sel.innerHTML = list.map(y => `<option value="${y}">${y}년</option>`).join('');
+      sel.dataset.sig = sig;
+    }
+    sel.value = searchState.year;
+  }
+
+  function searchTerms(q) {
+    return String(q == null ? '' : q).toLowerCase().replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  }
+  function searchEscRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function searchHas(text, terms) {
+    if (!text) return false;
+    const t = String(text).toLowerCase();
+    return terms.every(term => t.indexOf(term) >= 0);
+  }
+  /** 일치한 곳이 보이도록 앞뒤를 잘라 내고, 찾은 글자를 <mark> 로 강조한다 */
+  function searchSnippet(text, terms, width) {
+    const src = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (!src) return '';
+    if (!terms.length) return esc(src.length > (width || 72) ? src.slice(0, width || 72) + '…' : src);
+    const low = src.toLowerCase();
+    let at = -1;
+    terms.forEach(term => { const i = low.indexOf(term); if (i >= 0 && (at < 0 || i < at)) at = i; });
+    const W = width || 72;
+    let start = 0, end = src.length;
+    if (src.length > W) {
+      start = Math.max(0, (at < 0 ? 0 : at) - Math.floor(W / 3));
+      end = Math.min(src.length, start + W);
+      if (end === src.length) start = Math.max(0, end - W);
+    }
+    const piece = src.slice(start, end);
+    const re = new RegExp('(' + terms.map(searchEscRe).join('|') + ')', 'gi');
+    let html = '';
+    piece.split(re).forEach((p, i) => { html += (i % 2) ? '<mark>' + esc(p) + '</mark>' : esc(p); });
+    return (start > 0 ? '…' : '') + html + (end < src.length ? '…' : '');
+  }
+
+  const SEARCH_MEAL_LABEL = { breakfast: '식단·아침', lunch: '식단·점심', dinner: '식단·저녁', snack: '식단·간식' };
+
+  /** 하루 기록에서 찾은 곳 — kind 는 이동할 때 어느 칸을 짚어 줄지 정한다 */
+  function daySearchHits(day, terms) {
+    const hits = [];
+    const add = (kind, label, match, opt) => {
+      if (!searchHas(match, terms)) return;
+      const o = opt || {};
+      hits.push({
+        kind: kind, label: label,
+        snippet: o.snippet || searchSnippet(o.show != null ? o.show : match, terms),
+        schedId: o.schedId || ''
+      });
+    };
+    (day.schedules || []).forEach(s => {
+      const title = String(s.title || '');
+      if (!title) return;
+      add(s.done ? 'todo' : 'sched', s.done ? '할일' : '일정',
+        (s.time ? s.time + ' ' : '') + title, { schedId: s.id || '' });
+    });
+    add('memo', '메모', day.memo);
+    MEAL_KEYS.forEach(k => {
+      if (day.meals && day.meals[k]) add('meal', SEARCH_MEAL_LABEL[k] || '식단', day.meals[k]);
+    });
+    if (day.shift && SHIFTS[day.shift]) add('shift', '근무현황', SHIFTS[day.shift].label);
+    const w = day.weather ? WEATHERS.find(x => x.k === day.weather) : null;
+    if (w) add('weather', '날씨', w.label);
+    add('temp', '기온 메모', day.temp);
+    const evN = evChargeOf(day);
+    if (evN > 0) {
+      const won = evWonText(evN);
+      if (searchHas(won + ' ' + String(evN), terms)) {
+        hits.push({ kind: 'ev', label: '⚡ 충전', snippet: '<mark>' + esc(won) + '</mark>', schedId: '' });
+      }
+    }
+    if (day.meds && day.meds.done) add('med', '약 복용', '복용 ' + (day.meds.time || ''));
+    if (day.meds && day.meds.note) add('mednote', '약 메모', day.meds.note);
+    const mo = moodOpt(day);
+    if (mo) add('mood', '기분', mo.label);
+    if (day.account && day.account.note) add('accnote', '계좌 메모', day.account.note);
+    return hits;
+  }
+
+  /** 월별 메모에서 찾은 곳 — 글상자는 itemId 로 그 상자를 짚어 준다 */
+  function memoSearchHits(rec, terms) {
+    const hits = [];
+    if (searchHas(rec.note, terms)) {
+      hits.push({ kind: 'memonote', label: '한 줄 메모', itemId: '', snippet: searchSnippet(rec.note, terms) });
+    }
+    (rec.items || []).forEach(it => {
+      if (it.type !== 'note' || !it.text) return;
+      if (!searchHas(it.text, terms)) return;
+      hits.push({ kind: 'memobox', label: '글상자', itemId: it.id, snippet: searchSnippet(it.text, terms) });
+    });
+    return hits;
+  }
+
+  function searchDayLabel(dateStr) {
+    const d = parseYmd(dateStr);
+    return `${dateStr} (${WEEKDAYS[d.getDay()]})`;
+  }
+  function searchMonthLabel(month) {
+    const ym = memoYearMonth(month);
+    const nowYear = new Date().getFullYear();
+    return (ym.year === nowYear ? '' : ym.year + '년 ') + ym.month + '월 메모';
+  }
+
+  async function runSearch(explicit) {
+    if (typeof explicit === 'string') {
+      searchState.q = explicit;
+      const si = $('#searchInput');
+      if (si) si.value = explicit;
+      syncSearchClear();
+    }
+    const seq = ++searchState.seq;
+    const terms = searchTerms(searchState.q);
+    const meta = $('#searchMeta'), host = $('#searchResults');
+    if (!meta || !host) return;
+    let days = [], memos = [];
+    try {
+      // 연도 경계를 알려면 전체를 한 번 읽어야 한다 — 목록이 작아(수백~수천 줄) 금방이다
+      days = await getAllDays();
+      memos = await getAllMemos();
+      await fillSearchYears(days, memos);
+    } catch (e) {
+      meta.textContent = '기록을 읽지 못했습니다: ' + (e && e.message ? e.message : e);
+      return;
+    }
+    if (seq !== searchState.seq) return;
+    if (!terms.length) {
+      host.innerHTML = '';
+      meta.textContent = `${searchState.year || viewYear()}년 기록 ${days.filter(d => String(d.date).slice(0, 4) === String(searchState.year || viewYear())).length}일에서 찾습니다 · ` + SEARCH_META_DEFAULT;
+      return;
+    }
+    meta.textContent = '찾는 중…';
+    const year = String(searchState.year || viewYear());
+    const inYear = s => String(s || '').slice(0, 4) === year;
+    const allDays = days.filter(d => inYear(d.date));
+    const allMemos = memos.filter(m => inYear(m.month));
+    days = searchState.scope === 'memo' ? [] : allDays;
+    memos = searchState.scope === 'day' ? [] : allMemos;
+
+    const groups = [];
+    days.forEach(day => {
+      const hits = daySearchHits(day, terms);
+      if (hits.length) groups.push({ type: 'day', date: day.date, month: '', key: day.date, hits: hits });
+    });
+    memos.forEach(rec => {
+      const hits = memoSearchHits(rec, terms);
+      if (hits.length) groups.push({ type: 'memo', date: '', month: rec.month, key: rec.month + '-31', hits: hits });
+    });
+    groups.sort((a, b) => (a.key < b.key ? 1 : (a.key > b.key ? -1 : 0)));
+
+    let total = 0;
+    groups.forEach(g => { total += g.hits.length; });
+    if (!total) {
+      host.innerHTML = `<div class="sr-empty">${year}년에는 ‘${esc(String(searchState.q).trim())}’ 와 맞는 기록이 없습니다.<br>` +
+        `연도를 바꾸면 다른 해의 기록에서도 찾아봅니다.</div>`;
+      meta.textContent = `${year}년 · 0곳 · 다른 낱말이나 다른 연도로 찾아보세요`;
+      return;
+    }
+    const html = [];
+    let rows = 0;
+    for (const g of groups) {
+      if (rows >= SEARCH_MAX_ROWS) break;
+      const head = g.type === 'day' ? searchDayLabel(g.date) : searchMonthLabel(g.month);
+      html.push(`<div class="sr-group"><button type="button" class="sr-head" data-type="${g.type}"` +
+        ` data-date="${g.date}" data-month="${g.month}">${esc(head)}<span class="sr-go">›</span></button>`);
+      for (const h of g.hits) {
+        if (rows >= SEARCH_MAX_ROWS) break;
+        rows++;
+        html.push(`<button type="button" class="sr-row" data-type="${g.type}" data-date="${g.date}"` +
+          ` data-month="${g.month}" data-kind="${h.kind}" data-sched="${esc(h.schedId)}"` +
+          ` data-item="${esc(h.itemId || '')}">` +
+          `<span class="sr-field f-${h.kind}">${esc(h.label)}</span>` +
+          `<span class="sr-text">${h.snippet}</span></button>`);
+      }
+      html.push('</div>');
+    }
+    host.innerHTML = html.join('');
+    meta.textContent = `${year}년 · ${total}곳에서 찾았습니다` +
+      (total > rows ? ` · 최근 ${rows}곳만 보여 줍니다` : '') +
+      ' · 누르면 그 날짜로 이동';
+    $$('#searchResults .sr-row, #searchResults .sr-head').forEach(b => {
+      b.addEventListener('click', () => { jumpFromSearch(b.dataset); });
+    });
+  }
+
+  function syncSearchClear() {
+    const c = $('#searchClear');
+    if (!c) return;
+    c.classList.toggle('hidden', !($('#searchInput') || {}).value);
+  }
+  function openSearch() {
+    $('#searchModal').classList.remove('hidden');
+    searchState.year = String(viewYear());     // 보던 화면의 해가 기본
+    const inp = $('#searchInput');
+    if (inp) {
+      inp.value = searchState.q || '';
+      syncSearchClear();
+      setTimeout(() => { try { inp.focus(); } catch (e) { /* 무시 */ } }, 80);
+    }
+    runSearch();
+  }
+  function closeSearch() { $('#searchModal').classList.add('hidden'); }
+
+  function flashEl(el) {
+    if (!el) return;
+    try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    catch (e) { try { el.scrollIntoView(); } catch (e2) { /* 무시 */ } }
+    el.classList.remove('sr-flash');
+    void el.offsetWidth;              // 같은 칸을 다시 눌러도 애니메이션이 다시 돈다
+    el.classList.add('sr-flash');
+    setTimeout(() => el.classList.remove('sr-flash'), 2100);
+  }
+  const DAY_FIELD_SEL = {
+    sched: '#scheduleList', todo: '#scheduleList', memo: '#memoInput',
+    meal: '#mealList', shift: '#shiftRow', weather: '#weatherRow', temp: '#tempInput',
+    ev: '#evCharge', med: '#medOnce', mednote: '#medNote', mood: '#moodRow', accnote: '#accNote'
+  };
+  async function jumpFromSearch(ds) {
+    if (!ds) return;
+    closeSearch();
+    if (ds.type === 'memo' && ds.month) {
+      state.memoMonth = ds.month;
+      state.memo.sel = null;
+      await setView('memo', { silent: state.view === 'memo' });
+      if (ds.item) {
+        const el = $('#memoCanvas .mm-item[data-id="' + ds.item + '"]');
+        flashEl(el);
+      } else {
+        flashEl($('#memoLineInput'));
+      }
+      return;
+    }
+    if (!ds.date) return;
+    await openDay(ds.date);
+    let el = null;
+    if (ds.sched && ds.kind !== 'memo') {
+      el = $('#scheduleList .sch-item[data-id="' + ds.sched + '"]');
+    }
+    if (!el && DAY_FIELD_SEL[ds.kind]) el = $(DAY_FIELD_SEL[ds.kind]);
+    flashEl(el);
+  }
+
   /* ---------------- PDF 저장 ---------------- */
   function currentDocTitle() {
     if (state.view === 'week') return '누룽지 다이어리 ' + weekTitleOf(state.weekStart);
@@ -4977,6 +5253,39 @@
       });
     });
     $('#settingsBtn').addEventListener('click', openSettings);
+    /* 🔍 내용 검색 (v1.3.1) — 상단 검색 버튼으로 시트를 열고, 글자를 칠 때마다 찾는다 */
+    $('#searchBtn').addEventListener('click', openSearch);
+    const searchInputEl = $('#searchInput');
+    let searchTimer = 0;
+    searchInputEl.addEventListener('input', () => {
+      searchState.q = searchInputEl.value;
+      syncSearchClear();
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { runSearch(); }, 160);
+    });
+    searchInputEl.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); runSearch(); }
+    });
+    $('#searchClear').addEventListener('click', () => {
+      searchInputEl.value = '';
+      searchState.q = '';
+      syncSearchClear();
+      runSearch();
+      try { searchInputEl.focus(); } catch (e) { /* 무시 */ }
+    });
+    $$('#searchScope .seg-btn').forEach(b => b.addEventListener('click', () => {
+      searchState.scope = b.dataset.scope || 'all';
+      $$('#searchScope .seg-btn').forEach(x => {
+        x.classList.toggle('on', x === b);
+        x.setAttribute('aria-selected', x === b ? 'true' : 'false');
+      });
+      runSearch();
+    }));
+    $('#searchModal').addEventListener('click', e => { if (e.target.id === 'searchModal') closeSearch(); });
+    $('#searchYear').addEventListener('change', () => {
+      searchState.year = $('#searchYear').value || String(viewYear());
+      runSearch();
+    });
     // 주간 보기 방식 — 다이어리 보기(기본) ↔ 목록 보기
     $$('#weekModeSeg .seg-btn').forEach(b => b.addEventListener('click', async () => {
       const mode = b.dataset.weekmode === 'list' ? 'list' : 'diary';
@@ -5497,6 +5806,7 @@
         // 글자를 고치는 중이면 먼저 입력을 끝낸다 (뒤로 가기로 화면이 튀지 않게)
         const ae = document.activeElement;
         if (ae && ae.isContentEditable) { ae.blur(); return true; }
+        if ($('#searchModal') && !$('#searchModal').classList.contains('hidden')) { closeSearch(); return true; }
         if (!$('#lightbox').classList.contains('hidden')) { closeLightbox(); return true; }
         if (!$('#confirmModal').classList.contains('hidden')) { $('#confirmModal').classList.add('hidden'); return true; }
         if (!$('#settingsModal').classList.contains('hidden')) { closeSettings(); return true; }
@@ -5673,6 +5983,21 @@
       return out;
     },
     goDay: async date => { await openDay(date); },
+    // 미리보기·점검용: 내용 검색 (v1.3.1)
+    openSearch,
+    closeSearch,
+    search: async q => { await runSearch(typeof q === 'string' ? q : searchState.q); return searchDebug(); },
+    jumpFromSearch,
+    searchDebug: () => ({
+      q: searchState.q, scope: searchState.scope, year: searchState.year,
+      groups: $$('#searchResults .sr-group').length,
+      rows: $$('#searchResults .sr-row').length,
+      meta: $('#searchMeta') ? $('#searchMeta').textContent : '',
+      yearOptions: $$('#searchYear option').map(o => o.value),
+      yearValue: $('#searchYear') ? $('#searchYear').value : '',
+      marks: $$('#searchResults .sr-text mark').length,
+      first: $$('#searchResults .sr-row').slice(0, 4).map(r => r.textContent.replace(/\s+/g, ' ').trim())
+    }),
     goWeek: async mode => {
       state.weekMode = mode === 'list' ? 'list' : 'diary';
       paintWeekMode();

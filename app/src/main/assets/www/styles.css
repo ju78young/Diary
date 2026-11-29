@@ -149,21 +149,36 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer;border
   box-shadow:0 1px 2px rgba(93,74,44,.10);
 }
 
-.topbar-actions{display:flex;gap:8px;align-items:center;overflow-x:auto;scrollbar-width:none;padding-bottom:1px}
-.topbar-actions::-webkit-scrollbar{display:none}
+/* v1.3.1 — 보조 버튼이 화면 가로 폭을 꽉 채운다 (오늘 · 다이어리 · 검색 · 설정) */
+.topbar-actions{display:flex;gap:8px;align-items:center;width:100%;flex-wrap:nowrap}
+.topbar-actions .chip{flex:1 1 0;min-width:0;max-width:340px;justify-content:center}
 /* v1.2.3 — 보조 버튼을 오늘·다이어리·설정 셋으로 줄이고, 오늘을 가장 크고 눈에 띄게 */
 .chip.today{
   padding:10px 20px;font-size:15px;font-weight:850;letter-spacing:-.01em;
   background:var(--accent);color:#FFFDF8;border-color:var(--accent-2);
   box-shadow:0 3px 10px -6px var(--accent-2);
 }
-/* 세로 화면 — 남은 세 버튼이 360px 폭에서도 한 줄에 다 들어오게 */
+/* 세로 화면 — 남은 네 버튼이 360px 폭에서도 한 줄에 다 들어오게 */
 @media (max-width:430px){
   .topbar{padding-left:10px;padding-right:10px}
   .topbar-actions{gap:6px}
   .chip{padding:6px 10px;font-size:12.5px;gap:4px}
   .chip-ico{font-size:11px}
-  .chip.today{padding:9px 17px;font-size:14.5px}
+  .chip.today{padding:9px 14px;font-size:14.5px}
+  .topbar-actions .chip.today{max-width:none}
+}
+/* 400px 이하 — ‘📖 다이어리’가 네 칸 안에 한 줄로 들어가도록 글자·여백을 더 줄인다 */
+@media (max-width:400px){
+  .topbar-actions{gap:4px}
+  .topbar-actions .chip{padding:6px 3px;font-size:12px;gap:3px;letter-spacing:-.02em}
+  .topbar-actions .chip-ico{font-size:10px}
+  .topbar-actions .chip.today{font-size:13.5px;padding:7px 4px}
+}
+/* 340px 이하 */
+@media (max-width:340px){
+  .topbar-actions{gap:3px}
+  .topbar-actions .chip{padding:6px 2px;font-size:11.5px}
+  .topbar-actions .chip.today{font-size:12.5px}
 }
 /* 설정 안 구역 이름 (캘린더 동기화 · 드라이브 백업) */
 .sect-sub{font-size:12px;font-weight:800;color:var(--ink-2);margin:12px 0 6px;letter-spacing:-.01em}
@@ -980,7 +995,7 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   .topbar .icon-btn{width:30px;height:30px;font-size:17px;border-radius:9px}
   .tabs{flex:0 0 auto;margin:0;padding:2px}
   .tabs .tab{flex:0 0 auto;padding:6px 14px;font-size:12.5px;border-radius:8px;white-space:nowrap}
-  .topbar-actions{flex:1 1 auto;justify-content:flex-end;overflow:visible;padding-bottom:0}
+  .topbar-actions{flex:1 1 auto;justify-content:stretch;overflow:visible;padding-bottom:0}
   .chip{padding:5px 10px;font-size:12px}
 
   /* ── 주간 머리줄 ── */
@@ -1268,3 +1283,118 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 
 /* PDF 날짜 칸도 화면과 같은 구조 — 본문(.yw-darea)이 자리를 채우고 계좌 줄은 칸 바닥에 */
 .yw-dinner{flex:0 0 auto;min-height:0;display:flex;flex-direction:column;gap:0.2mm}
+
+/* ────────────────────────────────────────────────────────────────────────────
+   🔍 내용 검색 (v1.3.1)
+   상단 `🔍 검색` 을 누르면 아래에서 시트가 올라오고, 전체 날짜의 일간 기록과
+   월별 메모 글자에서 찾은 곳을 날짜와 함께 보여 준다. 항목을 누르면 그 날짜로 이동.
+   ──────────────────────────────────────────────────────────────────────────── */
+.search-backdrop{align-items:flex-end}
+.search-sheet{max-width:640px}
+.search-sheet .sheet-body{gap:9px;padding-top:10px;padding-bottom:calc(14px + var(--safe-b))}
+.search-body{min-height:0}
+
+.search-field{
+  display:flex;align-items:center;gap:7px;
+  padding:8px 10px;border-radius:13px;
+  background:var(--card);border:1px solid var(--line-2);
+  box-shadow:0 1px 2px rgba(93,74,44,.06) inset;
+}
+.search-field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px rgba(185,107,69,.12)}
+.sf-ico{font-size:14px;line-height:1;opacity:.7;flex:0 0 auto}
+.search-input{
+  flex:1;min-width:0;border:none;background:none;outline:none;
+  font-family:inherit;font-size:14.5px;font-weight:600;color:var(--ink);padding:2px 0;
+}
+.search-input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
+.search-input::placeholder{color:var(--ink-3);font-weight:500;font-size:13px}
+.sf-clear{
+  flex:0 0 auto;width:24px;height:24px;border-radius:50%;
+  background:var(--paper-3);color:var(--ink-2);font-size:12px;font-weight:800;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+.sf-clear:active{transform:scale(.92)}
+
+.search-scope{display:flex;gap:3px;padding:2.5px;background:var(--paper-3);border-radius:11px}
+.search-scope .seg-btn{font-size:12.5px;padding:6px 4px;border-radius:8px}
+
+.search-meta{font-size:11.5px;color:var(--ink-3);line-height:1.45;padding:0 2px;min-height:16px}
+
+.search-results{display:flex;flex-direction:column;gap:9px;overflow-y:auto;min-height:0;padding-bottom:4px}
+.sr-empty{padding:18px 6px;text-align:center;font-size:12.5px;color:var(--ink-3);line-height:1.6}
+
+.sr-group{
+  border:1px solid var(--line);border-radius:13px;background:var(--card);
+  overflow:hidden;box-shadow:var(--shadow);flex:0 0 auto;
+}
+.sr-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;
+  padding:8px 11px;text-align:left;
+  font-size:12.5px;font-weight:800;color:var(--accent-2);
+  background:var(--paper-2);border-bottom:1px solid var(--line);
+  font-variant-numeric:tabular-nums;
+}
+.sr-head:active{background:var(--paper-3)}
+.sr-go{color:var(--ink-3);font-size:15px;line-height:1}
+.sr-row{
+  display:flex;align-items:flex-start;gap:7px;width:100%;
+  padding:8px 11px;text-align:left;
+  border-top:1px solid rgba(228,217,196,.6);
+}
+.sr-group .sr-head + .sr-row{border-top:none}
+.sr-row:active{background:var(--paper-2)}
+.sr-field{
+  flex:0 0 auto;margin-top:1px;
+  padding:2px 7px;border-radius:999px;
+  font-size:10.5px;font-weight:800;letter-spacing:-.01em;white-space:nowrap;
+  background:var(--paper-3);color:var(--ink-2);
+}
+.sr-field.f-sched{background:var(--blue-soft);color:var(--blue)}
+.sr-field.f-todo{background:var(--green-soft);color:var(--green)}
+.sr-field.f-memo{background:var(--sun-soft);color:#8A6512}
+.sr-field.f-meal{background:var(--orange-soft);color:#B26A16}
+.sr-field.f-shift{background:var(--purple-soft);color:var(--purple)}
+.sr-field.f-temp,.sr-field.f-weather{background:var(--teal-soft);color:var(--teal)}
+.sr-field.f-ev{background:#F6EAD9;color:#96632A}
+.sr-field.f-memobox,.sr-field.f-memonote{background:#F4E3ED;color:#8E4A6B}
+.sr-text{
+  flex:1;min-width:0;
+  font-size:12.8px;line-height:1.5;color:var(--ink);
+  overflow-wrap:anywhere;white-space:pre-wrap;
+}
+.sr-text mark{
+  background:#FBE3A6;color:#5C3B00;font-weight:800;border-radius:4px;padding:0 1px;
+}
+/* 결과를 누르고 이동한 화면에서 그 칸을 잠깐 표시 */
+.sr-flash{
+  animation:srflash 2s ease-out 1;
+  border-radius:10px;
+}
+@keyframes srflash{
+  0%{box-shadow:0 0 0 0 rgba(232,179,65,0);background-color:rgba(251,235,200,.9)}
+  18%{box-shadow:0 0 0 4px rgba(232,179,65,.55);background-color:rgba(251,235,200,.9)}
+  100%{box-shadow:0 0 0 4px rgba(232,179,65,0);background-color:transparent}
+}
+@media (max-width:430px){
+  .search-sheet .sheet-body{gap:8px;padding-left:12px;padding-right:12px}
+  .search-input{font-size:14px}
+  .search-scope .seg-btn{font-size:12px}
+  .sr-text{font-size:12.4px}
+}
+
+/* 검색 연도 — 고른 해의 1월~12월 안에서만 찾는다 */
+.search-year{display:flex;align-items:center;gap:8px;min-height:26px;padding:0 1px}
+.search-year-select{
+  flex:0 0 auto;appearance:none;-webkit-appearance:none;
+  font-family:inherit;font-size:12.5px;font-weight:800;color:var(--accent-2);
+  padding:5px 24px 5px 10px;border-radius:9px;
+  border:1px solid #EAD9C8;background:#F7EDE4;
+  background-image:linear-gradient(45deg,transparent 50%,var(--accent-2) 50%),linear-gradient(135deg,var(--accent-2) 50%,transparent 50%);
+  background-position:calc(100% - 13px) 11px,calc(100% - 8px) 11px;
+  background-size:5px 5px,5px 5px;background-repeat:no-repeat;
+}
+.search-year-select:focus{outline:none;box-shadow:0 0 0 3px rgba(185,107,69,.14)}
+.search-year-hint{font-size:11px;color:var(--ink-3);line-height:1.4}
+@media (max-width:430px){
+  .search-year-hint{font-size:10.5px}
+}
