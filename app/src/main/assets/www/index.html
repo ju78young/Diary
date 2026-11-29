@@ -68,6 +68,7 @@
         <button class="mini-btn" id="wpbMinus" aria-label="더 작게">−</button>
         <button class="mini-btn" id="wpbPlus" aria-label="더 크게">＋</button>
         <button class="mini-btn" id="wpbCrop">✂️ 자르기</button>
+        <button class="mini-btn" id="wpbFront" hidden>앞으로</button>
         <button class="mini-btn" id="wpbReset">초기화</button>
         <button class="mini-btn solid" id="wpbDone">완료</button>
       </div>
@@ -107,6 +108,8 @@
             <div class="memo-empty" id="memoEmpty">관리비 영수증 · 급여명세서 · 자산현황 캡처를 올리고<br>손으로 끌어 원하는 곳에 놓아 보세요.</div>
           </div>
         </div>
+        <!-- ⚡ 그 달 전기차 충전 합계 (기록이 있을 때만) -->
+        <div id="memoEv" class="memo-ev-wrap hidden"></div>
       </div>
 
       <!-- 선택한 항목 툴바 -->
@@ -149,6 +152,20 @@
         <div class="card">
           <div class="card-head"><span class="card-label">근무현황</span><span class="card-hint">터치해서 선택</span></div>
           <div class="shift-row" id="shiftRow"></div>
+        </div>
+
+        <!-- ⚡ 전기차 충전 금액 — 그날 금액과 이번 달 누적 -->
+        <div class="card ev-card">
+          <div class="card-head">
+            <span class="card-label">⚡ 전기차 충전</span>
+            <span class="card-hint" id="evMonthState">이번 달 기록 없음</span>
+          </div>
+          <div class="ev-row">
+            <input type="text" id="evCharge" class="text-input money-input" inputmode="numeric" maxlength="12"
+              placeholder="충전 금액 (원)" aria-label="전기차 충전 금액(원)">
+            <button type="button" class="mini-btn" id="evClear" aria-label="이 날 충전 금액 지우기">지우기</button>
+          </div>
+          <div class="ev-line" id="evMonthLine"></div>
         </div>
 
         <div class="card">

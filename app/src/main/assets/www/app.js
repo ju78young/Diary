@@ -6,7 +6,7 @@
    - PDF 저장(안드로이드 PrintManager / 브라우저 인쇄)
    ============================================================ */
 (function () {
-  const APP_VERSION = '1.1.9';
+  const APP_VERSION = '1.2.1';
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
     { k: 'sunny', e: '☀️', label: '맑음' },
@@ -235,6 +235,7 @@
       meds: { done: false, time: '', note: '', morning: false, lunch: false, evening: false },
       shopping: [],
       account: { amount: '', profit: '', pension: '', isa: '', note: '', photos: [], index: null },
+      evCharge: '',                       // ⚡ 전기차 충전 금액 (숫자만, 원) — v1.2.1
       updatedAt: 0
     };
   }
@@ -250,6 +251,8 @@
     if (typeof d.meds.note !== 'string') d.meds.note = '';
     // 기분·상태 이모티콘 — 목록에 없는 값은 비운다
     if (typeof d.mood !== 'string' || !MOODS.some(m => m.k === d.mood)) d.mood = '';
+    // ⚡ 전기차 충전 금액 — 숫자만 남긴다 (v1.2.1). 예전 기록에는 없으니 빈 값으로 둔다
+    d.evCharge = onlyDigits(d.evCharge).slice(0, 12);
     // 장보기(v1.1.7에서 화면에서 뺐다) — 예전 기록·백업은 그대로 보관한다
     if (!Array.isArray(d.shopping)) d.shopping = [];
     if (!Array.isArray(d.schedules)) d.schedules = [];
@@ -279,6 +282,7 @@
   }
   async function putDay(day) {
     day.updatedAt = Date.now();
+    evMonthCache.delete(String(day.date || '').slice(0, 7));   // 그 달 전기차 충전 합계를 다시 센다
     const st = await tx('days', 'readwrite');
     await reqP(st.put(day));
   }
@@ -619,6 +623,7 @@
     pdfMonth: 0,                // 한 달 PDF에서 고른 달 (0 이면 보고 있는 화면의 달)
     diaryPage: 'week',          // 다이어리 보기 지금 장 — 'week' | 'memo'
     diaryMonth: '',             // 메모 장이면 그 달 (YYYY-MM)
+    diaryMemo: null,            // 메모 장의 월별 메모 기록 { month, rec } — 사진 배치용 (v1.2.1)
 
     memoMonth: memoMonthKey(new Date()),
     view: 'week',
@@ -945,6 +950,7 @@
     return !!(day.memo || day.schedules.length || day.photos.length || day.weather || day.shift || day.mood
       || day.meals.breakfast || day.meals.lunch || day.meals.dinner || day.meals.snack
       || day.meds.done || day.meds.note
+      || evChargeOf(day) > 0
       || day.account.amount || day.account.pension || day.account.isa || day.account.index || day.account.note || day.account.photos.length);
   }
 
@@ -963,6 +969,9 @@
     const medBadge = medLabel ? `<span class="badge med">💊 ${medLabel}</span>` : '';
     const mo = moodOpt(day);
     const moodBadge = mo ? `<span class="badge mood" title="${mo.label}">${mo.e} ${mo.label}</span>` : '';
+  // ⚡ 전기차 충전 — 그날 금액, 말일이면 그 달 합계
+  const evSum = isMonthEnd(day.date) ? await evMonthSum(date.getFullYear(), date.getMonth() + 1) : null;
+  const evBadge = evHeadBadge(day, 'dc', evSum);
 
     let body = '';
 
@@ -1006,7 +1015,7 @@
         ${isToday ? '<div class="dc-today-dot"></div>' : ''}
       </div>
       <div class="dc-main">
-        <div class="dc-badges">${badge}${wIco}${moodBadge}${medBadge}${temp}</div>
+        <div class="dc-badges">${badge}${wIco}${moodBadge}${medBadge}${evBadge}${temp}</div>
         ${body}
       </div>`;
     btn.addEventListener('click', () => openDay(day.date));
@@ -1061,8 +1070,8 @@
     }
     return out;
   }
-  /** 그날 칸의 머리 — 날짜·요일·근무조·날씨·기분 */
-  function wdDayHead(day, d, wd) {
+  /** 그날 칸의 머리 — 날짜·요일·근무조·날씨·기분 (+ 말일이면 ⚡ 그달 충전 합계) */
+  function wdDayHead(day, d, wd, evSum) {
     const sh = day.shift && SHIFTS[day.shift]
       ? `<span class="wd-sh ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].short}</span>` : '';
     const we = WEATHERS.find(w => w.k === day.weather);
@@ -1072,6 +1081,7 @@
         <span class="wd-dwd${wd === 0 ? ' sun' : (wd === 6 ? ' sat' : '')}">${WEEKDAYS[wd]}</span>
         ${sh}${we ? `<span class="wd-w">${we.e}</span>` : ''}${mo ? `<span class="wd-mood" title="${mo.label}">${mo.e}</span>` : ''}
         ${day.temp ? `<span class="wd-temp">${esc(day.temp)}</span>` : ''}
+        ${evHeadBadge(day, 'wd', evSum)}
       </div>`;
   }
   /** 주간 다이어리 한 장의 HTML — #wdPage 안에 그대로 그린다 */
@@ -1096,9 +1106,11 @@
       }
       // 사진은 날짜 칸 본문(계좌 줄 위)에 백분율 좌표로 놓는다 — PDF와 같은 좌표계
       const photos = await photoLayerHtml(day, 'wd', id => photoUrl(id, true));
+      // 말일 칸에는 그 달 ⚡ 전기차 충전 합계를 머리줄에 함께 보여 준다
+      const evSum = isMonthEnd(ds) ? await evMonthSum(d.getFullYear(), d.getMonth() + 1) : null;
       cells.push(`<button type="button" class="wd-cell wd-day${ds === tstr ? ' today' : ''}" data-date="${ds}"
           aria-label="${mmd(d)} ${WEEKDAYS[wd]}요일 일간 보기">
-          ${wdDayHead(day, d, wd)}
+          ${wdDayHead(day, d, wd, evSum)}
           <div class="wd-dbody ruled">
             <div class="wd-darea">
               <div class="wd-dinner">
@@ -1136,6 +1148,7 @@
     const host = $('#wdPage');
     if (!host) return;
     if (state.diaryPage === 'memo') return renderDiaryMemo();
+    if (state.photoSel && state.photoSel.kind === 'diaryMemo') state.photoSel = null;   // ○월 메모 사진 선택은 메모 장에서만
     const mon = state.weekStart;
     const start = addDays(mon, -1);            // 일요일
     const end = addDays(start, 6);             // 토요일
@@ -1170,8 +1183,10 @@
   async function goDiaryMemo(year, month) {
     state.diaryPage = 'memo';
     state.diaryMonth = `${year}-${pad(month)}`;
+    state.weekMode = 'diary';            // 목록 보기에서 넘어와도 메모 장이 보이게
+    paintWeekMode();
     if (state.photoMode) setPhotoMode(false);
-    await renderWeekDiary();
+    await setView('week', { silent: true });
   }
   /** 그 달 첫 주간 장으로 */
   async function goDiaryMonthWeeks(year, month) {
@@ -1232,6 +1247,10 @@
     const ym = memoYearMonth(key);
     let rec = null;
     try { rec = await getMemo(key); } catch (e) { rec = null; }
+    if (!rec) rec = { month: key, items: [], note: '' };
+    state.diaryMemo = { month: key, rec };        // 사진 배치(이동·크기)에서 쓸 기록
+    if (state.photoSel && state.photoSel.kind !== 'diaryMemo') state.photoSel = null;
+    if (state.photoSel && state.photoSel.month !== key) state.photoSel = null;
     const items = ((rec && rec.items) || []).slice().sort((a, b) => (a.z || 1) - (b.z || 1));
     revokeAll();
     const blocks = [];
@@ -1241,9 +1260,12 @@
       if (it.type === 'photo') {
         const u = await photoUrl(it.photoId, false);
         if (!u) continue;
-        blocks.push(`<img class="wms-item wms-photo" src="${u}" alt="" style="${geom}">`);
+        // 사진 배치를 켜면 이 상자를 눌러 선택하고 끌어 옮기거나 모서리로 크기를 바꾼다
+        blocks.push(`<span class="wms-item wms-photo" data-id="${it.id}" data-pid="${it.photoId}"` +
+          ` data-ar="${(Number(it.ar) || 0.75).toFixed(3)}" style="${geom}">` +
+          `<img src="${u}" alt="" draggable="false"><i class="wms-handle" aria-hidden="true"></i></span>`);
       } else {
-        blocks.push(`<div class="wms-item wms-note" style="${geom}">${esc(it.text || '')}</div>`);
+        blocks.push(`<div class="wms-item wms-note" data-id="${it.id}" style="${geom}">${esc(it.text || '')}</div>`);
       }
     }
     const photos = items.filter(i => i.type === 'photo').length;
@@ -1255,6 +1277,7 @@
       ? blocks.join('')
       : `<div class="wms-empty"><b>${ym.month}월 메모</b><span>(비어 있음)</span></div>`;
     host.dataset.page = 'memo';
+    const evSum = await evMonthSum(ym.year, ym.month);
     host.innerHTML = `
       ${wdMonthTabs(ym.month, true)}
       <div class="wd-head">
@@ -1263,6 +1286,7 @@
         <span class="wd-year">${ym.year}</span>
         <span class="wd-range">${ym.month}월 결산 · 가로 A4</span>
       </div>
+      ${evMonthLineHtml(evSum, 'wms-ev')}
       <div class="wms-wrap"><div class="wms-stage" id="wmsStage">${stage}</div></div>
       <div class="wms-bar">
         <button type="button" class="mini-btn" id="wmsPrev">‹ ${ym.month}월 마지막 주</button>
@@ -1285,6 +1309,7 @@
       toast(`${ym.month}월 메모를 고칩니다 · 끌어서 옮기고 모서리로 크기 조절`, 3200);
     });
     applyWeekZoom();
+    paintPhotoMode();          // 사진 배치 중이면 선택 표시·아래 바를 되살린다
     updateHeader();
   }
 
@@ -1323,11 +1348,13 @@
     const hint = $('#wdHint');
     if (!hint) return;
     if (state.diaryPage === 'memo') {
-      hint.textContent = '‹ › 로 달을 넘기고 월 색인을 눌러 그 달로 갑니다 · ✎ 이 달 메모 고치기로 사진·글상자를 옮기세요';
+      hint.textContent = state.photoMode
+        ? '사진을 눌러 선택한 뒤 끌어 옮기고, 모서리를 끌거나 아래 버튼으로 크기를 바꿉니다 · 이 자리 그대로 PDF 결산 장에 찍힙니다'
+        : '‹ › 로 달을 넘기고 월 색인을 눌러 그 달로 갑니다 · 🖼️ 사진 배치로 사진을 옮기거나 ✎ 이 달 메모 고치기로 글상자를 고칩니다';
       return;
     }
     if (state.photoMode) {
-      hint.textContent = '사진을 끌어 옮기고 오른쪽 아래 모서리를 끌면 크기가 바뀝니다 · 아래 버튼으로도 조절 · 이 자리 그대로 PDF에 찍힙니다';
+      hint.textContent = '사진을 눌러 선택한 뒤 끌어 옮기고, 모서리를 끌거나 아래 버튼으로 크기를 바꿉니다 · 이 자리 그대로 PDF에 찍힙니다';
       return;
     }
     hint.textContent = isWideLayout()
@@ -1499,21 +1526,172 @@
     if (state.weekDays) state.weekDays[date] = day;
   }
 
+  /* ---------------- 다이어리 보기의 ○월 메모 장 — 사진 배치 (v1.2.1) ----------------
+     주간 ‘다이어리 보기’에서 ○월 메모 장을 보며 상단 🖼️ 사진 배치를 켜면, 그 장의
+     사진을 눌러 선택하고 끌어 옮기거나 오른쪽 아래 모서리로 크기를 바꿀 수 있다.
+     미선택 사진은 먼저 선택만 되고 움직이지 않는다. 저장은 월별 메모 기록(memos 저장소)
+     그대로라서 1년·한 달 PDF 결산 장에도 꼭 같은 자리로 찍힌다. */
+  function diaryMemoRec() {
+    const dm = state.diaryMemo;
+    return dm && dm.rec ? dm.rec : null;
+  }
+  function diaryMemoItem(itemId) {
+    const rec = diaryMemoRec();
+    if (!rec || !itemId) return null;
+    return (rec.items || []).find(i => i.id === itemId) || null;
+  }
+  let diaryMemoSaveTimer = 0;
+  function scheduleDiaryMemoSave(delay) {
+    const rec = diaryMemoRec();
+    if (!rec) return;
+    clearTimeout(diaryMemoSaveTimer);
+    diaryMemoSaveTimer = setTimeout(() => {
+      diaryMemoSaveTimer = 0;
+      putMemo(rec).catch(() => { /* 다음 입력에서 다시 저장된다 */ });
+    }, delay == null ? 300 : delay);
+  }
+  function selectDiaryMemoPhoto(itemId, pid) {
+    const rec = diaryMemoRec();
+    state.photoSel = (rec && itemId)
+      ? { kind: 'diaryMemo', month: rec.month, itemId: String(itemId), pid: String(pid || '') }
+      : null;
+    markPhotoSelection();
+    paintPhotoBar();
+  }
+  /** 메모 장 사진 상자의 자리·크기를 2자리로 다듬고 화면에 바로 앉힌다 */
+  function applyDiaryMemoGeom(el, item) {
+    item.x = Number(clampNum(item.x, 0, 100).toFixed(2));
+    item.y = Number(clampNum(item.y, 0, 100).toFixed(2));
+    item.w = Number(clampNum(item.w, MEMO_MIN_W, 100).toFixed(2));
+    item.h = Number(clampNum(item.h, MEMO_MIN_H, 100).toFixed(2));
+    applyMemoGeom(el, item);
+  }
+  /** 메모 장 사진 포인터 — 미선택이면 선택만, 선택된 사진이면 이동·크기 조절 */
+  function diaryMemoPointerDown(ev, el) {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    const rec = diaryMemoRec();
+    const item = diaryMemoItem(el.dataset.id);
+    if (!rec || !item || !$('#wmsStage')) return;
+    const onHandle = !!(ev.target.closest && ev.target.closest('.wms-handle'));
+    const sel = state.photoSel;
+    const wasSel = !!(sel && sel.kind === 'diaryMemo' && sel.itemId === item.id);
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (!wasSel) { selectDiaryMemoPhoto(item.id, item.photoId); return; }   // 먼저 선택만 — 끌어도 움직이지 않는다
+    diaryMemoDragStart(ev, el, item, onHandle ? 'resize' : 'move');
+  }
+  function diaryMemoDragStart(ev, el, item, mode) {
+    const stage = $('#wmsStage');
+    if (!stage) return;
+    const vis = wdVisualBox(stage);            // 확대 배율이 걸려 있어도 손가락 이동량 그대로
+    if (!vis.w || !vis.h) return;
+    const ar = Number(item.ar) || 0.75;
+    const sx = ev.clientX, sy = ev.clientY;
+    const st = { x: item.x, y: item.y, w: item.w, h: item.h };
+    let moved = false, raf = 0;
+    const paint = () => { raf = 0; applyMemoGeom(el, item); };
+    const onMove = e => {
+      const dxPx = e.clientX - sx, dyPx = e.clientY - sy;
+      if (!moved && Math.hypot(dxPx, dyPx) < 3) return;
+      moved = true;
+      const dx = dxPx / vis.w * 100, dy = dyPx / vis.h * 100;
+      if (mode === 'resize') {
+        const w = clampNum(st.w + dx, MEMO_MIN_W, Math.max(MEMO_MIN_W, 100 - st.x));
+        item.w = w;
+        item.h = clampNum(w * MEMO_RATIO / ar, MEMO_MIN_H, Math.max(MEMO_MIN_H, 100 - st.y));
+      } else {
+        item.x = clampNum(st.x + dx, 0, Math.max(0, 100 - item.w));
+        item.y = clampNum(st.y + dy, 0, Math.max(0, 100 - item.h));
+      }
+      clampMemoItem(item);
+      if (!raf) raf = requestAnimationFrame(paint);
+    };
+    const finish = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      if (!moved) return;
+      applyDiaryMemoGeom(el, item);
+      scheduleDiaryMemoSave(0);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  }
+  /** 아래 바의 작게/보통/크게/−/＋ 를 메모 장 사진에 적용 (캔버스 폭 대비 %) */
+  function scaleDiaryMemoPhoto(cur, kind) {
+    const item = cur.item;
+    const ar = Number(item.ar) || 0.75;
+    let w;
+    if (kind === 'plus') w = item.w * 1.18;
+    else if (kind === 'minus') w = item.w * 0.85;
+    else if (kind === 'large') w = Math.max(PH_PRESETS.large, item.w * 1.2);
+    else if (kind === 'small') w = Math.min(PH_PRESETS.small, item.w * 0.8);
+    else w = PH_PRESETS[kind] || item.w;
+    w = clampNum(w, MEMO_MIN_W, 100);
+    let h = w * MEMO_RATIO / ar;
+    if (h > 100) { h = 100; w = clampNum(h * ar / MEMO_RATIO, MEMO_MIN_W, 100); }
+    const cx = item.x + item.w / 2, cy = item.y + item.h / 2;
+    item.w = w; item.h = h;
+    item.x = clampNum(cx - w / 2, 0, Math.max(0, 100 - w));
+    item.y = clampNum(cy - h / 2, 0, Math.max(0, 100 - h));
+    clampMemoItem(item);
+    applyDiaryMemoGeom(cur.el, item);
+    scheduleDiaryMemoSave(0);
+  }
+  /** ‘초기화’ — 사진을 올릴 때의 기본 크기로 되돌려 장 가운데에 놓는다 */
+  function resetDiaryMemoPhoto(cur) {
+    const item = cur.item;
+    const ar = Number(item.ar) || 0.75;
+    let h = 46, w = h * ar / MEMO_RATIO;
+    if (w > 68) { w = 68; h = w * MEMO_RATIO / ar; }
+    item.w = clampNum(w, MEMO_MIN_W, 100);
+    item.h = clampNum(h, MEMO_MIN_H, 100);
+    item.x = clampNum((100 - item.w) / 2, 0, Math.max(0, 100 - item.w));
+    item.y = clampNum((100 - item.h) / 2, 0, Math.max(0, 100 - item.h));
+    clampMemoItem(item);
+    applyDiaryMemoGeom(cur.el, item);
+    scheduleDiaryMemoSave(0);
+  }
+  /** ‘앞으로’ — 메모 장 사진을 맨 위로 (월별 메모 기록의 z) */
+  function bringSelectedPhotoFront() {
+    const cur = selectedPhoto();
+    if (!cur) { toast('먼저 사진을 눌러 선택하세요', 2400); return; }
+    if (cur.kind !== 'diaryMemo') { toast('‘앞으로’는 ○월 메모 장 사진에만 씁니다', 2600); return; }
+    const rec = diaryMemoRec();
+    if (!rec) return;
+    cur.item.z = memoNextZ(rec);
+    cur.el.style.zIndex = String(cur.item.z);
+    scheduleDiaryMemoSave(0);
+    toast('맨 앞으로 가져왔습니다', 1600);
+  }
+
   function selectedPhoto() {
     const sel = state.photoSel;
     if (!sel) return null;
+    if (sel.kind === 'diaryMemo') {
+      const rec = diaryMemoRec();
+      const item = diaryMemoItem(sel.itemId);
+      const el = $(`#wdPage .wms-item[data-id="${sel.itemId}"]`);
+      if (!rec || !item || !el) return null;
+      return { kind: 'diaryMemo', el, item, month: rec.month, pid: item.photoId, date: '', day: null, photo: null };
+    }
     const el = $(`#wdPage .wd-ph[data-date="${sel.date}"][data-pid="${sel.pid}"]`);
     if (!el) return null;
     const day = state.weekDays ? state.weekDays[sel.date] : null;
     const photo = day ? (day.photos || []).find(x => x.id === sel.pid) : null;
-    return { el, day, photo, date: sel.date, pid: sel.pid };
+    return { kind: 'day', el, day, photo, date: sel.date, pid: sel.pid };
   }
   function markPhotoSelection() {
+    const sel = state.photoSel;
+    const memo = !!(sel && sel.kind === 'diaryMemo');
     $$('#wdPage .wd-ph').forEach(el => el.classList.toggle('sel',
-      !!state.photoSel && el.dataset.date === state.photoSel.date && el.dataset.pid === state.photoSel.pid));
+      !!sel && !memo && el.dataset.date === sel.date && el.dataset.pid === sel.pid));
+    $$('#wdPage .wms-item').forEach(el => el.classList.toggle('sel', memo && el.dataset.id === sel.itemId));
   }
   function selectPhoto(date, pid) {
-    state.photoSel = (date && pid) ? { date: String(date), pid: String(pid) } : null;
+    state.photoSel = (date && pid) ? { kind: 'day', date: String(date), pid: String(pid) } : null;
     markPhotoSelection();
     paintPhotoBar();
   }
@@ -1521,16 +1699,29 @@
     const cur = selectedPhoto();
     const bar = $('#wdPhotoBar');
     if (bar) bar.classList.toggle('hidden', !state.photoMode);
-    ['#wpbSmall', '#wpbNormal', '#wpbLarge', '#wpbMinus', '#wpbPlus', '#wpbReset'].forEach(id => {
+    ['#wpbSmall', '#wpbNormal', '#wpbLarge', '#wpbMinus', '#wpbPlus', '#wpbCrop', '#wpbReset'].forEach(id => {
       const b = $(id);
       if (b) b.disabled = !cur;
     });
+    // ‘앞으로’는 ○월 메모 장 사진에만 쓴다 (날짜 칸 사진은 칸 순서대로 찍힌다)
+    const front = $('#wpbFront');
+    if (front) {
+      const memo = !!(cur && cur.kind === 'diaryMemo');
+      front.hidden = !memo;
+      front.disabled = !memo;
+    }
     const label = $('#wpbLabel');
     if (label) {
-      const n = state.photoSel && state.weekDays && state.weekDays[state.photoSel.date]
-        ? (state.weekDays[state.photoSel.date].photos || []).length : 0;
-      label.textContent = cur ? `${photoShortDate(cur.date)} 사진` : '사진을 눌러 선택';
-      if (cur && n > 1) label.textContent += ` (${n}장 중)`;
+      if (cur && cur.kind === 'diaryMemo') {
+        const rec = diaryMemoRec();
+        const n = rec ? (rec.items || []).filter(i => i.type === 'photo').length : 0;
+        label.textContent = `${memoYearMonth(cur.month).month}월 메모 사진` + (n > 1 ? ` (${n}장 중)` : '');
+      } else {
+        const n = state.photoSel && state.photoSel.kind === 'day' && state.weekDays && state.weekDays[state.photoSel.date]
+          ? (state.weekDays[state.photoSel.date].photos || []).length : 0;
+        label.textContent = cur ? `${photoShortDate(cur.date)} 사진` : '사진을 눌러 선택';
+        if (cur && n > 1) label.textContent += ` (${n}장 중)`;
+      }
     }
   }
   /** 사진 배치 모드 켜고 끄기 */
@@ -1539,7 +1730,7 @@
     state.photoMode = next;
     if (!next) state.photoSel = null;
     paintPhotoMode();            // 클래스·단추·플로팅 바를 한 곳에서 맞춘다
-    if (next) toast('사진을 끌어 옮기고, 모서리를 끌거나 아래 버튼으로 크기를 바꾸세요', 3800);
+    if (next) toast('사진을 눌러 선택한 뒤 끌어 옮기고, 모서리를 끌거나 아래 버튼으로 크기를 바꾸세요', 3800);
   }
   /** 다시 그린 뒤 모드 표시만 되살린다 */
   function paintPhotoMode() {
@@ -1556,9 +1747,19 @@
     paintWeekHint();
   }
 
-  /** 사진을 끌어 옮기기 / 모서리를 끌어 크기 바꾸기 (Pointer Events — 터치·마우스 공통) */
+  /** 사진을 끌어 옮기기 / 모서리를 끌어 크기 바꾸기 (Pointer Events — 터치·마우스 공통)
+      v1.2.1: 선택되지 않은 사진은 먼저 선택만 되고 움직이지 않는다. 손가락을 살짝 끌어도
+      미선택 상태에서는 자리가 그대로이고, 선택된 사진을 다시 끌면 그때 이동·크기 조절된다. */
   function photoDragStart(ev, el, mode) {
     if (ev.button !== undefined && ev.button !== 0) return;
+    const sel = state.photoSel;
+    const wasSel = !!(sel && sel.kind !== 'diaryMemo' && sel.date === el.dataset.date && sel.pid === el.dataset.pid);
+    if (!wasSel) {                       // 미선택 → 선택만 (끌어도 움직이지 않는다)
+      if (ev.cancelable) ev.preventDefault();
+      ev.stopPropagation();
+      selectPhoto(el.dataset.date, el.dataset.pid);
+      return;
+    }
     const lb = photoLayerOf(el);
     if (!lb) return;
     const st = photoLayoutOnScreen(el);
@@ -1617,6 +1818,7 @@
   async function scaleSelectedPhoto(kind) {
     const cur = selectedPhoto();
     if (!cur) return;
+    if (cur.kind === 'diaryMemo') { scaleDiaryMemoPhoto(cur, kind); return; }
     const lb = photoLayerOf(cur.el);
     const st = photoLayoutOnScreen(cur.el);
     if (!lb || !st) return;
@@ -1645,6 +1847,11 @@
   async function resetSelectedPhoto() {
     const cur = selectedPhoto();
     if (!cur) return;
+    if (cur.kind === 'diaryMemo') {
+      resetDiaryMemoPhoto(cur);
+      toast('사진을 기본 크기·장 가운데로 되돌렸습니다', 2200);
+      return;
+    }
     await savePhotoLayout(cur.date, cur.pid, null).catch(() => {});
     await renderWeekDiary();
     selectPhoto(cur.date, cur.pid);
@@ -1792,6 +1999,13 @@
     }
     $('#memoStageTitle').innerHTML = `<b>${ym.month}</b>월 메모`;
     $('#memoStageYear').textContent = String(ym.year);
+    // ⚡ 전기차 충전 — 그 달 합계도 함께 (기록이 있을 때만)
+    const evSum = await evMonthSum(ym.year, ym.month);
+    const evEl = $('#memoEv');
+    if (evEl) {
+      evEl.innerHTML = evMonthLineHtml(evSum, 'memo-ev');
+      evEl.classList.toggle('hidden', !(evSum && evSum.sum > 0));
+    }
 
     const rec = await getMemo(key);
     if (seq !== memoLoadSeq || state.view !== 'memo' || state.memoMonth !== key) return;   // 그 사이 달을 옮겼다
@@ -1875,11 +2089,15 @@
     el.addEventListener('pointerdown', ev => {
       if (ev.button !== undefined && ev.button !== 0) return;
       const onHandle = !!(ev.target.closest && ev.target.closest('.mm-handle'));
-      const already = state.memo.sel === item.id && (Date.now() - (state.memo.selAt || 0)) < 700;
+      const wasSel = state.memo.sel === item.id;
+      const already = wasSel && (Date.now() - (state.memo.selAt || 0)) < 700;
       if (!onHandle && ev.target.closest && ev.target.closest('.mm-note-text')) {
         return;                       // 글자 영역은 memoNoteTextDown 이 직접 다룬다
       }
       ev.preventDefault();
+      // v1.2.1 — 선택되지 않은 사진·글상자는 먼저 선택만 한다.
+      // (건드리기만 해도 바로 끌려가던 문제: 손가락을 살짝 끌어도 미선택이면 움직이지 않는다)
+      if (!wasSel) { selectMemoItem(item.id); return; }
       selectMemoItem(item.id);
       memoDragStart(ev, item, onHandle ? 'resize' : 'move', already);
     });
@@ -1902,13 +2120,15 @@
     } catch (e) { /* 선택 실패해도 입력은 된다 */ }
   }
 
-  /** 글자 영역 포인터 — 5px 넘게 끌면 글상자를 옮기고, 톡이면 글자를 고친다 (v1.1.8) */
+  /** 글자 영역 포인터 — 선택된 상자를 5px 넘게 그으면 옮기고, 톡이면 글자를 고친다 (v1.1.8)
+      v1.2.1: 선택되지 않은 상자는 먼저 선택만 하고, 미선택 상태에서는 끌어도 움직이지 않는다. */
   function memoNoteTextDown(ev, item, textEl) {
     if (ev.button !== undefined && ev.button !== 0) return;
     const wasSel = state.memo.sel === item.id;
     if (!wasSel) {
       selectMemoItem(item.id);
-      if (ev.cancelable) ev.preventDefault();     // 첫 톡은 선택만 (글자 편집은 다시 톡)
+      if (ev.cancelable) ev.preventDefault();     // 첫 톡은 선택만 (글자 편집·이동은 다시 톡·끌기)
+      return;
     }
     const sx = ev.clientX, sy = ev.clientY;
     let dragging = false;
@@ -1967,11 +2187,13 @@
     if (el) applyMemoGeom(el, item);
   }
 
-  /** 손가락·마우스로 끌기 (Pointer Events — 터치와 마우스를 같이 받는다) */
+  /** 손가락·마우스로 끌기 (Pointer Events — 터치와 마우스를 같이 받는다)
+      선택된 항목만 옮긴다 — 미선택 항목이면 고르기만 하고 끝낸다 (v1.2.1) */
   function memoDragStart(ev, item, mode, wasSelected) {
     const rec = state.memo.rec;
     const canvas = $('#memoCanvas');
     if (!rec || !canvas) return;
+    if (state.memo.sel !== item.id) { selectMemoItem(item.id); return; }
     const box = canvas.getBoundingClientRect();
     if (!box.width || !box.height) return;
     const sx = ev.clientX, sy = ev.clientY;
@@ -2220,6 +2442,7 @@
     renderMeds(day);
     renderMeals(day);
     renderMood(day);
+    await renderEv(day);
     await renderAccount(day);
 
     // 스케줄
@@ -2275,6 +2498,68 @@
   }
   function amountNum(v) { const d = onlyDigits(v); return d ? Number(d) : null; }
   function wonText(n) { return fmtThousands(String(Math.abs(Math.round(Number(n) || 0)))) + '원'; }
+
+  /* ---------------- ⚡ 전기차 충전 금액 (v1.2.1) ----------------
+     그날 충전한 금액을 원 단위로 적어 두고, 그 달 말일(30일·31일·2월 28/29일) 날짜 칸과
+     ○월 메모 장에는 그 달 합계를 작게 모아 보여 준다. 일간 화면에서는 그 달 누적을
+     늘 함께 보여 주므로 달이 끝나기 전에도 이번 달에 얼마나 충전했는지 알 수 있다. */
+  const evMonthCache = new Map();            // 'YYYY-MM' → { at, days } — 그 달 합계를 다시 세지 않게
+  function evChargeOf(day) {
+    const d = onlyDigits(day && day.evCharge);
+    const v = d ? Number(d) : 0;
+    return v > 0 ? v : 0;
+  }
+  function evWonText(n) { return fmtThousands(String(Math.round(Math.abs(Number(n) || 0)))) + '원'; }
+  /** 그 달 마지막 날인가 — 11월 30일 · 12월 31일 · 2월 28/29일 */
+  function isMonthEnd(dateStr) {
+    const d = parseYmd(String(dateStr || ''));
+    if (!d || isNaN(d.getTime())) return false;
+    return d.getDate() === new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  }
+  function monthEndLabel(year, month) {
+    return `${month}월 ${new Date(year, month, 0).getDate()}일`;
+  }
+  /** 날짜→기록 표에서 그 달 전기차 충전 합계 (금액이 있는 날만 센다) */
+  function evSumOf(daysMap, year, month) {
+    let sum = 0, n = 0;
+    const pre = `${year}-${pad(month)}`;
+    Object.keys(daysMap || {}).forEach(ds => {
+      if (String(ds).slice(0, 7) !== pre) return;
+      const v = evChargeOf(daysMap[ds]);
+      if (v > 0) { sum += v; n++; }
+    });
+    return { year, month, sum, n };
+  }
+  async function evMonthDays(year, month) {
+    const key = `${year}-${pad(month)}`;
+    const hit = evMonthCache.get(key);
+    if (hit && Date.now() - hit.at < 15000) return hit.days;
+    const last = new Date(year, month, 0).getDate();
+    const days = await getDaysRange(`${key}-01`, `${key}-${pad(last)}`);
+    evMonthCache.set(key, { at: Date.now(), days });
+    return days;
+  }
+  async function evMonthSum(year, month) { return evSumOf(await evMonthDays(year, month), year, month); }
+  /** 날짜 칸 머리줄의 ⚡ 배지 — 그날 금액, 말일이면 그 달 합계 (넣은 날에만 보인다) */
+  function evHeadBadge(day, prefix, monthSum, opts) {
+    if (!day) return '';
+    const P = prefix || 'wd';
+    const full = !!(opts && opts.full);
+    const end = isMonthEnd(day.date);
+    if (end && monthSum && monthSum.sum > 0) {
+      const word = full ? '충전 합계' : '합계';
+      return `<span class="${P}-ev total" title="${monthSum.month}월 전기차 ${word} ${evWonText(monthSum.sum)} (${monthSum.n}회)">` +
+        `⚡${monthSum.month}월 ${word} ${evWonText(monthSum.sum)}</span>`;
+    }
+    const v = evChargeOf(day);
+    return v > 0 ? `<span class="${P}-ev" title="전기차 충전">⚡${evWonText(v)}</span>` : '';
+  }
+  /** ○월 메모 장·월별 메모에 작게 붙이는 그 달 충전 합계 줄 */
+  function evMonthLineHtml(s, cls) {
+    if (!s || !(s.sum > 0)) return '';
+    return `<div class="${cls || 'wms-ev'}" title="${s.month}월 전기차 충전 합계">` +
+      `⚡ ${s.month}월 충전 합계 ${evWonText(s.sum)}` + (s.n ? ` · ${s.n}회` : '') + `</div>`;
+  }
   /** 그날의 자금현황 합계 — 퇴직연금 + ISA. 둘 다 없으면 총 자산 칸에 적힌 값. */
   function accountTotal(day) {
     const acc = (day && day.account) || {};
@@ -3055,6 +3340,35 @@
     });
   }
   /* 기분·상태 이모티콘 — 탭 한 번으로 고르고, 같은 것을 다시 누르면 지운다 */
+  /* ---------------- ⚡ 전기차 충전 금액 (일간) ---------------- */
+  async function renderEv(day) {
+    const input = $('#evCharge');
+    if (!input) return;
+    const v = evChargeOf(day);
+    const val = v > 0 ? fmtThousands(String(v)) : '';
+    if (document.activeElement !== input && input.value !== val) input.value = val;
+    await paintEvMonth(day);
+  }
+  /** 그 달 누적·말일 합계 안내 — 입력하는 즉시 다시 센다 */
+  async function paintEvMonth(day) {
+    const head = $('#evMonthState'), line = $('#evMonthLine');
+    if (!head || !day) return;
+    const d = parseYmd(day.date);
+    const year = d.getFullYear(), month = d.getMonth() + 1;
+    const map = await evMonthDays(year, month);
+    map[day.date] = day;                      // 지금 입력 중인 값도 바로 반영
+    const s = evSumOf(map, year, month);
+    const end = isMonthEnd(day.date);
+    head.textContent = s.sum > 0
+      ? `${month}월 ${end ? '합계' : '누적'} ${evWonText(s.sum)} · ${s.n}회`
+      : '이번 달 기록 없음';
+    if (line) {
+      if (!(s.sum > 0)) line.textContent = '';
+      else if (end) line.textContent = `오늘이 말일 — ${month}월 충전 합계 ${evWonText(s.sum)}로 결산됩니다`;
+      else line.textContent = `${month}월 말일(${monthEndLabel(year, month)})에 이번 달 합계로 모아 보여 줍니다`;
+    }
+  }
+
   function renderMood(day) {
     const host = $('#moodRow');
     if (!host) return;
@@ -3340,7 +3654,7 @@
     s += `<span class="yp-tab memo${memoPage ? ' on' : ''}">memo</span></div>`;
     return s;
   }
-  function yearHead(day) {
+  function yearHead(day, evSum) {
     if (!day) return '';
     const sh = day.shift && SHIFTS[day.shift]
       ? `<span class="yw-sh ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].label}</span>` : '';
@@ -3348,7 +3662,8 @@
     const mo = moodOpt(day);
     return sh + (we ? `<span class="yw-w">${we.e}</span>` : '') +
       (mo ? `<span class="yw-mood" title="${mo.label}">${mo.e}</span>` : '') +
-      (day.temp ? `<span class="yw-temp">${esc(day.temp)}</span>` : '');
+      (day.temp ? `<span class="yw-temp">${esc(day.temp)}</span>` : '') +
+      evHeadBadge(day, 'yw', evSum);
   }
   function shortWon(n) {
     const v = Math.round(Number(n) || 0);
@@ -3405,7 +3720,7 @@
 
   /** 월별 메모 1장 — 그 달 캔버스에 놓은 사진·글상자를 놓은 자리 그대로 가로 A4에 찍는다.
       아무것도 놓지 않은 달도 ‘○월 메모 (비어 있음)’ 한 장으로 자리를 지켜 12장을 꼭 맞춘다. */
-  async function buildYearMemoPage(year, month, memoRec, legacyRec) {
+  async function buildYearMemoPage(year, month, memoRec, legacyRec, evSum) {
     const page = document.createElement('div');
     page.className = 'year-page yp-memo';
     page.dataset.page = `memo-${pad(month)}`;
@@ -3438,6 +3753,7 @@
         <span class="yp-sub">${rec.note ? esc(rec.note) : (photos ? `사진 ${photos}장` : '자유 배치 메모')}</span>
       </div>
       ${legacy}
+      ${evMonthLineHtml(evSum, 'yq-ev')}
       <div class="yq-wrap"><div class="yq-stage">${stage}</div></div>`;
     return page;
   }
@@ -3467,11 +3783,13 @@
       }
       // 앱에서 맞춰 둔 사진 자리·크기를 그대로 (같은 백분율 좌표)
       const photos = await photoLayerHtml(day, 'yw', id => yearPhotoUrl(id));
+      // 말일 칸에는 그 달 ⚡ 전기차 충전 합계를 머리줄에 함께 적는다
+      const evSum = isMonthEnd(ds) ? evSumOf(days, d.getFullYear(), d.getMonth() + 1) : null;
       cells.push(`<div class="yw-cell yw-day${isOut ? ' out' : ''}">
           <div class="yw-dhead">
             <span class="yw-ddate">${mmd(d)}</span>
             <span class="yw-dwd${wd === 0 ? ' sun' : (wd === 6 ? ' sat' : '')}">${WD_EN[wd]}</span>
-            ${yearHead(day)}
+            ${yearHead(day, evSum)}
           </div>
           <div class="yw-dbody yw-ruled">
             <div class="yw-darea">
@@ -3547,7 +3865,7 @@
       }
       const key = `${year}-${pad(m)}`;
       const memoRec = await getMemo(key);          // 없으면 예전 보관함 사진에서 한 번 옮긴다
-      host.appendChild(await buildYearMemoPage(year, m, memoRec, legacyRecs[key]));
+      host.appendChild(await buildYearMemoPage(year, m, memoRec, legacyRecs[key], evSumOf(days, year, m)));
       order.push(`memo-${pad(m)}`);
     }
     const rule = $('#pageRule');
@@ -3645,6 +3963,7 @@
       out.push({
         date: d.date, weather: d.weather || null, temp: d.temp || '', shift: d.shift || null, mood: d.mood || '',
         memo: d.memo || '', schedules: d.schedules || [], photos,
+        evCharge: d.evCharge || '',          // ⚡ 전기차 충전 금액 (v1.2.1)
         meals: d.meals || { breakfast: '', lunch: '', dinner: '', snack: '' },
         meds: d.meds || { done: false, time: '', note: '', morning: false, lunch: false, evening: false },
         shopping: d.shopping || [],
@@ -3738,6 +4057,7 @@
       if (d.shift) merged.shift = d.shift;
       if (typeof d.mood === 'string' && MOODS.some(m => m.k === d.mood)) merged.mood = d.mood;
       if (d.memo) merged.memo = d.memo;
+      if (d.evCharge !== undefined && d.evCharge !== null) merged.evCharge = onlyDigits(d.evCharge);   // ⚡ 전기차 충전
       if (d.meals && typeof d.meals === 'object') {
         ['breakfast', 'lunch', 'dinner', 'snack'].forEach(k => { if (d.meals[k]) merged.meals[k] = d.meals[k]; });
       }
@@ -4528,6 +4848,7 @@
     $('#wpbMinus').addEventListener('click', () => scaleSelectedPhoto('minus'));
     $('#wpbPlus').addEventListener('click', () => scaleSelectedPhoto('plus'));
     $('#wpbReset').addEventListener('click', () => resetSelectedPhoto());
+    $('#wpbFront').addEventListener('click', bringSelectedPhotoFront);
     $('#wpbDone').addEventListener('click', () => setPhotoMode(false));
     // 사진 자르기 — 종이 다이어리·월별 메모·전체화면 어디서든
     $('#wpbCrop').addEventListener('click', async () => {
@@ -4554,6 +4875,9 @@
     if (wdPageEl) {
       wdPageEl.addEventListener('pointerdown', ev => {
         if (!state.photoMode) return;
+        // ○월 메모 장 사진 (v1.2.1) — 같은 규칙: 먼저 선택, 선택된 사진만 이동·크기 조절
+        const memoPh = ev.target.closest ? ev.target.closest('#wmsStage .wms-item.wms-photo') : null;
+        if (memoPh) { diaryMemoPointerDown(ev, memoPh); return; }
         const ph = ev.target.closest ? ev.target.closest('.wd-ph') : null;
         if (!ph) return;
         const onHandle = !!(ev.target.closest && ev.target.closest('.wd-ph-handle'));
@@ -4723,6 +5047,31 @@
     });
 
     $('#addPhoto').addEventListener('click', () => $('#photoInput').click());
+    // ⚡ 전기차 충전 금액 — 숫자만 남기고 콤마 자동 포맷 · 넣는 즉시 그 달 누적을 다시 센다
+    const evInput = $('#evCharge');
+    let evTimer = null;
+    evInput.addEventListener('input', () => {
+      const formatted = fmtThousands(onlyDigits(evInput.value).slice(0, 12));
+      if (formatted !== evInput.value) evInput.value = formatted;
+      const day = dayForEdit();
+      if (!day) return;
+      day.evCharge = onlyDigits(evInput.value);
+      cancelDayEdit(evTimer);
+      paintEvMonth(day).catch(() => { /* 다음 입력에서 다시 센다 */ });
+      evTimer = deferDayEdit(async () => {
+        await putDay(day);
+        if (state.dayData === day) await paintEvMonth(day);
+      }, 450);
+    });
+    $('#evClear').addEventListener('click', async () => {
+      const day = dayForEdit();
+      if (!day) return;
+      day.evCharge = '';
+      evInput.value = '';
+      await putDay(day);
+      await paintEvMonth(day);
+      toast('이 날 충전 금액을 지웠습니다', 2000);
+    });
     $('#photoInput').addEventListener('change', async e => {
       const day = dayForEdit();
       const files = Array.from(e.target.files || []);
@@ -5089,6 +5438,20 @@
     photoMeta: async pid => { const r = await getPhoto(pid); return r ? { w: r.w, h: r.h, size: r.blob ? r.blob.size : 0 } : null; },
     setPhotoMode,
     syncPhotoHeights,
+    memoSelect: id => selectMemoItem(id || null),
+    goDiaryMemo: async (year, month) => { await goDiaryMemo(year, month); },
+    // 미리보기 점검용: 다이어리 보기의 ○월 메모 장 상태(선택·배치)를 그대로 돌려준다
+    diaryMemoDebug: () => ({
+      page: state.diaryPage, month: state.diaryMemo ? state.diaryMemo.month : '',
+      photoMode: state.photoMode, sel: state.photoSel,
+      elCount: $$('#wmsStage .wms-item').length,
+      items: diaryMemoRec() ? (diaryMemoRec().items || []).map(i => ({
+        id: i.id, type: i.type, photoId: i.photoId || '', x: i.x, y: i.y, w: i.w, h: i.h, z: i.z || 1
+      })) : []
+    }),
+    // 미리보기 점검용: 어떤 날의 전기차 충전 월 합계 (앱이 화면에 쓰는 값과 같다)
+    evMonthSum: async (year, month) => await evMonthSum(year, month),
+    savePhotoLayout,
     // 미리보기 점검용: 사진 자리를 바로 잡고 다시 그린다 (확대 상태 드래그 1:1 검사에 쓴다)
     setPhotoLayout: async (date, pid, layout) => {
       await savePhotoLayout(date, pid, layout);
@@ -5143,6 +5506,14 @@
     goDay: async date => { await openDay(date); },
     goWeek: async mode => {
       state.weekMode = mode === 'list' ? 'list' : 'diary';
+      paintWeekMode();
+      await setView('week', { silent: true });
+    },
+    // 미리보기 점검용: 그 날짜가 속한 주를 종이 다이어리 보기로 (날짜를 옮기지 않고 주만 맞춘다)
+    goWeekOf: async dateStr => {
+      if (dateStr) state.weekStart = startOfWeek(parseYmd(dateStr));
+      state.weekMode = 'diary';
+      state.diaryPage = 'week';
       paintWeekMode();
       await setView('week', { silent: true });
     },

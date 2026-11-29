@@ -363,9 +363,16 @@ def main():
                 page.mouse.up()
                 page.wait_for_timeout(450)
 
-            def memo_resize(idx, dw, dh):
+            def memo_resize(idx, dw, dh, item_id=None):
                 """선택된 아이템의 오른쪽 아래 핸들을 끌어 크기를 바꾼다"""
-                b = memo_item_box(idx)
+                if item_id:
+                    b = page.evaluate("""(id) => {
+                        const el = document.querySelector('#memoCanvas .mm-item[data-id="' + id + '"]');
+                        const r = el.getBoundingClientRect();
+                        return { x: r.x, y: r.y, w: r.width, h: r.height };
+                      }""", item_id)
+                else:
+                    b = memo_item_box(idx)
                 hx, hy = b["x"] + b["w"] + 1, b["y"] + b["h"] + 1
                 page.mouse.move(hx, hy)
                 page.mouse.down()
@@ -683,7 +690,33 @@ def main():
                    page.evaluate("async () => (await window.NurungjiTest.getMemo('2026-11')).note"))
 
                 # 끌어 옮기기 — 마우스(터치와 같은 포인터 이벤트)로 옮기면 좌표가 바뀌고 저장된다
+                # v1.2.1 — 선택되지 않은 사진·글상자는 먼저 선택만 되고 끌려가지 않는다
+                def memo_drag_px(idx, dx, dy):
+                    """아이템을 화면 픽셀만큼 끌어 본다 (20px 정도 살짝 끄는 시험)"""
+                    b = memo_item_box(idx)
+                    sx, sy = b["x"] + b["w"] / 2, b["y"] + b["h"] / 2
+                    page.mouse.move(sx, sy)
+                    page.mouse.down()
+                    page.mouse.move(sx + dx / 2, sy + dy / 2, steps=6)
+                    page.mouse.move(sx + dx, sy + dy, steps=6)
+                    page.mouse.up()
+                    page.wait_for_timeout(450)
+
                 before = page.evaluate("() => window.NurungjiTest.memoDebug().rec.items")[0]
+                page.evaluate("() => window.NurungjiTest.memoSelect(null)")
+                page.wait_for_timeout(250)
+                memo_drag_px(0, 20, 0)
+                still = page.evaluate("() => window.NurungjiTest.memoDebug().rec.items")[0]
+                sel_now = page.evaluate("() => window.NurungjiTest.memoDebug().sel")
+                ok("미선택 사진을 20px 끌어도 자리 그대로",
+                   abs(still["x"] - before["x"]) < 0.01 and abs(still["y"] - before["y"]) < 0.01,
+                   f"{before['x']:.2f},{before['y']:.2f} → {still['x']:.2f},{still['y']:.2f}")
+                ok("미선택 사진은 먼저 선택만", sel_now == before["id"], f"선택 {sel_now} / 사진 {before['id']}")
+                stored_still = {i["id"]: i for i in page.evaluate("async () => (await window.NurungjiTest.getMemo('2026-11')).items")}[before["id"]]
+                ok("20px 끌기 뒤에 저장된 자리도 그대로",
+                   abs(stored_still["x"] - before["x"]) < 0.01 and abs(stored_still["y"] - before["y"]) < 0.01,
+                   f"{before['x']:.2f},{before['y']:.2f} → {stored_still['x']:.2f},{stored_still['y']:.2f}")
+                # 선택된 사진을 다시 끌면 그때 옮겨지고 저장된다
                 memo_drag_to(0, 8, 22)
                 page.wait_for_timeout(700)
                 saved = {i["id"]: i for i in page.evaluate("async () => (await window.NurungjiTest.getMemo('2026-11')).items")}
@@ -693,19 +726,33 @@ def main():
                 memo_drag_to(0, 4, 6)
 
                 # 손가락(터치 포인터)으로도 같은 방식으로 끌린다 — pointerType=touch 이벤트
+                #    v1.2.1: 첫 터치는 선택만, 선택된 뒤의 터치 드래그가 상자를 옮긴다
+                def memo_touch(idx, dx, dy):
+                    page.evaluate("""(a) => {
+                        const el = document.querySelectorAll('#memoCanvas .mm-item')[a.idx];
+                        const r = el.getBoundingClientRect();
+                        const base = { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0 };
+                        const send = (type, ax, ay, target) => target.dispatchEvent(new PointerEvent(type, Object.assign({}, base, {
+                          clientX: r.x + r.width / 2 + ax, clientY: r.y + r.height / 2 + ay
+                        })));
+                        send('pointerdown', 0, 0, el);
+                        send('pointermove', a.dx / 2, a.dy / 2, window);
+                        send('pointermove', a.dx, a.dy, window);
+                        send('pointerup', a.dx, a.dy, window);
+                      }""", {"idx": idx, "dx": dx, "dy": dy})
+                    page.wait_for_timeout(600)
+
                 touch_before = page.evaluate("() => window.NurungjiTest.memoDebug().rec.items[1]")
-                page.evaluate("""() => {
-                    const el = document.querySelectorAll('#memoCanvas .mm-item')[1];
-                    const r = el.getBoundingClientRect();
-                    const base = { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0 };
-                    const send = (type, dx, dy, target) => target.dispatchEvent(new PointerEvent(type, Object.assign({}, base, {
-                      clientX: r.x + r.width / 2 + dx, clientY: r.y + r.height / 2 + dy
-                    })));
-                    send('pointerdown', 0, 0, el);
-                    send('pointermove', 16, 10, window);
-                    send('pointermove', 32, 20, window);
-                    send('pointerup', 32, 20, window);
-                  }""")
+                page.evaluate("() => window.NurungjiTest.memoSelect(null)")
+                page.wait_for_timeout(200)
+                memo_touch(1, 32, 20)
+                touch_sel = page.evaluate("() => window.NurungjiTest.memoDebug().sel")
+                touch_still = page.evaluate("() => window.NurungjiTest.memoDebug().rec.items[1]")
+                ok("터치 첫 접촉은 선택만(자리 그대로)",
+                   touch_sel == touch_before["id"] and abs(touch_still["x"] - touch_before["x"]) < 0.01
+                   and abs(touch_still["y"] - touch_before["y"]) < 0.01,
+                   f"선택 {touch_sel} / {touch_before['x']:.1f},{touch_before['y']:.1f} → {touch_still['x']:.1f},{touch_still['y']:.1f}")
+                memo_touch(1, 32, 20)
                 page.wait_for_timeout(800)
                 touch_after = {i["id"]: i for i in page.evaluate("async () => (await window.NurungjiTest.getMemo('2026-11')).items")}[touch_before["id"]]
                 ok("터치 포인터로 드래그", touch_after["x"] > touch_before["x"] + 4 and touch_after["y"] > touch_before["y"] + 3,
@@ -716,15 +763,18 @@ def main():
                 page.wait_for_timeout(900)
                 if page.is_visible("#lightbox"):
                     page.keyboard.press("Escape")
-                page.click('#memoCanvas .mm-item[data-id="%s"]' % before["id"])
-                page.wait_for_timeout(500)
+                # v1.2.1 — 선택된 사진만 크기 조절된다: 먼저 그 사진을 고른다
+                page.evaluate("(id) => window.NurungjiTest.memoSelect(id)", before["id"])
+                page.wait_for_timeout(300)
+                ok("크기 조절 전 사진 선택", page.evaluate("() => window.NurungjiTest.memoDebug().sel") == before["id"],
+                   str(page.evaluate("() => window.NurungjiTest.memoDebug().sel")))
                 if page.is_visible("#lightbox"):
                     page.keyboard.press("Escape")
-                    page.wait_for_timeout(300)
-                    page.click('#memoCanvas .mm-item[data-id="%s"]' % before["id"])
-                    page.wait_for_timeout(400)
                 w0, h0 = saved[before["id"]]["w"], saved[before["id"]]["h"]
-                memo_resize(0, 26, 30)
+                # 다른 사진에 가려진 모서리는 잡히지 않으므로, 실제 쓰는 방식대로 먼저 ‘앞으로’ 올린다
+                page.click("#mmFront")
+                page.wait_for_timeout(400)
+                memo_resize(0, 26, 30, before["id"])
                 page.wait_for_timeout(700)
                 resized = {i["id"]: i for i in page.evaluate("async () => (await window.NurungjiTest.getMemo('2026-11')).items")}[before["id"]]
                 ar_ok = abs((resized["w"] * (297 / 210) / resized["h"]) - resized["ar"]) < 0.05
@@ -1565,6 +1615,13 @@ def main():
                     ok("월별 메모 화면에 ‘옮기기’ 글자 없음", "옮기기" not in (canvas_text or ""),
                        (canvas_text or "")[:120].replace("\n", " "))
                     # 글자 영역을 손가락으로 그으면 글자 선택 대신 글상자가 움직인다
+                    #    v1.2.1 — 선택되지 않은 글상자는 먼저 골라야 한다 (첫 톡은 선택만)
+                    page.evaluate("() => window.NurungjiTest.memoSelect(null)")
+                    page.wait_for_timeout(200)
+                    page.click('#memoCanvas .mm-item[data-id="%s"] .mm-note-text' % nid)
+                    page.wait_for_timeout(300)
+                    ok("글상자 첫 톡은 선택만", page.evaluate("() => window.NurungjiTest.memoDebug().sel") == nid,
+                       str(page.evaluate("() => window.NurungjiTest.memoDebug().sel")))
                     before_note = note_rect(nid)
                     page.wait_for_timeout(400)
                     before_note = note_rect(nid)
@@ -1788,7 +1845,7 @@ def main():
                 ok("사진 배치 모드 진입", page.eval_on_selector("#weekDiary", "e => e.classList.contains('photo-mode')")
                    and page.is_visible("#wdPhotoBar") and (page.get_attribute("#wzPhoto", "aria-pressed") or "") == "true",
                    page.eval_on_selector("#weekDiary", "e => e.className"))
-                ok("배치 모드 안내 문구", "사진을 끌어" in (page.text_content("#wdHint") or ""),
+                ok("배치 모드 안내 문구", "선택한 뒤 끌어" in (page.text_content("#wdHint") or ""),
                    (page.text_content("#wdHint") or "")[:60])
                 page.click('#wdPage .wd-day[data-date="2026-11-25"] .wd-dhead')
                 page.wait_for_timeout(400)
@@ -1797,8 +1854,26 @@ def main():
                    str(page.evaluate("() => window.NurungjiTest.debugState()")))
 
                 # 14-3) 사진 끌어 옮기기 → 저장 → 다시 그려도 그 자리
+                #      v1.2.1 — 미선택 사진은 먼저 선택만 되고 움직이지 않는다 (건드리면 툭 밀리던 문제)
                 pid0 = page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-23')).photos[0].id")
+                page.evaluate("() => window.NurungjiTest.setPhotoMode(false)")
+                page.wait_for_timeout(200)
+                photo_mode(True)
+                ok("배치 모드를 다시 켜면 선택 없음", page.evaluate("() => window.NurungjiTest.photoDebug().sel") is None,
+                   json.dumps(page.evaluate("() => window.NurungjiTest.photoDebug().sel"), ensure_ascii=False))
                 before = photo_box(pid0)
+                drag_photo(pid0, 20, 0)
+                untouched = photo_box(pid0)
+                sel_n = page.evaluate("() => window.NurungjiTest.photoDebug().sel")
+                ok("날짜 칸 미선택 사진 20px 드래그 — 자리 그대로",
+                   abs(untouched["rx"] - before["rx"]) < 0.6 and abs(untouched["ry"] - before["ry"]) < 0.6,
+                   f"{before['rx']:.1f},{before['ry']:.1f} → {untouched['rx']:.1f},{untouched['ry']:.1f}")
+                ok("날짜 칸 미선택 사진은 선택만",
+                   bool(sel_n) and sel_n.get("pid") == pid0 and sel_n.get("date") == "2026-11-23",
+                   json.dumps(sel_n, ensure_ascii=False))
+                ok("20px 끌기로는 자리가 저장되지 않음", stored_layout("2026-11-23", 0) is None,
+                   json.dumps(stored_layout("2026-11-23", 0), ensure_ascii=False))
+                # 선택된 사진을 다시 끌면 그때 정확히 옮겨진다
                 drag_photo(pid0, 46, 34)
                 after = photo_box(pid0)
                 lay = stored_layout("2026-11-23", 0)
@@ -2315,6 +2390,7 @@ def main():
                 for label in ("135%", "170%", "210%", "260%"):
                     ok(f"확대 {label} 맞춤", set_zoom(label), (page.text_content("#wzLabel") or "").strip())
                     place_photo(zoom_pid, 8, 8, 26)
+                    tap_photo(zoom_pid)                 # v1.2.1 — 먼저 선택한 사진만 끌린다
                     b0, b1 = drag_steps(zoom_pid, 40, 30)
                     dxm, dym = b1["rx"] - b0["rx"], b1["ry"] - b0["ry"]
                     ok(f"확대 {label} 에서 사진이 손가락만큼(40,30) 이동",
@@ -2332,6 +2408,7 @@ def main():
                 # 끄는 동안 사진이 손가락 아래에 붙어 있는지 — 중간 지점마다 간격을 잰다
                 set_zoom("210%")
                 place_photo(zoom_pid, 8, 8, 24)
+                tap_photo(zoom_pid)
                 focus_photo(zoom_pid)
                 b0 = photo_box(zoom_pid)
                 gx, gy = b0["x"] + b0["w"] / 3, b0["y"] + b0["h"] / 3
@@ -2413,6 +2490,329 @@ def main():
                 week_diary()
                 page.wait_for_timeout(400)
 
+                # ── 17) v1.2.1 — 주간 다이어리 보기의 ○월 메모 장에서 사진 수정 ──
+                page.evaluate("async () => { await window.NurungjiTest.goDiaryMemo(2026, 11); }")
+                page.wait_for_timeout(1000)
+                dm0 = page.evaluate("() => window.NurungjiTest.diaryMemoDebug()")
+                ok("○월 메모 장 열림(11월)", dm0.get("page") == "memo" and dm0.get("month") == "2026-11"
+                   and dm0.get("elCount", 0) >= 3,
+                   json.dumps({k: dm0.get(k) for k in ("page", "month", "elCount")}, ensure_ascii=False))
+                photo_mode(True)
+                ok("메모 장에서 🖼️ 사진 배치 켜기", page.is_visible("#wdPhotoBar")
+                   and page.eval_on_selector("#weekDiary", "e => e.classList.contains('photo-mode')"),
+                   page.eval_on_selector("#weekDiary", "e => e.className"))
+
+                def wms_box(item_id):
+                    return page.evaluate("""(id) => {
+                        const st = document.querySelector('#wmsStage').getBoundingClientRect();
+                        const el = [...document.querySelectorAll('#wmsStage .wms-item.wms-photo')].find(e => e.dataset.id === id);
+                        if (!el) return null;
+                        const r = el.getBoundingClientRect();
+                        return { id: el.dataset.id, x: r.x, y: r.y, w: r.width, h: r.height,
+                                 px: (r.x - st.x) / st.width * 100, py: (r.y - st.y) / st.height * 100,
+                                 pw: r.width / st.width * 100, ph: r.height / st.height * 100,
+                                 sel: el.classList.contains('sel') };
+                      }""", item_id)
+
+                def wms_drag(b, dx, dy, steps=6):
+                    page.mouse.move(b["x"] + b["w"] / 2, b["y"] + b["h"] / 2)
+                    page.mouse.down()
+                    for i in range(1, steps + 1):
+                        page.mouse.move(b["x"] + b["w"] / 2 + dx * i / steps, b["y"] + b["h"] / 2 + dy * i / steps)
+                        page.wait_for_timeout(16)
+                    page.mouse.up()
+                    page.wait_for_timeout(500)
+
+                first_memo = [i for i in dm0["items"] if i["type"] == "photo"][0]
+                b0 = wms_box(first_memo["id"])
+                ok("메모 장 사진 상자에 선택 표시 훅", bool(b0) and page.locator("#wmsStage .wms-item.wms-photo").count() >= 2,
+                   str(page.locator("#wmsStage .wms-item.wms-photo").count()))
+                page.evaluate("() => window.NurungjiTest.setPhotoMode(false)")
+                page.wait_for_timeout(150)
+                photo_mode(True)
+                b0 = wms_box(first_memo["id"])
+                wms_drag(b0, 20, 0)
+                b1 = wms_box(first_memo["id"])
+                sel1 = page.evaluate("() => window.NurungjiTest.diaryMemoDebug().sel")
+                ok("메모 장 미선택 사진 20px 드래그 — 자리 그대로",
+                   abs(b1["px"] - b0["px"]) < 0.2 and abs(b1["py"] - b0["py"]) < 0.2,
+                   f"{b0['px']:.2f},{b0['py']:.2f} → {b1['px']:.2f},{b1['py']:.2f}")
+                ok("메모 장 미선택 사진은 선택만",
+                   bool(sel1) and sel1.get("itemId") == first_memo["id"] and b1["sel"],
+                   json.dumps(sel1, ensure_ascii=False))
+                rec_still = {i["id"]: i for i in page.evaluate("() => window.NurungjiTest.diaryMemoDebug().items")}[first_memo["id"]]
+                ok("메모 장 20px 끌기 뒤에도 저장된 자리 그대로",
+                   abs(rec_still["x"] - first_memo["x"]) < 0.01 and abs(rec_still["y"] - first_memo["y"]) < 0.01,
+                   f"{first_memo['x']:.2f},{first_memo['y']:.2f} → {rec_still['x']:.2f},{rec_still['y']:.2f}")
+
+                # 선택된 사진을 다시 끌면 그때 옮겨지고 월별 메모 데이터에 저장된다
+                stage_px = page.evaluate("() => { const r = document.querySelector('#wmsStage').getBoundingClientRect(); return { w: r.width, h: r.height }; }")
+                b1 = wms_box(first_memo["id"])
+                wms_drag(b1, 30, 20)
+                b2 = wms_box(first_memo["id"])
+                saved_memo = {i["id"]: i for i in page.evaluate("async () => (await window.NurungjiTest.getMemo('2026-11')).items")}[first_memo["id"]]
+                ex = 30 / stage_px["w"] * 100
+                ey = 20 / stage_px["h"] * 100
+                ok("메모 장 선택 사진을 끈 만큼 이동",
+                   abs((b2["px"] - b1["px"]) - ex) < 0.6 and abs((b2["py"] - b1["py"]) - ey) < 0.6,
+                   f"실제 {b2['px'] - b1['px']:.2f},{b2['py'] - b1['py']:.2f}% (기대 {ex:.2f},{ey:.2f}%)")
+                ok("메모 장 사진 자리가 월별 메모에 저장됨",
+                   abs(saved_memo["x"] - b2["px"]) < 0.6 and abs(saved_memo["y"] - b2["py"]) < 0.6,
+                   f"저장 {saved_memo['x']:.2f},{saved_memo['y']:.2f} / 화면 {b2['px']:.2f},{b2['py']:.2f}")
+                page.screenshot(path=str(SHOT / "preview_v121_diary_memo_edit.png"))
+                print("· preview_v121_diary_memo_edit.png 저장 (메모 장 사진 배치)")
+
+                # 아래 바 — 크게 / ＋ / − / 앞으로
+                page.click("#wpbLarge")
+                page.wait_for_timeout(500)
+                b3 = wms_box(first_memo["id"])
+                saved3 = {i["id"]: i for i in page.evaluate("async () => (await window.NurungjiTest.getMemo('2026-11')).items")}[first_memo["id"]]
+                ok("메모 장 사진 ‘크게’가 저장됨", b3["pw"] > b2["pw"] * 1.05 and abs(saved3["w"] - b3["pw"]) < 0.8,
+                   f"{b2['pw']:.1f}% → {b3['pw']:.1f}% (저장 {saved3['w']:.1f}%)")
+                page.click("#wpbPlus")
+                page.wait_for_timeout(450)
+                b4 = wms_box(first_memo["id"])
+                page.click("#wpbMinus")
+                page.wait_for_timeout(450)
+                b5 = wms_box(first_memo["id"])
+                ok("메모 장 사진 ＋/－ 버튼", b4["pw"] > b3["pw"] and b5["pw"] < b4["pw"],
+                   f"{b3['pw']:.1f} → {b4['pw']:.1f} → {b5['pw']:.1f}")
+                ok("메모 장에서 ‘앞으로’ 버튼 보임", page.is_visible("#wpbFront"),
+                   str(page.get_attribute("#wpbFront", "hidden")))
+                zmax = max(i["z"] for i in page.evaluate("() => window.NurungjiTest.diaryMemoDebug().items"))
+                page.click("#wpbFront")
+                page.wait_for_timeout(500)
+                front = {i["id"]: i for i in page.evaluate("() => window.NurungjiTest.diaryMemoDebug().items")}[first_memo["id"]]
+                zsaved = {i["id"]: i for i in page.evaluate("async () => (await window.NurungjiTest.getMemo('2026-11')).items")}[first_memo["id"]]
+                ok("메모 장 사진 ‘앞으로’", front["z"] > zmax and zsaved["z"] == front["z"],
+                   f"{zmax} → {front['z']} (저장 {zsaved['z']})")
+
+                # 모서리를 끌어 크기 조절 (사진 비율 유지)
+                b5 = wms_box(first_memo["id"])
+                hx, hy = b5["x"] + b5["w"] - 1, b5["y"] + b5["h"] - 1
+                page.mouse.move(hx, hy)
+                page.mouse.down()
+                page.mouse.move(hx + 10, hy + 6, steps=5)
+                page.mouse.move(hx + 20, hy + 12, steps=5)
+                page.mouse.up()
+                page.wait_for_timeout(500)
+                b6 = wms_box(first_memo["id"])
+                saved6 = {i["id"]: i for i in page.evaluate("async () => (await window.NurungjiTest.getMemo('2026-11')).items")}[first_memo["id"]]
+                ok("메모 장 모서리로 크기 조절", b6["pw"] > b5["pw"] * 1.03,
+                   f"{b5['pw']:.1f}% → {b6['pw']:.1f}%")
+                ok("메모 장 사진 비율 유지", bool(saved6.get("ar")) and abs((b6["w"] / b6["h"]) - saved6["ar"]) < 0.12,
+                   f"상자 {b6['w'] / b6['h']:.3f} / 사진 {saved6.get('ar')}")
+
+                # ✂️ 자르기 — 1:1 로 잘라 월별 메모 상자 비율도 따라 바뀌는지
+                page.click("#wpbCrop")
+                page.wait_for_selector("#cropModal:not(.hidden)", timeout=6000)
+                page.wait_for_timeout(400)
+                page.click('#cropRatios .mini-btn[data-ratio="1:1"]')
+                page.wait_for_timeout(300)
+                page.click("#cropApply")
+                page.wait_for_timeout(1800)
+                cropped = page.evaluate("async (pid) => await window.NurungjiTest.photoMeta(pid)", first_memo["photoId"])
+                after_crop = wms_box(first_memo["id"])
+                ok("메모 장 사진 자르기(1:1)", bool(cropped) and abs(cropped["w"] / cropped["h"] - 1) < 0.06,
+                   json.dumps(cropped, ensure_ascii=False))
+                ok("자른 사진 상자 비율도 1:1", bool(after_crop) and abs(after_crop["w"] / after_crop["h"] - 1) < 0.08,
+                   f"상자 {after_crop['w'] / after_crop['h']:.3f}" if after_crop else "-")
+                sel_after_crop = page.evaluate("() => window.NurungjiTest.diaryMemoDebug().sel")
+                ok("자르기 뒤에도 선택 유지·바 버튼 활성",
+                   bool(sel_after_crop) and sel_after_crop.get("itemId") == first_memo["id"] and not page.is_disabled("#wpbLarge"),
+                   json.dumps(sel_after_crop, ensure_ascii=False))
+
+                # 1년 PDF 결산 장에도 고친 자리 그대로
+                page.evaluate("() => window.NurungjiTest.setPhotoMode(false)")
+                page.wait_for_timeout(200)
+                final_items = page.evaluate("async () => (await window.NurungjiTest.getMemo('2026-11')).items")
+                page.evaluate("() => document.body.classList.add('year-preview')")
+                page.evaluate("async () => await window.NurungjiTest.buildYearPrint(2026)")
+                page.wait_for_timeout(400)
+                pdf_memo = page.evaluate("""() => {
+                    const pg = document.querySelector('.year-page[data-page="memo-11"]');
+                    if (!pg) return null;
+                    const s = pg.querySelector('.yq-stage').getBoundingClientRect();
+                    return [...pg.querySelectorAll('.yq-item')].map(e => {
+                      const r = e.getBoundingClientRect();
+                      return { x: (r.x - s.x) / s.width * 100, y: (r.y - s.y) / s.height * 100,
+                               w: r.width / s.width * 100, h: r.height / s.height * 100 };
+                    }).sort((a, b) => (a.x - b.x) || (a.y - b.y));
+                  }""")
+                rec_sorted = sorted([{"x": i["x"], "y": i["y"], "w": i["w"], "h": i["h"]} for i in final_items],
+                                    key=lambda i: (i["x"], i["y"]))
+                ok("1년 PDF 결산 장도 메모 장에서 고친 자리 그대로",
+                   bool(pdf_memo) and len(pdf_memo) == len(rec_sorted) and len(pdf_memo) >= 3
+                   and all(abs(a["x"] - b["x"]) < 0.9 and abs(a["y"] - b["y"]) < 0.9
+                           and abs(a["w"] - b["w"]) < 0.9 for a, b in zip(pdf_memo, rec_sorted)),
+                   json.dumps((pdf_memo or [])[:2], ensure_ascii=False))
+                page.evaluate("() => window.NurungjiTest.clearYearPrint()")
+                page.evaluate("() => document.body.classList.remove('year-preview')")
+                page.wait_for_timeout(300)
+
+                # ── 18) v1.2.1 — ⚡ 전기차 충전 금액 (일간 입력 · 그 달 누적 · 말일 합계) ──
+                page.click('.tab[data-view="day"]')
+                page.wait_for_selector("#dayView:not(.hidden)", timeout=6000)
+                page.evaluate("async () => { await window.NurungjiTest.goDay('2026-11-10'); }")
+                page.wait_for_timeout(700)
+                ok("일간에 ⚡ 전기차 충전 칸", page.locator("#evCharge").count() == 1 and page.is_visible("#evCharge"))
+                ok("기록 없는 달은 안내 문구만", "기록 없음" in (page.text_content("#evMonthState") or ""),
+                   page.text_content("#evMonthState"))
+                ok("공개 배포용 — 플레이스홀더에 예시 금액 없음",
+                   "예)" not in (page.get_attribute("#evCharge", "placeholder") or ""),
+                   page.get_attribute("#evCharge", "placeholder"))
+                page.fill("#evCharge", "20000")
+                page.wait_for_timeout(800)
+                ok("충전 금액 콤마 자동 포맷", page.input_value("#evCharge") == "20,000", page.input_value("#evCharge"))
+                ok("충전 금액이 그날 기록에 저장(숫자만)",
+                   page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-10')).evCharge") == "20000",
+                   str(page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-10')).evCharge")))
+                ok("넣는 즉시 그 달 누적 표시", "11월 누적 20,000원" in (page.text_content("#evMonthState") or ""),
+                   page.text_content("#evMonthState"))
+                ok("말일 결산 예고 문구", "말일" in (page.text_content("#evMonthLine") or ""),
+                   page.text_content("#evMonthLine"))
+
+                page.evaluate("async () => { await window.NurungjiTest.goDay('2026-11-28'); }")
+                page.wait_for_timeout(700)
+                page.fill("#evCharge", "12500")
+                page.wait_for_timeout(800)
+                ok("둘째 날 충전 금액 저장",
+                   page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-28')).evCharge") == "12500",
+                   str(page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-28')).evCharge")))
+                ok("그 달 누적이 바로 다시 계산됨", "11월 누적 32,500원 · 2회" in (page.text_content("#evMonthState") or ""),
+                   page.text_content("#evMonthState"))
+                evs = page.evaluate("async () => await window.NurungjiTest.evMonthSum(2026, 11)")
+                ok("앱이 세는 월 합계도 같음", evs.get("sum") == 32500 and evs.get("n") == 2, json.dumps(evs, ensure_ascii=False))
+
+                page.evaluate("async () => { await window.NurungjiTest.goDay('2026-11-30'); }")
+                page.wait_for_timeout(700)
+                ok("말일 일간은 그 달 합계", "11월 합계 32,500원 · 2회" in (page.text_content("#evMonthState") or ""),
+                   page.text_content("#evMonthState"))
+                ok("말일 결산 안내 문구", "말일" in (page.text_content("#evMonthLine") or ""),
+                   page.text_content("#evMonthLine"))
+
+                # 주간 종이 다이어리 · 목록 보기 머리줄 배지
+                def go_diary_week(date_str):
+                    """그 날짜가 속한 주를 종이 다이어리 보기로 (메모 장에서도 벗어난다)"""
+                    page.evaluate("async (d) => await window.NurungjiTest.goWeekOf(d)", date_str)
+                    page.wait_for_selector("#wdPage .wd-grid", timeout=8000)
+                    page.wait_for_timeout(700)
+
+                go_diary_week("2026-11-30")
+
+                def wd_ev(ds):
+                    return page.evaluate("""(d) => {
+                        const c = document.querySelector('#wdPage .wd-day[data-date="' + d + '"]');
+                        if (!c) return null;
+                        const el = c.querySelector('.wd-ev');
+                        return el ? { text: el.textContent.trim(), total: el.classList.contains('total') } : null;
+                      }""", ds)
+
+                ev30 = wd_ev("2026-11-30")
+                ok("주간 다이어리 말일 칸에 그 달 ⚡ 합계",
+                   bool(ev30) and "11월 합계 32,500원" in ev30["text"] and ev30["total"],
+                   json.dumps(ev30, ensure_ascii=False))
+                ok("충전 기록 없는 날은 ⚡ 배지 없음", wd_ev("2026-12-01") is None and wd_ev("2026-11-29") is None,
+                   json.dumps({"12.1": wd_ev("2026-12-01"), "11.29": wd_ev("2026-11-29")}, ensure_ascii=False))
+
+                page.evaluate("async () => { await window.NurungjiTest.goDay('2026-11-28'); }")
+                page.wait_for_timeout(500)
+                go_diary_week("2026-11-28")
+                ev28 = wd_ev("2026-11-28")
+                ok("충전한 날 칸에 그날 ⚡ 금액",
+                   bool(ev28) and "12,500원" in ev28["text"] and not ev28["total"],
+                   json.dumps(ev28, ensure_ascii=False))
+
+                def dc_ev(ds):
+                    return page.evaluate("""(d) => {
+                        const c = document.querySelector('#weekView .day-card[data-date="' + d + '"]');
+                        if (!c) return null;
+                        const el = c.querySelector('.dc-ev');
+                        return el ? { text: el.textContent.trim(), total: el.classList.contains('total') } : null;
+                      }""", ds)
+
+                week_list()
+                page.wait_for_timeout(600)
+                ok("목록 보기에도 그날 ⚡ 금액", bool(dc_ev("2026-11-28")) and "12,500원" in dc_ev("2026-11-28")["text"],
+                   json.dumps(dc_ev("2026-11-28"), ensure_ascii=False))
+                page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-30')")
+                page.wait_for_timeout(500)
+                week_list()
+                page.wait_for_timeout(600)
+                ok("목록 보기 말일 칸에 그 달 ⚡ 합계",
+                   bool(dc_ev("2026-11-30")) and "11월 합계 32,500원" in dc_ev("2026-11-30")["text"] and dc_ev("2026-11-30")["total"],
+                   json.dumps(dc_ev("2026-11-30"), ensure_ascii=False))
+
+                # ○월 메모 장 · 월별 메모에도 그 달 합계
+                page.evaluate("async () => { await window.NurungjiTest.goDiaryMemo(2026, 11); }")
+                page.wait_for_timeout(900)
+                wms_ev = page.text_content("#wdPage .wms-ev") or ""
+                ok("○월 메모 장에 그 달 ⚡ 충전 합계", "11월 충전 합계 32,500원" in wms_ev and "2회" in wms_ev, wms_ev)
+                page.screenshot(path=str(SHOT / "preview_v121_diary_memo_ev.png"))
+                print("· preview_v121_diary_memo_ev.png 저장 (○월 메모 장 ⚡ 합계)")
+                page.click('.tab[data-view="memo"]')
+                page.wait_for_selector("#memoCanvas", timeout=6000)
+                page.wait_for_timeout(800)
+                memo_ev = page.text_content("#memoEv") or ""
+                ok("월별 메모에도 그 달 ⚡ 합계", "32,500원" in memo_ev, memo_ev)
+
+                # 1년 PDF — 날짜 칸 배지 + ○월 메모 장 합계
+                page.evaluate("() => document.body.classList.add('year-preview')")
+                page.evaluate("async () => await window.NurungjiTest.buildYearPrint(2026)")
+                page.wait_for_timeout(400)
+                pdf_ev = page.evaluate("""() => {
+                    const out = { cells: [], memo: null };
+                    for (const pg of document.querySelectorAll('.year-page.yp-week')) {
+                      for (const cell of pg.querySelectorAll('.yw-day')) {
+                        const dt = cell.querySelector('.yw-ddate');
+                        if (!dt) continue;
+                        const txt = dt.textContent.trim();
+                        if (txt !== '11.28' && txt !== '11.30') continue;
+                        const el = cell.querySelector('.yw-ev');
+                        out.cells.push({ d: txt, text: el ? el.textContent.trim() : '', total: el ? el.classList.contains('total') : false });
+                      }
+                    }
+                    const mp = document.querySelector('.year-page[data-page="memo-11"]');
+                    const ev = mp ? mp.querySelector('.yq-ev') : null;
+                    out.memo = ev ? ev.textContent.trim() : null;
+                    return out;
+                  }""")
+                ok("1년 PDF 날짜 칸에 ⚡ 금액·말일 합계",
+                   len(pdf_ev["cells"]) == 2
+                   and any("12,500원" in c["text"] for c in pdf_ev["cells"])
+                   and any("11월 합계 32,500원" in c["text"] and c["total"] for c in pdf_ev["cells"]),
+                   json.dumps(pdf_ev["cells"], ensure_ascii=False))
+                ok("1년 PDF ○월 메모에 그 달 ⚡ 합계", bool(pdf_ev["memo"]) and "32,500원" in pdf_ev["memo"],
+                   str(pdf_ev.get("memo")))
+                page.evaluate("() => window.NurungjiTest.clearYearPrint()")
+                page.evaluate("() => document.body.classList.remove('year-preview')")
+                page.wait_for_timeout(300)
+
+                # 백업·복원 호환
+                bk = page.evaluate("""async () => {
+                    const b = await window.NurungjiTest.buildBackup();
+                    const d = (b.days || []).find(x => x.date === '2026-11-28');
+                    return d ? d.evCharge : null;
+                  }""")
+                ok("백업 JSON 에 ⚡ 충전 금액", bk == "12500", str(bk))
+                page.evaluate("""async () => {
+                    await window.NurungjiTest.applyBackup({ days: [{ date: '2026-11-10', evCharge: '7700' }] }, 'merge');
+                  }""")
+                ok("복원하면 ⚡ 충전 금액도 되살아남",
+                   page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-10')).evCharge") == "7700",
+                   str(page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-10')).evCharge")))
+
+                # 기록이 0건인 달은 말일에도 아무것도 표시하지 않는다
+                page.evaluate("async () => { await window.NurungjiTest.goDay('2026-12-31'); }")
+                page.wait_for_timeout(600)
+                ok("기록 없는 달 말일 안내", "기록 없음" in (page.text_content("#evMonthState") or ""),
+                   page.text_content("#evMonthState"))
+                go_diary_week("2026-12-31")
+                ok("기록 0건인 달은 말일 칸도 비어 있음", wd_ev("2026-12-31") is None,
+                   json.dumps(wd_ev("2026-12-31"), ensure_ascii=False))
+                page.evaluate("async () => { await window.NurungjiTest.goDay('2026-11-28'); }")
+                page.wait_for_timeout(500)
+                go_diary_week("2026-11-28")
 
                 ok("JS 오류 없음", not errors, "; ".join(errors[:3]))
 
