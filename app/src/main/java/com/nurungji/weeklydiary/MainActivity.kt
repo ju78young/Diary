@@ -53,6 +53,9 @@ class MainActivity : ComponentActivity() {
 
     // 고른 사진을 네이티브에서 먼저 줄이는 일 (v1.1.9) — 화면을 막지 않게 별도 실에서 돌린다
     private var pickWantsImages = false
+    // 사진 선택 화질 (v1.2.3) — 월별 메모(`＋ 사진`)는 원본 해상도·화질 그대로 받는다
+    private var photoPickMode = PhotoPrep.MODE_DAILY
+    private var pickMode = PhotoPrep.MODE_DAILY
     private val photoPrep = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -86,23 +89,30 @@ class MainActivity : ComponentActivity() {
                 }
                 // 사진이면 WebView 에 넘기기 전에 여기서 먼저 줄인다 — 원본(수천만 화소)을
                 // 그대로 디코드하던 것이 사진 추가가 느리던 가장 큰 원인이었다.
+                // 월별 메모(v1.2.3)는 줄이지 않고 원본 그대로 넘긴다(EXIF 회전만 필요할 때 굽는다).
+                val mode = pickMode
+                val memo = mode == PhotoPrep.MODE_MEMO
                 val app = this
-                webView.post { try { webView.evaluateJavascript("window.NurungjiApp && window.NurungjiApp.photoPrep(true, ${uris.size})", null) } catch (t: Throwable) { } }
+                if (!memo) {
+                    webView.post { try { webView.evaluateJavascript("window.NurungjiApp && window.NurungjiApp.photoPrep(true, ${uris.size})", null) } catch (t: Throwable) { } }
+                }
                 photoPrep.execute {
                     val dir = File(cacheDir, "pick")
                     PhotoPrep.cleanCache(dir)
                     val prepared = Array(uris.size) { i ->
                         try {
-                            val small = PhotoPrep.prepare(app, uris[i], dir)
+                            val small = PhotoPrep.prepare(app, uris[i], dir, mode)
                             if (small != null) PhotoPrep.uriFor(app, small) else uris[i]
                         } catch (t: Throwable) {
                             uris[i]               // 줄이지 못하면 원본 그대로 넘긴다
                         }
                     }
                     uiHandler.post {
-                        try {
-                            webView.evaluateJavascript("window.NurungjiApp && window.NurungjiApp.photoPrep(false, 0)", null)
-                        } catch (t: Throwable) { }
+                        if (!memo) {
+                            try {
+                                webView.evaluateJavascript("window.NurungjiApp && window.NurungjiApp.photoPrep(false, 0)", null)
+                            } catch (t: Throwable) { }
+                        }
                         try { cb.onReceiveValue(prepared) } catch (t: Throwable) { /* 화면이 닫혔으면 무시 */ }
                     }
                 }
@@ -225,9 +235,10 @@ class MainActivity : ComponentActivity() {
             ): Boolean {
                 fileChooserCallback?.onReceiveValue(null)
                 fileChooserCallback = filePathCallback
-                // 사진 고르기(image/*)일 때만 네이티브에서 미리 줄인다 (.ics·백업 파일은 그대로)
+                // 사진 고르기(image/*)일 때만 네이티브에서 줄인다 (.ics·백업 파일은 그대로)
                 val types = fileChooserParams.acceptTypes?.map { it.trim().lowercase() } ?: emptyList()
                 pickWantsImages = types.isNotEmpty() && types.all { it.startsWith("image/") }
+                pickMode = photoPickMode          // 지금 열리는 선택창의 화질 모드 (v1.2.3)
                 return try {
                     pickFiles.launch(fileChooserParams.createIntent())
                     true
@@ -247,6 +258,12 @@ class MainActivity : ComponentActivity() {
             val handled = value != null && value.contains("true")
             if (!handled) finish()
         }
+    }
+
+    /** 웹 화면이 파일을 고르기 전에 어느 화질로 받을지 알려 준다 (v1.2.3).
+     *  "memo" — 월별 메모: 원본 해상도·화질 그대로. 그 밖("daily")은 긴 변 1080px 로 줄여 넘긴다. */
+    fun setPhotoPickMode(mode: String) {
+        photoPickMode = if (mode.equals("memo", ignoreCase = true)) PhotoPrep.MODE_MEMO else PhotoPrep.MODE_DAILY
     }
 
     /** 구글 동의 화면·계정 선택 창을 띄운다(GoogleAccount 가 부른다). */

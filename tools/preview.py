@@ -26,6 +26,10 @@ PORT = 8791
 # 금액 숫자 없는 공개용이라 tools/doc_shots.py 가 따로 만든다.
 SHOT = ROOT / "preview_run"
 
+# 앱 버전은 build.gradle.kts 의 versionName 하나로만 정한다 — 화면·백업 표기가 늘 같아야 한다
+APP_VERSION_NAME = re.search(r'versionName\s*=\s*"([^"]+)"',
+                             (ROOT / "app" / "build.gradle.kts").read_text(encoding="utf-8")).group(1)
+
 SEED = r"""
 async () => {
   const open = () => new Promise((res, rej) => {
@@ -136,7 +140,7 @@ async () => {
       memo: '오전 근무 마지막 날. 쇼츠메이커 로고 자동 맞춤 마무리.',
       schedules: [
         { id: 'e1', time: '09:00', title: '오전 근무 출근', done: true },
-        { id: 'e2', time: '11:00', title: '업무 로그 확인', done: true }
+        { id: 'e2', time: '11:00', title: '업무 로그 확인', done: true },
       ],
       meals: { breakfast: '샌드위치', lunch: '김밥', dinner: '된장찌개', snack: '' },
       meds: { done: true, time: '07:50', note: '' },
@@ -1000,12 +1004,22 @@ def main():
                 page.click('.memo-pill[data-month="3"]')
                 page.wait_for_timeout(900)
                 ok("빈 달은 빈 캔버스", page.locator("#memoCanvas .mm-item").count() == 0 and page.is_visible("#memoCanvas .memo-empty"))
-                # 메모 사진도 v1.1.3과 같은 일반 이미지(긴 변 1080px · JPEG)로 저장되는지
-                from PIL import Image as _PIL
+                # v1.2.3 — 월별 메모 `＋ 사진` 은 원본 해상도·화질 그대로 저장·표시·PDF (사용자 지시)
+                from PIL import Image as _PIL, ImageDraw as _PILDraw
                 big_memo = ROOT / "tools" / "_big_memo.png"
-                _PIL.new("RGB", (2400, 1800), (206, 190, 160)).save(big_memo)
+                # 폰 세로 캡처 크기(1440×3088) — 글자가 또렷해야 하는 영수증·급여명세서 캡처를 흉내 낸다
+                _shot = _PIL.new("RGB", (1440, 3088), (250, 249, 245))
+                _sd = _PILDraw.Draw(_shot)
+                for _yy in range(120, 3000, 84):
+                    _sd.rectangle([80, _yy, 120 + (_yy * 7) % 1100, _yy + 12], fill=(70, 70, 70))
+                _shot.save(big_memo)
                 off_before_add = page.evaluate("() => window.NurungjiTest.memoDebug().photoMode")
-                page.set_input_files("#memoPhotoInput", str(big_memo))
+                with page.expect_file_chooser() as _fc:
+                    page.click("#memoAddPhoto")
+                ok("＋ 사진을 누르면 네이티브에 원본 화질 모드 전달",
+                   page.evaluate("() => window.NurungjiTest.photoPickMode()") == "memo",
+                   str(page.evaluate("() => window.NurungjiTest.photoPickMode()")))
+                _fc.value.set_files(str(big_memo))
                 page.wait_for_selector("#memoCanvas .mm-item", timeout=15000)
                 page.wait_for_timeout(1200)
                 ok("＋ 사진으로 올리면 사진 배치가 저절로 켜짐",
@@ -1016,10 +1030,56 @@ def main():
                     const r = await window.NurungjiTest.getMemo('2026-03');
                     const it = r.items[r.items.length - 1];
                     const p = await window.NurungjiTest.getPhoto(it.photoId);
-                    return { w: p.w, h: p.h, type: p.blob.type };
+                    return { w: p.w, h: p.h, type: p.blob.type, size: p.blob.size, pid: it.photoId };
                   }""")
-                ok("메모 사진도 긴 변 1080px로 축소", max(meta_memo.get("w", 0), meta_memo.get("h", 0)) == 1080
-                   and meta_memo.get("type") == "image/jpeg", json.dumps(meta_memo, ensure_ascii=False))
+                ok("메모 사진은 원본 1440×3088 그대로 저장",
+                   meta_memo.get("w") == 1440 and meta_memo.get("h") == 3088,
+                   json.dumps(meta_memo, ensure_ascii=False))
+                ok("메모 사진은 다시 압축하지 않고 원본 PNG 그대로",
+                   meta_memo.get("type") == "image/png" and meta_memo.get("size") == big_memo.stat().st_size,
+                   f"{meta_memo.get('type')} {meta_memo.get('size')}B / 원본 {big_memo.stat().st_size}B")
+                ok("메모 화면 그림도 원본 해상도(1440)로 표시",
+                   page.evaluate("() => { const im = document.querySelector('#memoCanvas .mm-item img'); return im ? im.naturalWidth : 0; }") == 1440,
+                   str(page.evaluate("() => { const im = document.querySelector('#memoCanvas .mm-item img'); return im ? im.naturalWidth : 0; }")))
+                ok("월별 메모 ＋ 사진에 원본 화질 안내", "원본 화질" in (page.get_attribute("#memoAddPhoto", "title") or ""),
+                   str(page.get_attribute("#memoAddPhoto", "title")))
+                ok("사진을 고른 뒤 모드는 일반(1080px)으로 되돌아감",
+                   page.evaluate("() => window.NurungjiTest.photoPickMode()") == "daily",
+                   str(page.evaluate("() => window.NurungjiTest.photoPickMode()")))
+
+                # ✂️ 자르기 — 1080px 로 줄이지 않고 자른 영역의 원본 픽셀 그대로 저장
+                page.click("#memoCanvas .mm-item")
+                page.wait_for_timeout(350)
+                page.click("#mmCrop")
+                page.wait_for_selector("#cropModal:not(.hidden)", timeout=6000)
+                page.wait_for_timeout(500)
+                page.click('#cropRatios .mini-btn[data-ratio="1:1"]')
+                page.wait_for_timeout(300)
+                page.click("#cropApply")
+                page.wait_for_timeout(1600)
+                crop_memo = page.evaluate("async (pid) => await window.NurungjiTest.photoMeta(pid)", meta_memo.get("pid"))
+                ok("메모 사진을 잘라도 원본 픽셀 유지(1080px 로 줄지 않음)",
+                   bool(crop_memo) and abs(crop_memo["w"] - crop_memo["h"]) <= 1
+                   and crop_memo["w"] >= 1200 and crop_memo["w"] <= 1440,
+                   json.dumps(crop_memo, ensure_ascii=False))
+
+                # 1년 PDF 의 ○월 메모 장에도 원본 해상도 그대로 들어가는지
+                page.evaluate("async () => { await window.NurungjiTest.buildYearPrint(2026, { month: 3 }); }")
+                page.wait_for_timeout(600)
+                try:
+                    page.wait_for_function("""() => {
+                        const im = document.querySelector('.year-page[data-page="memo-03"] img.yq-photo');
+                        return im && im.naturalWidth > 0;
+                      }""", timeout=6000)
+                except Exception:
+                    pass
+                pdf_memo_w = page.evaluate("""() => {
+                    const im = document.querySelector('.year-page[data-page="memo-03"] img.yq-photo');
+                    return im ? im.naturalWidth : 0;
+                  }""")
+                ok("1년 PDF ○월 메모 사진도 원본 픽셀(1080 이상)로 들어감", pdf_memo_w >= 1080, str(pdf_memo_w))
+                page.evaluate("() => window.NurungjiTest.clearYearPrint()")
+                page.wait_for_timeout(300)
                 page.click("#memoCanvas .mm-item")
                 page.wait_for_timeout(300)
                 if page.is_visible("#lightbox"):
@@ -1037,7 +1097,7 @@ def main():
                 page.wait_for_function("() => !!document.querySelector('#memoCanvas .mm-item')", timeout=6000)
 
                 # 7) JSON 내보내기 (브라우저 다운로드)
-                page.click("#backupBtn")
+                page.click("#settingsBtn")
                 page.wait_for_selector("#settingsModal:not(.hidden)")
                 with page.expect_download() as dl:
                     page.click("#exportJson")
@@ -1263,7 +1323,7 @@ def main():
                 ok("상단 PDF 저장 버튼 없음", page.locator("#pdfBtn").count() == 0)
                 ok("상단 종이 다이어리 버튼", page.locator("#diaryBtn").count() == 1
                    and "다이어리" in (page.text_content("#diaryBtn") or ""), page.text_content("#diaryBtn"))
-                page.click("#backupBtn")
+                page.click("#settingsBtn")
                 page.wait_for_selector("#settingsModal:not(.hidden)")
                 page.click("#pdfHere")
                 page.wait_for_timeout(1200)
@@ -1420,9 +1480,11 @@ def main():
                 ok("월 탭 13개(1~12+memo)", page.eval_on_selector_all("#wdPage .wd-tab", "els => els.length") == 13)
                 ok("다이어리 머리에 기간·주차", "11.22" in (page.text_content("#wdPage .wd-range") or ""),
                    page.text_content("#wdPage .wd-range"))
-                ok("메모 칸 아래 이 주 자금현황", "자금현황" in (page.text_content("#wdPage .wd-fill .wd-acc") or "")
-                   and "11.27" in (page.text_content("#wdPage .wd-fill .wd-acc") or ""),
-                   (page.text_content("#wdPage .wd-fill .wd-acc") or "")[:90])
+                # v1.2.3 — 주간 메모 칸 아래 자금현황은 없앴다 (메모 공간을 넓게)
+                ok("주간 메모 칸에 자금현황 없음",
+                   page.locator("#wdPage .wd-fill .wd-acc, #wdPage .wd-fill .wd-accrow").count() == 0
+                   and "자금현황" not in (page.text_content("#wdPage .wd-fill") or ""),
+                   (page.text_content("#wdPage .wd-fill") or "")[:90])
                 tail = page.evaluate("""() => {
                     const p = document.querySelector('#wdPage');
                     const body = document.querySelector('#wdPage .wd-day[data-date="2026-11-27"] .wd-dbody');
@@ -1466,7 +1528,7 @@ def main():
                     for m in por["meals"]), json.dumps(por["meals"], ensure_ascii=False)[:160])
                 ok("다이어리에 기분 이모티콘 표시", por["moods"] >= 3, str(por["moods"]))
                 ok("다이어리에 장보기 없음", por["shops"] == 0, str(por["shops"]))
-                ok("세로 화면 상단 버튼 5개가 안 잘림", por["actOver"] <= 1 and por["lastRight"] <= por["actRight"] + 1,
+                ok("세로 화면 상단 버튼 3개가 안 잘림", por["actOver"] <= 1 and por["lastRight"] <= por["actRight"] + 1,
                    f"over={por['actOver']} last={por['lastRight']:.0f} right={por['actRight']:.0f}")
                 page.evaluate("() => document.querySelector('#toast').classList.add('hidden')")
                 page.screenshot(path=str(SHOT / "preview_v117_portrait_diary.png"))
@@ -2216,6 +2278,10 @@ def main():
                 page.click("#settingsBtn")
                 page.wait_for_selector("#settingsModal:not(.hidden)")
                 page.wait_for_timeout(700)
+                # v1.2.3 — 설정 화면의 앱 버전은 build.gradle.kts 의 versionName 과 같아야 한다
+                ok("설정 화면 앱 버전이 build.gradle versionName 과 같음",
+                   f"버전 {APP_VERSION_NAME}" in (page.text_content("#appInfo") or ""),
+                   page.text_content("#appInfo"))
                 ok("한 달 PDF 연도·달 고르기", page.is_visible("#pdfMonthYear") and page.is_visible("#pdfMonth")
                    and page.locator("#pdfMonth option").count() == 12,
                    page.eval_on_selector("#pdfMonth", "e => e.value"))
@@ -2362,7 +2428,7 @@ def main():
                     page.click('#cropRatios .mini-btn[data-ratio="4:3"]')
                     page.wait_for_timeout(300)
                     page.click("#cropApply")
-                    page.wait_for_timeout(1400)
+                    page.wait_for_timeout(1900)       # v1.2.3 — 원본 화질(0.95) 인코딩이 조금 더 걸린다
                     m_after = page.evaluate("async (pid) => await window.NurungjiTest.photoMeta(pid)", mpid)
                     ok("월별 메모 사진도 잘라서 저장됨", bool(m_before) and bool(m_after)
                        and m_after["w"] <= m_before["w"] and m_after["size"] > 0,
@@ -2424,7 +2490,7 @@ def main():
                     page.click('#cropRatios .mini-btn[data-ratio="3:4"]')
                     page.wait_for_timeout(300)
                     page.click("#cropApply")
-                    page.wait_for_timeout(1600)
+                    page.wait_for_timeout(1900)
                     g1 = memo_geom()
                     ok("3:4로 자르면 메모 상자 비율도 3:4", bool(g1) and abs(g1["boxAr"] - g1["ar"]) < 0.01
                        and abs(g1["ar"] - 0.75) < 0.06,
@@ -2769,7 +2835,7 @@ def main():
                 page.click('#cropRatios .mini-btn[data-ratio="1:1"]')
                 page.wait_for_timeout(300)
                 page.click("#cropApply")
-                page.wait_for_timeout(1800)
+                page.wait_for_timeout(2200)
                 cropped = page.evaluate("async (pid) => await window.NurungjiTest.photoMeta(pid)", first_memo["photoId"])
                 after_crop = wms_box(first_memo["id"])
                 ok("메모 장 사진 자르기(1:1)", bool(cropped) and abs(cropped["w"] / cropped["h"] - 1) < 0.06,
@@ -2975,6 +3041,224 @@ def main():
                 page.evaluate("async () => { await window.NurungjiTest.goDay('2026-11-28'); }")
                 page.wait_for_timeout(500)
                 go_diary_week("2026-11-28")
+
+                # ── v1.2.3 — 근무현황: 휴일근무·오후반차 추가, 야간·병가 버튼 삭제 ──
+                page.evaluate("async () => { await window.NurungjiTest.goDay('2026-11-29'); }")
+                page.wait_for_timeout(700)
+                shift_labels = page.eval_on_selector_all("#shiftRow .s-btn", "els => els.map(e => e.textContent.trim())")
+                ok("근무현황 버튼 6종(휴일근무·오후반차 포함)",
+                   shift_labels == ["오전근무조", "오후근무조", "휴일근무", "휴가", "오후반차", "휴무"],
+                   ",".join(shift_labels))
+                ok("야간·병가 선택 버튼 삭제", "야간" not in shift_labels and "병가" not in shift_labels,
+                   ",".join(shift_labels))
+                page.click('#shiftRow .s-btn[data-s="holiday"]')
+                page.wait_for_timeout(600)
+                ok("휴일근무 선택·저장",
+                   page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-29')).shift") == "holiday"
+                   and page.eval_on_selector('#shiftRow .s-btn[data-s="holiday"]', "e => e.classList.contains('on')"),
+                   str(page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-29')).shift")))
+                bg_holiday = page.eval_on_selector('#shiftRow .s-btn[data-s="holiday"]', "e => getComputedStyle(e).backgroundColor")
+                bg_morning = page.eval_on_selector('#shiftRow .s-btn[data-s="morning"]', "e => getComputedStyle(e).backgroundColor")
+                ok("휴일근무 버튼 색이 다른 근무와 구분",
+                   bg_holiday != bg_morning and bg_holiday not in ("rgba(0, 0, 0, 0)", "transparent"), bg_holiday)
+
+                def wd_shift(ds):
+                    return page.evaluate("""(d) => {
+                        const c = document.querySelector('#wdPage .wd-day[data-date="' + d + '"]');
+                        if (!c) return null;
+                        const el = c.querySelector('.wd-sh');
+                        return el ? { text: el.textContent.trim(), cls: el.className } : null;
+                      }""", ds)
+
+                def dc_shift(ds):
+                    return page.evaluate("""(d) => {
+                        const c = document.querySelector('#weekView .day-card[data-date="' + d + '"]');
+                        if (!c) return null;
+                        const el = c.querySelector('.badge.holiday, .badge.halfpm');
+                        return el ? { text: el.textContent.trim(), cls: el.className } : null;
+                      }""", ds)
+
+                go_diary_week("2026-11-30")      # 일~토 장이라 11.29 는 이 주 페이지에 있다
+                s29 = wd_shift("2026-11-29")
+                ok("주간 종이 칸에 휴일 배지", bool(s29) and s29["text"] == "휴일" and "holiday" in s29["cls"],
+                   json.dumps(s29, ensure_ascii=False))
+                page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-23')")   # 목록은 월~일 7장
+                week_list()
+                page.wait_for_timeout(600)
+                b29 = dc_shift("2026-11-29")
+                ok("목록 보기 카드에 휴일근무 배지", bool(b29) and b29["text"] == "휴일근무" and "holiday" in b29["cls"],
+                   json.dumps(b29, ensure_ascii=False))
+
+                # 1년 PDF 날짜 칸 배지
+                page.evaluate("() => document.body.classList.add('year-preview')")
+                # 11.29(일)가 든 주는 12월 묶음에 들어간다 (주는 목요일이 속한 달로 묶인다)
+                page.evaluate("async () => await window.NurungjiTest.buildYearPrint(2026, { month: 12 })")
+                page.wait_for_timeout(600)
+                pdf_sh = page.evaluate("""() => {
+                    for (const pg of document.querySelectorAll('.year-page.yp-week')) {
+                      for (const cell of pg.querySelectorAll('.yw-day')) {
+                        const dt = cell.querySelector('.yw-ddate');
+                        if (!dt || dt.textContent.trim() !== '11.29') continue;
+                        const el = cell.querySelector('.yw-sh');
+                        return el ? { text: el.textContent.trim(), cls: el.className } : null;
+                      }
+                    }
+                    return null;
+                  }""")
+                ok("1년 PDF 날짜 칸에 휴일 배지", bool(pdf_sh) and "휴일" in pdf_sh["text"] and "holiday" in pdf_sh["cls"],
+                   json.dumps(pdf_sh, ensure_ascii=False))
+                page.evaluate("() => window.NurungjiTest.clearYearPrint()")
+                page.evaluate("() => document.body.classList.remove('year-preview')")
+                page.wait_for_timeout(300)
+
+                # 오후반차 — 선택·저장·종이 칸 배지
+                page.evaluate("async () => { await window.NurungjiTest.goDay('2026-11-29'); }")
+                page.wait_for_timeout(700)
+                page.click('#shiftRow .s-btn[data-s="halfpm"]')
+                page.wait_for_timeout(600)
+                ok("오후반차 선택·저장",
+                   page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-29')).shift") == "halfpm",
+                   str(page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-29')).shift")))
+                go_diary_week("2026-11-30")
+                s29b = wd_shift("2026-11-29")
+                ok("주간 종이 칸에 오후반차 배지", bool(s29b) and s29b["text"] == "오후반차" and "halfpm" in s29b["cls"],
+                   json.dumps(s29b, ensure_ascii=False))
+
+                # 예전 기록(야간) 호환 — 버튼 목록엔 없지만 그 날은 보이고 끌 수 있다
+                page.evaluate("async () => { await window.NurungjiTest.goDay('2026-11-25'); }")
+                page.wait_for_timeout(700)
+                legacy_labels = page.eval_on_selector_all("#shiftRow .s-btn", "els => els.map(e => e.textContent.trim())")
+                ok("예전 ‘야간’ 기록은 그 날만 버튼으로 보임(호환)",
+                   "야간" in legacy_labels
+                   and page.eval_on_selector('#shiftRow .s-btn[data-s="night"]', "e => e.classList.contains('on')"),
+                   ",".join(legacy_labels))
+                ok("예전 기록에서도 선택 버튼은 6종", len(legacy_labels) == 7, ",".join(legacy_labels))
+
+                # 원래대로 되돌린다 (다음 점검에 영향 없게) — 11.29 는 비움, 11.25 는 야간 그대로
+                page.evaluate("async () => { await window.NurungjiTest.goDay('2026-11-29'); }")
+                page.wait_for_timeout(600)
+                page.click('#shiftRow .s-btn[data-s="halfpm"]')
+                page.wait_for_timeout(600)
+                ok("근무현황 같은 버튼 다시 누르면 해제",
+                   page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-29')).shift") in (None, ""),
+                   str(page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-29')).shift")))
+                ok("예전 ‘야간’ 기록은 저장된 채로 유지",
+                   page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-25')).shift") == "night")
+                go_diary_week("2026-11-28")
+
+                # ── v1.2.3 — 일정이 많은 날은 칸 안 간격을 자동으로 좁혀 최대한 들어간다 ──
+                before24 = page.evaluate("""async () => {
+                    const d = await window.NurungjiTest.getDay('2026-11-24');
+                    const before = { schedules: d.schedules, memo: d.memo };
+                    d.schedules = [
+                      { id: 'ds1', time: '09:00', title: '오전 점검', done: true },
+                      { id: 'ds2', time: '11:00', title: '주간 회의', done: false },
+                      { id: 'ds3', time: '13:00', title: '장비 정비', done: false },
+                      { id: 'ds4', time: '15:00', title: '중계차 점검', done: false },
+                      { id: 'ds5', time: '17:00', title: '인수인계', done: false },
+                      { id: 'ds6', time: '19:00', title: '야간 송출 준비', done: false }
+                    ];
+                    d.memo = '오전 점검 후 회의, 오후에는 장비 정비와 중계차 점검을 했다. 퇴근 전 인수인계까지 마쳤다.';
+                    await window.NurungjiTest.putDay(d);
+                    return before;
+                  }""")
+                go_diary_week("2026-11-24")
+                dens = page.evaluate("""() => {
+                    const cell = document.querySelector('#wdPage .wd-day[data-date="2026-11-24"]');
+                    const other = document.querySelector('#wdPage .wd-day[data-date="2026-11-27"]');
+                    const body = cell.querySelector('.wd-dbody'), ob = other.querySelector('.wd-dbody');
+                    return { cls: body.className, fs: parseFloat(getComputedStyle(body).fontSize),
+                             ofs: parseFloat(getComputedStyle(ob).fontSize),
+                             over: cell.scrollHeight - cell.clientHeight,
+                             lines: cell.querySelectorAll('.wd-line').length };
+                  }""")
+                ok("일정 많은 날 칸이 자동으로 빽빽 모드", "dense" in dens["cls"] and dens["fs"] < dens["ofs"],
+                   f"{dens['cls']} · {dens['fs']} vs {dens['ofs']}px · 일정 {dens['lines']}줄")
+                ok("일정 6줄+메모가 칸 안에 잘리지 않음", dens["over"] <= 1, f"넘친 높이 {dens['over']}px")
+                page.evaluate("() => document.body.classList.add('year-preview')")
+                page.evaluate("async () => await window.NurungjiTest.buildYearPrint(2026, { month: 11 })")
+                page.wait_for_timeout(500)
+                pdf_dens = page.evaluate("""() => {
+                    for (const cell of document.querySelectorAll('.year-page.yp-week .yw-day')) {
+                      const dt = cell.querySelector('.yw-ddate');
+                      if (!dt || dt.textContent.trim() !== '11.24') continue;
+                      const b = cell.querySelector('.yw-dbody');
+                      return b ? { cls: b.className, fs: parseFloat(getComputedStyle(b).fontSize) } : null;
+                    }
+                    return null;
+                  }""")
+                ok("1년 PDF 도 일정 많은 날은 빽빽 모드", bool(pdf_dens) and "dense" in pdf_dens["cls"],
+                   json.dumps(pdf_dens, ensure_ascii=False))
+                page.evaluate("() => window.NurungjiTest.clearYearPrint()")
+                page.evaluate("() => document.body.classList.remove('year-preview')")
+                page.wait_for_timeout(300)
+                page.evaluate("""async (before) => {
+                    const d = await window.NurungjiTest.getDay('2026-11-24');
+                    d.schedules = before['schedules'];
+                    d.memo = before['memo'];
+                    await window.NurungjiTest.putDay(d);
+                  }""", before24)
+                ok("일정 많은 날 원래 기록으로 되돌림",
+                   len(page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-24')).schedules")) == len(before24["schedules"]))
+
+                # ── v1.2.3 — 상단 보조 버튼: 오늘·다이어리·설정 셋, 오늘은 더 크게 ──
+                page.set_viewport_size({"width": 412, "height": 915})
+                page.wait_for_timeout(400)
+                bar = page.evaluate("""() => {
+                    const chips = Array.from(document.querySelectorAll('.topbar-actions .chip'));
+                    const tEl = document.querySelector('#todayBtn'), dEl = document.querySelector('#diaryBtn');
+                    const t = tEl.getBoundingClientRect(), d = dEl.getBoundingClientRect();
+                    const acts = document.querySelector('.topbar-actions');
+                    return { ids: chips.map(c => c.id), labels: chips.map(c => c.textContent.trim()),
+                             todayH: t.height, diaryH: d.height, todayW: t.width,
+                             fs: parseFloat(getComputedStyle(tEl).fontSize),
+                             dfs: parseFloat(getComputedStyle(dEl).fontSize),
+                             bgToday: getComputedStyle(tEl).backgroundColor,
+                             bgDiary: getComputedStyle(dEl).backgroundColor,
+                             over: acts.scrollWidth - acts.clientWidth };
+                  }""")
+                ok("상단 보조 버튼은 오늘·다이어리·설정 3개", bar["ids"] == ["todayBtn", "diaryBtn", "settingsBtn"],
+                   ",".join(bar["ids"]))
+                ok("상단에서 캘린더·백업 버튼 삭제", page.locator("#syncBtn, #backupBtn").count() == 0
+                   and "캘린더" not in bar["labels"] and "백업" not in bar["labels"], ",".join(bar["labels"]))
+                ok("‘오늘’ 버튼이 다른 버튼보다 크고 강조됨",
+                   bar["fs"] > bar["dfs"] and bar["todayH"] >= bar["diaryH"] + 4 and bar["bgToday"] != bar["bgDiary"],
+                   f"글자 {bar['fs']} vs {bar['dfs']} / 높이 {bar['todayH']:.0f} vs {bar['diaryH']:.0f}px / {bar['bgToday']}")
+                ok("412px 폭에서 상단 버튼 한 줄", bar["over"] <= 1, f"넘침 {bar['over']}px")
+
+                page.set_viewport_size({"width": 360, "height": 780})
+                page.wait_for_timeout(400)
+                fit360 = page.evaluate("""() => {
+                    const acts = document.querySelector('.topbar-actions');
+                    const chips = Array.from(document.querySelectorAll('.topbar-actions .chip'));
+                    const rows = new Set(chips.map(c => { const r = c.getBoundingClientRect(); return Math.round(r.top + r.height / 2); }));
+                    const right = Math.max(...chips.map(c => c.getBoundingClientRect().right));
+                    return { over: acts.scrollWidth - acts.clientWidth, rows: rows.size,
+                             right, actsRight: acts.getBoundingClientRect().right,
+                             labels: chips.map(c => c.textContent.trim()) };
+                  }""")
+                ok("360px 폭에서도 상단 3버튼이 한 줄에 잘림 없이", fit360["over"] <= 1 and fit360["rows"] == 1
+                   and fit360["right"] <= fit360["actsRight"] + 1,
+                   f"넘침 {fit360['over']} / 줄 {fit360['rows']} / 끝 {fit360['right']:.0f} vs {fit360['actsRight']:.0f}")
+                page.screenshot(path=str(SHOT / "preview_v123_topbar_360.png"))
+                print("· preview_v123_topbar_360.png 저장 (360px 폭 상단 버튼)")
+                page.set_viewport_size({"width": 412, "height": 915})
+                page.wait_for_timeout(300)
+
+                # 설정 안에서 캘린더 동기화·.ics 가져오기를 그대로 쓸 수 있다
+                page.click("#settingsBtn")
+                page.wait_for_selector("#settingsModal:not(.hidden)")
+                page.wait_for_timeout(600)
+                ok("설정 안에 캘린더 동기화 버튼", page.is_visible("#calSync") and page.is_visible("#calSyncMonth")
+                   and "캘린더 동기화" in (page.text_content("#settingsModal") or ""),
+                   str(page.text_content("#calSync")))
+                ok("설정 안에 .ics 파일 가져오기", page.is_visible("#icsImport"))
+                ok("설정 안에 드라이브 백업·PDF·내보내기 그대로",
+                   page.is_visible("#driveBackup") and page.is_visible("#pdfHere") and page.is_visible("#exportJson"))
+                page.screenshot(path=str(SHOT / "preview_v123_settings_calendar.png"))
+                print("· preview_v123_settings_calendar.png 저장 (설정 안 캘린더 동기화)")
+                page.click('[data-close="settingsModal"]')
+                page.wait_for_timeout(300)
 
                 ok("JS 오류 없음", not errors, "; ".join(errors[:3]))
 

@@ -11,13 +11,18 @@ android {
         applicationId = "com.nurungji.weeklydiary"
         minSdk = 26
         targetSdk = 34
-        versionCode = 15
-        versionName = "1.2.2"
+        versionCode = 16
+        versionName = "1.2.3"
 
         ndk {
             // ML Kit OCR 네이티브 라이브러리가 커서(ABI당 6~11MB) 폰에서 쓰는 두 아키텍처만 넣는다
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
+    }
+
+    buildFeatures {
+        // 설정 화면의 앱 버전이 build.gradle.kts 의 versionName 을 그대로 쓰도록 (v1.2.3)
+        buildConfig = true
     }
 
     buildTypes {

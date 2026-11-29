@@ -31,11 +31,9 @@
     </div>
 
     <div class="topbar-actions">
-      <button class="chip" id="todayBtn">오늘</button>
+      <button class="chip today" id="todayBtn" title="오늘로 바로 가기">오늘</button>
       <button class="chip" id="diaryBtn" title="종이 다이어리 보기" aria-label="종이 다이어리 보기"><span class="chip-ico">📖</span> 다이어리</button>
-      <button class="chip" id="syncBtn"><span class="chip-ico">⟳</span> 캘린더</button>
-      <button class="chip" id="backupBtn"><span class="chip-ico">⤓</span> 백업</button>
-      <button class="chip" id="settingsBtn"><span class="chip-ico">⚙</span> 설정</button>
+      <button class="chip" id="settingsBtn"><span class="chip-ico">⚙️</span> 설정</button>
     </div>
   </header>
 
@@ -90,7 +88,7 @@
 
       <!-- 캔버스 위 툴바 -->
       <div class="memo-topbar">
-        <button class="mini-btn solid" id="memoAddPhoto">＋ 사진</button>
+        <button class="mini-btn solid" id="memoAddPhoto" title="원본 화질 그대로 저장됩니다">＋ 사진</button>
         <button class="mini-btn" id="memoAddNote">＋ 글상자</button>
         <button class="mini-btn" id="memoZoom" aria-pressed="false">확대</button>
         <!-- v1.2.2 — 사진 배치 토글. 꺼짐이면 종이처럼 보기만 하고, 켜면 사진·글상자를 옮기고 크기를 바꾼다 -->
@@ -125,7 +123,7 @@
         <button class="mini-btn solid" id="mmDone">완료</button>
       </div>
 
-      <div class="memo-hint" id="memoHint">종이처럼 보는 화면입니다 · 🖼️ 사진 배치를 켜면 옮기고 크기를 바꿉니다</div>
+      <div class="memo-hint" id="memoHint">종이처럼 보는 화면입니다 · 🖼️ 사진 배치를 켜면 옮기고 크기를 바꿉니다 · ＋ 사진은 원본 화질 그대로</div>
 
       <!-- 그 달 한 줄 메모 -->
       <div class="memo-line">
@@ -327,16 +325,18 @@
           </div>
           <div class="gc-scopes" id="googleScopes">허용 권한 · 캘린더 읽기 · 드라이브 파일</div>
 
+          <div class="sect-sub">📅 캘린더 동기화</div>
           <div class="btn-row">
             <button class="btn" id="calSync">이번 주 캘린더</button>
             <button class="btn" id="calSyncMonth">한 달치</button>
           </div>
+          <div class="field-note" id="calState">연결 안 됨</div>
+          <div class="sect-sub">☁️ 드라이브 백업</div>
           <div class="btn-row">
             <button class="btn solid" id="driveBackup">드라이브 백업</button>
             <button class="btn" id="driveRestore">복원</button>
             <button class="btn ghost" id="googleDisconnect">연결 해제</button>
           </div>
-          <div class="field-note" id="calState">연결 안 됨</div>
           <div class="field-note" id="driveState">연결 안 됨</div>
         </section>
 

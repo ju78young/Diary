@@ -6,7 +6,15 @@
    - PDF 저장(안드로이드 PrintManager / 브라우저 인쇄)
    ============================================================ */
 (function () {
-  const APP_VERSION = '1.2.1';
+  /* 앱 버전 — 안드로이드 앱에서는 네이티브가 build.gradle.kts 의 versionName 을 그대로 넘겨 준다.
+     웹 미리보기에서는 아래 값(릴리스마다 갱신)을 쓴다. 설정 화면·백업에 모두 이 값이 쓰인다. */
+  const APP_VERSION = (function () {
+    try {
+      const b = window.NurungjiBridge;
+      const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
+      return v || '1.2.3';
+    } catch (e) { return '1.2.3'; }
+  })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
     { k: 'sunny', e: '☀️', label: '맑음' },
@@ -19,11 +27,16 @@
   const SHIFTS = {
     morning: { label: '오전근무조', short: '오전', cls: 'morning' },
     afternoon: { label: '오후근무조', short: '오후', cls: 'afternoon' },
-    night: { label: '야간', short: '야간', cls: 'night' },
+    holiday: { label: '휴일근무', short: '휴일', cls: 'holiday' },
     vacation: { label: '휴가', short: '휴가', cls: 'vacation' },
+    halfpm: { label: '오후반차', short: '오후반차', cls: 'halfpm' },
     off: { label: '휴무', short: '휴무', cls: 'off' },
+    // 예전 기록에만 남는 값 — v1.2.3 에서 선택 버튼에서 뺐다(야간·병가). 저장된 날은 그대로 보인다.
+    night: { label: '야간', short: '야간', cls: 'night' },
     sick: { label: '병가', short: '병가', cls: 'sick' }
   };
+  // 일간 근무현황 선택 버튼 — 이 순서로 보인다 (v1.2.3: 휴일근무·오후반차 추가, 야간·병가 삭제)
+  const SHIFT_CHOICES = ['morning', 'afternoon', 'holiday', 'vacation', 'halfpm', 'off'];
   // 화면에는 점심·저녁 2칸만 보여 준다(v1.1.7 — 아침은 늘 비슷해 뺐다).
   // 'breakfast'·'snack'은 예전 백업과의 호환을 위해 데이터에만 남긴다.
   const MEALS = [['lunch', '점심', 'l'], ['dinner', '저녁', 'd']];
@@ -498,6 +511,18 @@
     return btoa(s);
   }
 
+  /* ---------------- 사진 선택 화질 모드 (v1.2.3) ----------------
+     월별 메모 `＋ 사진` 은 원본 해상도·화질 그대로 받아야 하므로 파일을 고르기 전에
+     네이티브에 어느 쪽인지 알린다. 일간·계좌 사진은 지금처럼 네이티브가 긴 변 1080px 로 줄여 넘긴다. */
+  let photoPickMode = 'daily';
+  function setPhotoPickMode(mode) {
+    photoPickMode = (mode === 'memo') ? 'memo' : 'daily';
+    try {
+      if (Bridge && typeof Bridge.setPhotoPickMode === 'function') Bridge.setPhotoPickMode(photoPickMode);
+    } catch (e) { /* 브라우저 미리보기에는 네이티브가 없다 */ }
+    return photoPickMode;
+  }
+
   /* ---------------- 네트워크 ---------------- */
   const memTokens = {};
   async function netRequest(clientId, method, url, headers, body) {
@@ -574,12 +599,37 @@
   function canvasBlob(canvas, quality) {
     return new Promise(resolve => canvas.toBlob(b => resolve(b), 'image/jpeg', quality));
   }
-  /* 사진은 원본 그대로 저장하지 않는다 — 긴 변 1080px · JPEG 0.78 의 ‘일반 이미지’로 줄여 보관 */
+  /* 일간·계좌 사진은 원본 그대로 저장하지 않는다 — 긴 변 1080px · JPEG 0.78 의 ‘일반 이미지’로 줄여 보관 */
   const PHOTO_MAX_SIDE = 1080;
   const PHOTO_QUALITY = 0.78;
+  /* v1.2.3 — 월별 메모(＋ 사진)는 캡처 글자가 읽히도록 원본 해상도·화질 그대로 보관한다 */
+  const MEMO_PHOTO_QUALITY = 0.95;
+  /** 월별 메모 사진은 다시 줄이지 않고 고른 원본 파일을 그대로 담는다 (v1.2.3) */
   async function importPhotoFile(file, dayDate, cat) {
     const { img, url } = await loadImage(file);
     try {
+      const nw = img.naturalWidth || img.width || 1, nh = img.naturalHeight || img.height || 1;
+      if (cat === 'memo') {
+        // 원본 해상도·화질 그대로 — 다시 인코딩하지 않고 고른 파일을 그대로 담는다.
+        // (브라우저가 읽을 수 있는 다른 형식만 원본 픽셀 수 그대로 JPEG 로 담는다)
+        let blob = file;
+        if (!/^image\/(jpeg|png|webp)$/i.test(file.type || '')) {
+          const full = document.createElement('canvas');
+          drawTo(full, img, Math.max(nw, nh));      // 해상도 축소 없음
+          const made = await canvasBlob(full, MEMO_PHOTO_QUALITY);
+          if (made) blob = made;
+        }
+        const thumb = document.createElement('canvas');
+        drawTo(thumb, img, 240);
+        const tBlob = await canvasBlob(thumb, 0.7);
+        try { img.src = ''; } catch (e) { /* 무시 */ }
+        const rec = {
+          id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          day: dayDate, cat: 'memo', blob, thumb: tBlob, w: nw, h: nh, ts: Date.now()
+        };
+        await putPhoto(rec);
+        return { id: rec.id, w: rec.w, h: rec.h, ts: rec.ts };
+      }
       // 원본 그대로 두지 않고 ‘일반 이미지’로 줄여 저장한다 (긴 변 1080px · JPEG 0.78)
       const full = document.createElement('canvas');
       drawTo(full, img, PHOTO_MAX_SIDE);
@@ -772,7 +822,8 @@
       window.addEventListener('pointercancel', up);
     });
   }
-  /** 자른 결과를 사진에 다시 담는다 — 원본 해상도 그대로(긴 변 1080px 이내) JPEG */
+  /** 자른 결과를 사진에 다시 담는다 — 원본 해상도 그대로(일간은 긴 변 1080px 이내) JPEG,
+      월별 메모 사진은 자른 영역의 원본 픽셀 그대로를 높은 화질(0.95)로 담는다 (v1.2.3) */
   async function applyCrop() {
     if (!cropState) return null;
     const c = cropState;
@@ -788,10 +839,15 @@
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, cw, ch);
     ctx.drawImage(img, sx, sy, cw, ch, 0, 0, cw, ch);
-    const blob = await canvasBlob(canvas, 0.86);
+    const src = await getPhoto(c.pid);
+    // 월별 메모 사진은 원본 화질 그대로 — 자른 픽셀을 줄이지도, 뭉개지지도 않게
+    const quality = (src && src.cat === 'memo') ? MEMO_PHOTO_QUALITY : 0.86;
+    // 썸네일은 자른 캔버스에서 바로 뽑는다 — 저장된 사진을 다시 읽어 디코드하지 않아 빠르다 (v1.2.3)
+    const thumbCanvas = document.createElement('canvas');
+    drawTo(thumbCanvas, canvas, 240);
+    const [blob, thumb] = await Promise.all([canvasBlob(canvas, quality), canvasBlob(thumbCanvas, 0.7)]);
     if (!blob) { toast('자르지 못했습니다', 2600); return null; }
-    const thumb = await makeThumb(blob);
-    const rec = await getPhoto(c.pid);
+    const rec = src || await getPhoto(c.pid);
     if (!rec) { toast('사진을 찾지 못했습니다', 2600); return null; }
     rec.blob = blob;
     rec.thumb = thumb;
@@ -1089,22 +1145,12 @@
   async function weekDiaryHtml(year, wk, days, prevMap) {
     const month = weekMonthOf(wk.start);
     const cells = [];
-    const accRows = [];
     const tstr = todayStr();
     for (let i = 0; i < 7; i++) {
       const d = addDays(wk.start, i);
       const ds = ymd(d);
       const day = days[ds] || emptyDay(ds);
       const wd = d.getDay();
-      const total = accountTotal(day);
-      if (total !== null) {
-        const bits = ['총 ' + compactWon(total)];
-        const p = amountNum(day.account.pension);
-        const isa = amountNum(day.account.isa);
-        if (p !== null) bits.push('퇴직 ' + compactWon(p));
-        if (isa !== null) bits.push('ISA ' + compactWon(isa));
-        accRows.push(`<div class="wd-accrow"><span class="wd-accd">${mmd(d)}</span><span class="wd-accv">${bits.join(' · ')}</span></div>`);
-      }
       // 사진은 날짜 칸 본문(계좌 줄 위)에 백분율 좌표로 놓는다 — PDF와 같은 좌표계
       const photos = await photoLayerHtml(day, 'wd', id => photoUrl(id, true));
       // 말일 칸에는 그 달 ⚡ 전기차 충전 합계를 머리줄에 함께 보여 준다
@@ -1112,7 +1158,7 @@
       cells.push(`<button type="button" class="wd-cell wd-day${ds === tstr ? ' today' : ''}" data-date="${ds}"
           aria-label="${mmd(d)} ${WEEKDAYS[wd]}요일 일간 보기">
           ${wdDayHead(day, d, wd, evSum)}
-          <div class="wd-dbody ruled">
+          <div class="wd-dbody ruled${cellDensityClass(day)}">
             <div class="wd-darea">
               <div class="wd-dinner">
                 ${dayCellInner(day, prevMap[ds], { skipAccount: true, prefix: 'wd' })}
@@ -1135,10 +1181,6 @@
         <div class="wd-cell wd-fill">
           <div class="wd-memo-head">MEMO</div>
           <div class="wd-memo-body"></div>
-          <div class="wd-acc">
-            <div class="wd-acc-head">계좌 · 자금현황</div>
-            ${accRows.length ? accRows.join('') : '<div class="wd-acc-empty">이 주에 적은 자금현황이 없습니다</div>'}
-          </div>
         </div>
         ${cells[0]}${cells[1]}${cells[2]}
         ${cells[3]}${cells[4]}${cells[5]}${cells[6]}
@@ -2468,7 +2510,10 @@
 
     // 근무
     const srow = $('#shiftRow');
-    srow.innerHTML = Object.keys(SHIFTS).map(k => {
+    // 선택 버튼은 6종 — 다만 예전 기록이 야간·병가면 그 값도 함께 보여 준다(끌 수 있게)
+    const shiftKeys = SHIFT_CHOICES.slice();
+    if (day.shift && shiftKeys.indexOf(day.shift) < 0 && SHIFTS[day.shift]) shiftKeys.push(day.shift);
+    srow.innerHTML = shiftKeys.map(k => {
       const s = SHIFTS[k];
       return `<button class="s-btn ${s.cls}${day.shift === k ? ' on' : ''}" data-s="${k}">${s.label}</button>`;
     }).join('');
@@ -3797,22 +3842,12 @@
     page.dataset.page = `week-${pad(week.no)}`;
     const mon = weekMonthOf(week.start);
     const cells = [];
-    const accRows = [];
     for (let i = 0; i < 7; i++) {
       const d = addDays(week.start, i);
       const ds = ymd(d);
       const day = days[ds] || emptyDay(ds);
       const isOut = d.getFullYear() !== year;
       const wd = d.getDay();
-      const total = accountTotal(day);
-      if (total !== null) {
-        const bits = ['총 ' + compactWon(total)];
-        const p = amountNum(day.account.pension);
-        const isa = amountNum(day.account.isa);
-        if (p !== null) bits.push('퇴직 ' + compactWon(p));
-        if (isa !== null) bits.push('ISA ' + compactWon(isa));
-        accRows.push(`<div class="yw-accrow"><span class="yw-accd">${mmd(d)}</span><span class="yw-accv">${bits.join(' · ')}</span></div>`);
-      }
       // 앱에서 맞춰 둔 사진 자리·크기를 그대로 (같은 백분율 좌표)
       const photos = await photoLayerHtml(day, 'yw', id => yearPhotoUrl(id));
       // 말일 칸에는 그 달 ⚡ 전기차 충전 합계를 머리줄에 함께 적는다
@@ -3823,7 +3858,7 @@
             <span class="yw-dwd${wd === 0 ? ' sun' : (wd === 6 ? ' sat' : '')}">${WD_EN[wd]}</span>
             ${yearHead(day, evSum)}
           </div>
-          <div class="yw-dbody yw-ruled">
+          <div class="yw-dbody yw-ruled${cellDensityClass(day)}">
             <div class="yw-darea">
               ${dayCellInner(day, prevMap[ds])}
               ${photos}
@@ -3843,7 +3878,6 @@
         <div class="yw-cell yw-fill">
           <div class="yw-memo-head">MEMO</div>
           <div class="yw-ruled yw-memo-body"></div>
-          ${accRows.length ? `<div class="yw-acc"><div class="yw-acc-head">계좌</div>${accRows.join('')}</div>` : ''}
         </div>
         ${cells[0]}${cells[1]}${cells[2]}
         ${cells[3]}${cells[4]}${cells[5]}${cells[6]}
@@ -4500,12 +4534,30 @@
   }
 
   /* ---------------- 구글 캘린더 ---------------- */
+  /** 일정·메모가 많은 날 — 주간 칸 안 간격·줄 간격·글자를 자동으로 살짝 좁힌다 (v1.2.3)
+      일정 3개 이상이거나 적은 줄 수가 6줄을 넘으면 dense1, 5개·9줄을 넘으면 dense2. */
+  function cellDensityClass(day) {
+    if (!day) return '';
+    const sched = (day.schedules || []).length;
+    const memo = String(day.memo || '').trim();
+    const memoTxt = memo.replace(/\n/g, '');
+    const memoLines = memo ? Math.max(memo.split('\n').length, Math.ceil(memoTxt.length / 20)) : 0;
+    const extras = ((day.meds && (day.meds.done || day.meds.note)) ? 1 : 0)
+      + ((day.meals && (day.meals.lunch || day.meals.dinner)) ? 1 : 0);
+    const lines = sched + memoLines + extras;
+    if (sched >= 5 || lines >= 9) return ' dense2';
+    if (sched >= 3 || lines >= 6) return ' dense1';
+    return '';
+  }
+
   function shiftFromTitle(title) {
     const t = String(title || '');
+    if (/휴일\s*근무|공휴일\s*근무|holiday\s*work/i.test(t)) return 'holiday';   // v1.2.3 먼저 본다
+    if (/오후\s*반차|반차\s*\(?\s*오후/.test(t)) return 'halfpm';
     if (/휴무|비번|쉬는날|휴일|\bOFF\b/i.test(t)) return 'off';
-    if (/병가|조퇴/.test(t)) return 'sick';
+    if (/병가|조퇴/.test(t)) return 'sick';                  // 예전 기록 호환
     if (/휴가|연차|반차|월차|vacation/i.test(t)) return 'vacation';
-    if (/야간|나이트|심야|night/i.test(t)) return 'night';
+    if (/야간|나이트|심야|night/i.test(t)) return 'night';   // 예전 기록 호환
     if (/오전|아침|주간|데이|morning|\bAM\b/i.test(t)) return 'morning';
     if (/오후|저녁|이브닝|evening|\bPM\b/i.test(t)) return 'afternoon';
     return null;
@@ -4853,7 +4905,6 @@
         paintMonthPdfNote();
       });
     });
-    $('#backupBtn').addEventListener('click', openSettings);
     $('#settingsBtn').addEventListener('click', openSettings);
     // 주간 보기 방식 — 다이어리 보기(기본) ↔ 목록 보기
     $$('#weekModeSeg .seg-btn').forEach(b => b.addEventListener('click', async () => {
@@ -4924,10 +4975,7 @@
       paintAccMode();
       if (state.view === 'day' && state.dayData) renderAccount(state.dayData);
     }));
-    $('#syncBtn').addEventListener('click', async () => {
-      if (!calKey()) { openSettings(); toast('설정에서 구글 계정을 먼저 연결해 주세요'); return; }
-      await syncCalendar(state.view === 'memo' ? 4 : 1);
-    });
+    // v1.2.3 — 상단 캘린더·백업 버튼은 없어졌다. 캘린더 동기화는 설정 안의 버튼(#calSync)에서 실행한다.
     $('#googleConnect').addEventListener('click', googleConnectNative);
     $('#googleDisconnect').addEventListener('click', googleDisconnectAll);
     $('#googleAddRead').addEventListener('click', async () => {
@@ -4955,10 +5003,12 @@
     }));
 
     /* -------- 월별 메모 툴바 -------- */
-    $('#memoAddPhoto').addEventListener('click', () => $('#memoPhotoInput').click());
+    // v1.2.3 — 월별 메모 사진은 원본 화질로 받는다(네이티브 미리 축소 없음)
+    $('#memoAddPhoto').addEventListener('click', () => { setPhotoPickMode('memo'); $('#memoPhotoInput').click(); });
     $('#memoPhotoInput').addEventListener('change', async e => {
       const files = Array.from(e.target.files || []);
       e.target.value = '';
+      setPhotoPickMode('daily');            // 다음 사진 선택은 다시 일반(1080px)으로
       await addMemoPhotos(files);
     });
     $('#memoAddNote').addEventListener('click', addMemoNote);
@@ -5082,7 +5132,7 @@
       }, 500);
     });
 
-    $('#addPhoto').addEventListener('click', () => $('#photoInput').click());
+    $('#addPhoto').addEventListener('click', () => { setPhotoPickMode('daily'); $('#photoInput').click(); });
     // ⚡ 전기차 충전 금액 — 숫자만 남기고 콤마 자동 포맷 · 넣는 즉시 그 달 누적을 다시 센다
     const evInput = $('#evCharge');
     let evTimer = null;
@@ -5207,12 +5257,13 @@
     });
     $('#idxSave').addEventListener('click', saveManualIndex);
     $('#accPatchPull').addEventListener('click', pullAccountPatch);
-    $('#addAccPhoto').addEventListener('click', () => $('#accPhotoInput').click());
+    $('#addAccPhoto').addEventListener('click', () => { setPhotoPickMode('daily'); $('#accPhotoInput').click(); });
     // 퇴직연금 · ISA 칸의 📷 — 그 칸 전용으로 캡처를 올리고 읽은 금액을 그 칸에 바로 넣는다
     const pickAimFile = aim => {
       const inp = $('#accAimInput');
       inp.dataset.aim = aim;
       inp.value = '';
+      setPhotoPickMode('daily');
       inp.click();
     };
     $('#accShotPension').addEventListener('click', e => { e.preventDefault(); pickAimFile('pension'); });
@@ -5471,7 +5522,9 @@
       box: Object.assign({}, cropState.box),
       stage: $('#cropStage') ? { w: $('#cropStage').clientWidth, h: $('#cropStage').clientHeight } : null
     } : null),
-    photoMeta: async pid => { const r = await getPhoto(pid); return r ? { w: r.w, h: r.h, size: r.blob ? r.blob.size : 0 } : null; },
+    photoMeta: async pid => { const r = await getPhoto(pid); return r ? { w: r.w, h: r.h, size: r.blob ? r.blob.size : 0, type: r.blob ? r.blob.type : '' } : null; },
+    photoPickMode: () => photoPickMode,
+    setPhotoPickMode,
     setPhotoMode,
     setMemoPhotoMode,
     syncPhotoHeights,
@@ -5509,6 +5562,7 @@
       }, {}) : {}
     }),
     getDay,
+    putDay,
     getMemo,
     getAllMemos,
     putMemo,

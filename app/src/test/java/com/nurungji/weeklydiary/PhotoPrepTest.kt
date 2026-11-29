@@ -69,4 +69,32 @@ class PhotoPrepTest {
         val turned = if (rotate == 90 || rotate == 270) h to w else w to h
         assertEquals(810 to 1080, turned)
     }
+
+    /* ---------- v1.2.3 — 월별 메모는 원본 해상도·화질 유지 ---------- */
+
+    @Test
+    fun `일간은 1080px, 월별 메모는 원본 크기`() {
+        assertEquals(1080, PhotoPrep.maxSideFor(PhotoPrep.MODE_DAILY))
+        assertEquals(0, PhotoPrep.maxSideFor(PhotoPrep.MODE_MEMO))
+        // 월별 메모는 1440×3088 캡처도, 4000×3000 사진도 한 픽셀도 줄이지 않는다
+        assertEquals(1440 to 3088, PhotoPrep.outSize(1440, 3088, PhotoPrep.maxSideFor(PhotoPrep.MODE_MEMO)))
+        assertEquals(4000 to 3000, PhotoPrep.outSize(4000, 3000, PhotoPrep.maxSideFor(PhotoPrep.MODE_MEMO)))
+    }
+
+    @Test
+    fun `줄일지 여부를 모드로 가른다`() {
+        assertTrue(PhotoPrep.shouldShrink(1440, 3088, PhotoPrep.MODE_DAILY))
+        assertFalse(PhotoPrep.shouldShrink(1440, 3088, PhotoPrep.MODE_MEMO))
+        assertFalse(PhotoPrep.shouldShrink(4000, 3000, PhotoPrep.MODE_MEMO))
+        // 이미 작은 사진은 일간이라도 원본 그대로 넘긴다
+        assertFalse(PhotoPrep.shouldShrink(800, 600, PhotoPrep.MODE_DAILY))
+        assertFalse(PhotoPrep.shouldShrink(0, 0, PhotoPrep.MODE_DAILY))
+    }
+
+    @Test
+    fun `월별 메모는 원본 해상도로 디코드한다`() {
+        // 12MP 사진도 월별 메모면 inSampleSize 1(원본 픽셀)로 디코드해야 화질이 남는다
+        assertEquals(1, PhotoPrep.sampleSizeFor(4000, 3000, 0))
+        assertEquals(3000 to 4000, PhotoPrep.outSize(3000, 4000, PhotoPrep.maxSideFor(PhotoPrep.MODE_MEMO)))
+    }
 }

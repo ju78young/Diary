@@ -55,10 +55,16 @@ class WebAppBridge(
     /* ---------------- 기본 ---------------- */
 
     @JavascriptInterface
-    fun appVersion(): String = "1.1.8"
+    fun appVersion(): String = BuildConfig.VERSION_NAME      // build.gradle.kts 의 versionName 과 늘 같다
 
     @JavascriptInterface
     fun platform(): String = "android"
+
+    /** 다음 사진 선택의 화질 모드 — "memo" 면 원본 해상도·화질 그대로 받는다 (v1.2.3) */
+    @JavascriptInterface
+    fun setPhotoPickMode(mode: String) {
+        activity.setPhotoPickMode(mode)
+    }
 
     @JavascriptInterface
     fun toast(message: String) {
