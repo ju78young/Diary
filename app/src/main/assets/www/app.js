@@ -1226,7 +1226,7 @@
     const sh = day.shift && SHIFTS[day.shift]
       ? `<span class="wd-sh ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].short}</span>` : '';
     const we = WEATHERS.find(w => w.k === day.weather);
-    const mo = moodEmojis(day, 4);
+    const mo = moodEmojis(day, 3);
     // 💊 약 복용은 일정란 대신 머리줄에 작은 배지로 (v1.3.0)
     const med = day.meds && day.meds.done
       ? `<span class="wd-med" title="약 복용${day.meds.time ? ' ' + esc(day.meds.time) : ''}">💊</span>` : '';

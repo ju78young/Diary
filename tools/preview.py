@@ -1589,8 +1589,8 @@ def main():
                 page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-27')")
                 page.wait_for_timeout(600)
                 mo = page.text_content('#wdPage .wd-day[data-date="2026-11-27"] .wd-mood') or ""
-                ok("주간 칸에 여러 기분 나란히(4개 + +1)",
-                   "🔥" in mo and "🍺" in mo and "🚶" in mo and "☕" in mo and "+1" in mo, mo)
+                ok("주간 칸에 여러 기분 나란히(3개 + +2)",
+                   "🔥" in mo and "🍺" in mo and "🚶" in mo and "+2" in mo and "☕" not in mo, mo)
                 ok("기분 머리줄은 한 줄 높이 안", page.evaluate("""() => {
                     const h = document.querySelector('#wdPage .wd-day[data-date="2026-11-27"] .wd-dhead');
                     const cell = document.querySelector('#wdPage .wd-day[data-date="2026-11-27"]');
