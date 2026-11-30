@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.3.1';
-    } catch (e) { return '1.3.1'; }
+      return v || '1.3.2';
+    } catch (e) { return '1.3.2'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -940,11 +940,14 @@
         (d.photos || []).forEach(p => {
           if (p.id !== pid) return;
           p.w = w; p.h = h; hit = true;
-          // 종이 다이어리 자유 배치 — 상자 높이도 새 비율로 다시 계산한다 (v1.2.0)
+          // 종이 다이어리 자유 배치 — 상자 높이도 새 비율로 다시 계산한다 (v1.2.0 · v1.3.2)
           if (p.layout) {
             const L = photoLayoutOf(p);
             const ratio = freeLayerRatio(pid);
-            if (L && ratio) {
+            if (L && L.u === 'w') {
+              p.layout = { x: Number(L.x.toFixed(2)), y: Number(L.y.toFixed(2)),
+                w: Number(L.w.toFixed(2)), h: Number((L.w / ar).toFixed(2)), u: 'w' };
+            } else if (L && ratio) {
               L.h = clampNum(L.w * ratio / ar, 1, 100);
               L.y = clampNum(L.y, 0, Math.max(0, 100 - L.h));
               p.layout = { x: Number(L.x.toFixed(2)), y: Number(L.y.toFixed(2)),
@@ -1205,7 +1208,6 @@
         <span class="wd-ddate">${mmd(d)}</span>
         <span class="wd-dwd${wd === 0 ? ' sun' : (wd === 6 ? ' sat' : '')}">${WEEKDAYS[wd]}</span>
         ${sh}${we ? `<span class="wd-w">${we.e}</span>` : ''}${mo ? `<span class="wd-mood" title="${mo.label}">${mo.e}</span>` : ''}
-        ${day.temp ? `<span class="wd-temp">${esc(day.temp)}</span>` : ''}
         ${med}${evHeadBadge(day, 'wd', evSum)}
       </div>`;
   }
@@ -1269,6 +1271,7 @@
     const prevMap = await prevTotalsFor(dates);
     const wk = diaryWeekOf(start);
     revokeAll();
+    unwatchPhotoLayers();                // 다시 그리기 전에 예전 칸 관찰을 놓는다
     host.dataset.week = ymd(wk.start);
     host.innerHTML = await weekDiaryHtml(wk.year, wk, days, prevMap);
     state.weekDays = days;
@@ -1276,9 +1279,10 @@
       if (state.photoMode) return;          // 사진 배치 중에는 일간으로 넘어가지 않는다
       openDay(b.dataset.date);
     }));
+    applyWeekZoom();                       // 칸 폭을 먼저 확정한 뒤에 사진을 앉힌다
     syncPhotoHeights(host);
+    watchPhotoLayers(host);
     $$('#wdPage .wd-tab').forEach(b => b.addEventListener('click', () => { goDiaryMonth(b.dataset.m); }));
-    applyWeekZoom();
     paintPhotoMode();
     updateHeader();
   }
@@ -1472,11 +1476,15 @@
       : '넓은 종이 다이어리입니다 — 옆으로 밀어 보세요 · 날짜 칸을 누르면 그날 일간 · 두 손가락으로 확대';
   }
 
-  /* ---------------- 날짜 칸 사진 자유 배치 (v1.1.8) ----------------
-     사진마다 날짜 칸 본문(계좌 줄 위) 대비 백분율 layout { x, y, w, h } 를
-     day.photos 항목에 남긴다. 자리를 아직 정하지 않은 사진은 칸 아래쪽에 나란히
-     (기본 배치) 놓고, 사진 배치 모드에서 끌거나 크기를 바꾸면 그 자리부터 layout 이 생긴다.
-     백분율이라 종이 다이어리 화면과 1년·한 달 PDF 의 가로 A4 칸에 같은 값으로 찍힌다. */
+  /* ---------------- 날짜 칸 사진 자유 배치 (v1.1.8 · 좌표계 개편 v1.3.2) ----------------
+     사진마다 날짜 칸 본문(계좌 줄 위) 대비 자리 layout { x, y, w, h, u } 를 남긴다.
+     자리를 아직 정하지 않은 사진은 칸 아래쪽에 나란히(기본 배치) 놓고,
+     사진 배치 모드에서 끌거나 크기를 바꾸면 그 자리부터 layout 이 생긴다.
+
+     v1.3.2 — x·y·w·h 를 모두 ‘칸 폭’ 기준 백분율로 바꿨다(u:'w').
+     칸의 가로:세로가 달라져도(세로↔가로 회전·확대·PDF 가로 A4 칸) 사진 상자의 모양과
+     자리가 같은 비율로 따라가므로, 예전처럼 세로 화면에서 잡은 자리가 가로 화면에서
+     늘어나거나 글자 위로 튀지 않는다. 상자 높이는 늘 사진의 원본 비율(w/h)에서 구한다. */
   const PH_MAX_PHOTOS = 6;          // 칸에 찍는 사진 수 (넘으면 +N)
   const PH_MIN_W = 8;               // 칸 폭 대비 가장 작은 사진 폭 (%)
   const PH_PRESETS = { small: 18, normal: 30, large: 46 };
@@ -1485,16 +1493,23 @@
     const w = Number(p && p.w) || 0, h = Number(p && p.h) || 0;
     return (w > 0 && h > 0) ? w / h : 0.75;
   }
-  /** 저장된 layout 이 쓸 만한지 — 백분율 네 값을 모두 확인하고 칸 안으로 당긴다 */
+  /** 저장된 layout 이 쓸 만한지 — 값을 확인해 돌려준다.
+      u:'w' 면 x·y·w·h 가 모두 ‘칸 폭’ 기준(v1.3.2), u:'h' 면 예전처럼 x·w 는 폭,
+      y·h 는 칸 높이 기준이다. 예전 값은 화면에 처음 앉힐 때 paintFreePhoto 가 폭 기준으로 옮긴다. */
   function photoLayoutOf(p) {
     const L = p && p.layout;
     if (!L || typeof L !== 'object') return null;
     const x = Number(L.x), y = Number(L.y), w = Number(L.w), h = Number(L.h);
-    if (![x, y, w, h].every(v => Number.isFinite(v))) return null;
-    if (!(w > 0.5) || !(h > 0.5)) return null;
+    if (![x, y, w].every(v => Number.isFinite(v))) return null;
+    if (!(w > 0.5)) return null;
     const w2 = clampNum(w, PH_MIN_W, 100);
-    const h2 = clampNum(h, 1, 100);
-    return { x: clampNum(x, 0, Math.max(0, 100 - w2)), y: clampNum(y, 0, Math.max(0, 100 - h2)), w: w2, h: h2 };
+    if (L.u === 'w') {
+      return { x: clampNum(x, 0, 100), y: clampNum(y, 0, 300), w: w2,
+               h: (Number.isFinite(h) && h > 0) ? h : w2, u: 'w' };
+    }
+    if (!Number.isFinite(h) || !(h > 0.5)) return null;
+    return { x: clampNum(x, 0, Math.max(0, 100 - w2)), y: clampNum(y, 0, 100), w: w2,
+             h: clampNum(h, 1, 100), u: 'h' };
   }
   /** 날짜 칸 사진 레이어 HTML — prefix 'wd'(앱 화면) / 'yw'(PDF) */
   async function photoLayerHtml(day, prefix, urlFn) {
@@ -1512,8 +1527,10 @@
       const img = `<img src="${u}" alt="" draggable="false">`;
       const handle = `<i class="${prefix}-ph-handle" aria-hidden="true"></i>`;
       if (L) {
-        free.push(`<span class="${prefix}-ph ph-free" ${common} style="left:${L.x.toFixed(2)}%;top:${L.y.toFixed(2)}%;` +
-          `width:${L.w.toFixed(2)}%;height:${L.h.toFixed(2)}%">${img}${handle}</span>`);
+        // 자리는 data 속성에 담아 두고, 칸에 붙은 뒤 paintFreePhoto 가 실제 크기로 앉힌다
+        const pos = `data-lx="${L.x}" data-ly="${L.y}" data-lw="${L.w}" data-lu="${L.u}"` +
+          (L.u === 'h' ? ` data-lh="${L.h}"` : '');
+        free.push(`<span class="${prefix}-ph ph-free" ${common} ${pos}>${img}${handle}</span>`);
       } else {
         strip.push(`<span class="${prefix}-ph" ${common}>${img}${handle}</span>`);
       }
@@ -1525,41 +1542,92 @@
       (strip.length ? `<div class="${prefix}-phstrip">${strip.join('')}</div>` : '') +
       free.join('') + more + '</div>';
   }
-  /** 사진 상자를 사진 비율에 맞춰 다시 잡는다 — 칸(앱·PDF) 크기가 달라도 찌그러지지 않게.
-      자유 배치 사진은 폭에서 높이를, 기본 배치(아래 나란히)는 사진 비율 그대로의 작은 상자를 잡는다. */
-  function syncPhotoHeights(root) {
-    if (!root || !root.querySelectorAll) return;
-    root.querySelectorAll('.wd-phlayer, .yw-phlayer').forEach(layer => {
-      const box = layer.getBoundingClientRect();
-      if (!box.width || !box.height) return;
-      // 자르기로 사진 자유 배치 상자의 높이를 다시 계산할 때 쓰는 기준 비율 (앱 종이 칸만)
-      if (layer.classList.contains('wd-phlayer')) state.wdLayerRatio = box.width / box.height;
-      layer.querySelectorAll('.ph-free').forEach(el => {
-        const w = parseFloat(el.style.width);
+  /** 자유 배치 사진 한 장을 지금 칸 크기에 맞춰 앉힌다 (v1.3.2).
+      저장값은 모두 ‘칸 폭’ 기준이라 칸의 가로:세로가 달라져도 같은 모양·같은 자리다.
+      높이는 저장값이 아니라 사진의 원본 비율(ar)에서 구하므로 절대 찌그러지지 않는다.
+      예전(u:'h') 값은 지금 보이는 자리를 그대로 폭 기준으로 옮겨 한 번만 담는다. */
+  function paintFreePhoto(el) {
+    const layer = el && el.closest ? el.closest('.wd-phlayer, .yw-phlayer') : null;
+    if (!layer) return;
+    const box = layer.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const ar = Number(el.dataset.ar) || 0.75;
+    if (!(ar > 0)) return;
+    const k = box.width / box.height;              // 칸 폭 ÷ 칸 높이
+    let x = Number(el.dataset.lx), y = Number(el.dataset.ly), w = Number(el.dataset.lw);
+    if (![x, y, w].every(v => Number.isFinite(v)) || !(w > 0)) return;
+    if (el.dataset.lu !== 'w') {
+      // 예전 저장값 — y 는 칸 높이 기준이었다. 저장할 때의 칸 비율은
+      // (그때 상자가 사진 비율로 맞았으므로) ar × h ÷ w 로 되살릴 수 있다.
+      // 이렇게 옮기면 어느 화면에서 열든 ‘처음 잡은 그 자리’로 돌아간다.
+      const hOld = Number(el.dataset.lh) || 0;
+      const kRef = (hOld > 0 && w > 0) ? (ar * hOld / w) : k;
+      y = y / (kRef > 0 ? kRef : k);
+      el.dataset.lx = x.toFixed(3);
+      el.dataset.ly = y.toFixed(3);
+      el.dataset.lw = w.toFixed(3);
+      el.dataset.lu = 'w';
+      delete el.dataset.lh;
+      if (el.dataset.date && el.dataset.pid) {
+        savePhotoLayout(el.dataset.date, el.dataset.pid, { x, y, w, h: w / ar }).catch(() => { /* 다음에 다시 */ });
+      }
+    }
+    let wPct = w;                                  // 가로 (%) — 칸 폭 기준
+    let hPct = w / ar * k;                         // 세로 (%) — 사진 비율을 지키는 값
+    let topPct = y * k;                            // 위 (%) — 폭 기준 자리를 높이 기준으로
+    // 칸보다 커지면 통째로 줄여 넣는다 (비율·자리 관계 그대로)
+    if (hPct > 100) { const s = 100 / hPct; wPct *= s; hPct = 100; topPct *= s; }
+    if (wPct > 100) { const s = 100 / wPct; wPct = 100; hPct *= s; topPct *= s; }
+    const leftPct = Math.min(Math.max(0, x), Math.max(0, 100 - wPct));
+    topPct = Math.min(Math.max(0, topPct), Math.max(0, 100 - hPct));
+    el.style.left = leftPct.toFixed(2) + '%';
+    el.style.top = topPct.toFixed(2) + '%';
+    el.style.width = wPct.toFixed(2) + '%';
+    el.style.height = hPct.toFixed(2) + '%';
+  }
+  /** 한 칸(레이어)의 사진을 지금 크기에 다시 앉힌다 — 자유 배치 + 기본 배치(아래 나란히) */
+  function repaintPhotoLayer(layer) {
+    if (!layer || !layer.querySelectorAll || !layer.isConnected) return;
+    layer.querySelectorAll('.ph-free').forEach(el => paintFreePhoto(el));
+    const box = layer.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    // 자르기로 사진 자유 배치 상자의 높이를 다시 계산할 때 쓰는 기준 비율 (앱 종이 칸만)
+    if (layer.classList.contains('wd-phlayer')) state.wdLayerRatio = box.width / box.height;
+    // 기본 배치 — 칸 아래에 나란히. 사진 비율 그대로, 칸 높이의 46% 를 넘지 않게
+    layer.querySelectorAll('.wd-phstrip, .yw-phstrip').forEach(strip => {
+      const items = Array.from(strip.children);
+      if (!items.length) return;
+      const gap = 0.02 * box.width;
+      const availW = box.width * 0.96 - gap * (items.length - 1);
+      const maxH = box.height * 0.46;
+      let w = availW / items.length;
+      const arMin = Math.min.apply(null, items.map(el => Number(el.dataset.ar) || 0.75));
+      if (arMin > 0 && w / arMin > maxH) w = maxH * arMin;
+      items.forEach(el => {
         const ar = Number(el.dataset.ar) || 0.75;
-        if (!isFinite(w) || w <= 0) return;
-        const h = Math.min(100, w * box.width / (box.height * ar));
-        el.style.height = h.toFixed(2) + '%';
-        const top = parseFloat(el.style.top) || 0;
-        if (top + h > 100.01) el.style.top = Math.max(0, 100 - h).toFixed(2) + '%';
-      });
-      // 기본 배치 — 칸 아래에 나란히. 사진 비율 그대로, 칸 높이의 46% 를 넘지 않게
-      layer.querySelectorAll('.wd-phstrip, .yw-phstrip').forEach(strip => {
-        const items = Array.from(strip.children);
-        if (!items.length) return;
-        const gap = 0.02 * box.width;
-        const availW = box.width * 0.96 - gap * (items.length - 1);
-        const maxH = box.height * 0.46;
-        let w = availW / items.length;
-        const arMin = Math.min.apply(null, items.map(el => Number(el.dataset.ar) || 0.75));
-        if (arMin > 0 && w / arMin > maxH) w = maxH * arMin;
-        items.forEach(el => {
-          const ar = Number(el.dataset.ar) || 0.75;
-          el.style.width = (w / box.width * 100).toFixed(2) + '%';
-          el.style.height = (Math.min(maxH, w / ar) / box.height * 100).toFixed(2) + '%';
-        });
+        el.style.width = (w / box.width * 100).toFixed(2) + '%';
+        el.style.height = (Math.min(maxH, w / ar) / box.height * 100).toFixed(2) + '%';
       });
     });
+  }
+  /** 사진을 칸 안에 다시 앉힌다 — 그리기 직후·회전·확대·글꼴 로딩 뒤에 부른다 */
+  function syncPhotoHeights(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('.wd-phlayer, .yw-phlayer').forEach(repaintPhotoLayer);
+  }
+  /* 칸(레이어) 크기가 바뀌면 그때마다 사진을 다시 앉힌다 — 회전·확대·창 크기·PDF 판이
+     바뀌어도 사진 비율과 자리가 흔들리지 않게 하는 안전장치 (v1.3.2) */
+  const phLayerResize = (typeof ResizeObserver === 'function')
+    ? new ResizeObserver(entries => { for (const e of entries) repaintPhotoLayer(e.target); })
+    : null;
+  function watchPhotoLayers(root) {
+    if (!phLayerResize || !root || !root.querySelectorAll) return;
+    root.querySelectorAll('.wd-phlayer, .yw-phlayer').forEach(layer => {
+      try { phLayerResize.observe(layer); } catch (e) { /* 무시 */ }
+    });
+  }
+  function unwatchPhotoLayers() {
+    if (phLayerResize) { try { phLayerResize.disconnect(); } catch (e) { /* 무시 */ } }
   }
 
   function photoShortDate(date) {
@@ -1596,38 +1664,45 @@
     if (layoutSized) return { w: r.width * z, h: r.height * z };
     return { w: r.width, h: r.height };
   }
-  /** 화면에 놓인 사진의 지금 자리(백분율) */
+  /** 화면에 놓인 사진의 지금 자리 — 모두 칸 ‘폭’ 기준 백분율 (v1.3.2) */
   function photoLayoutOnScreen(el) {
     const lb = photoLayerOf(el);
     if (!lb) return null;
     const b = el.getBoundingClientRect();
     return {
       x: (b.left - lb.box.left) / lb.box.width * 100,
-      y: (b.top - lb.box.top) / lb.box.height * 100,
+      y: (b.top - lb.box.top) / lb.box.width * 100,
       w: b.width / lb.box.width * 100,
-      h: b.height / lb.box.height * 100
+      h: b.height / lb.box.width * 100
     };
   }
+  /** 사진 상자를 폭 기준 자리(L)로 바로 앉힌다 — 자리·크기는 data 속성에 남긴다 */
   function applyPhotoLayout(el, L) {
     if (!el || !L) return;
     const lb = photoLayerOf(el);
     el.classList.add('ph-free');
     if (lb && el.parentElement !== lb.layer) lb.layer.appendChild(el);
-    el.style.left = L.x.toFixed(2) + '%';
-    el.style.top = L.y.toFixed(2) + '%';
-    el.style.width = L.w.toFixed(2) + '%';
-    el.style.height = L.h.toFixed(2) + '%';
+    el.dataset.lu = 'w';
+    el.dataset.lx = Number(L.x).toFixed(2);
+    el.dataset.ly = Number(L.y).toFixed(2);
+    el.dataset.lw = Number(L.w).toFixed(2);
+    delete el.dataset.lh;
+    paintFreePhoto(el);
   }
-  /** 사진 배치를 그 날 기록에 저장한다 (layout = null 이면 기본 배치로 되돌림) */
+  /** 사진 배치를 그 날 기록에 저장한다 (layout = null 이면 기본 배치로 되돌림)
+      저장은 늘 ‘칸 폭’ 기준 + 사진 비율로 맞춘 높이 — 화면을 돌려도 같은 자리다 (v1.3.2) */
   async function savePhotoLayout(date, pid, layout) {
     if (!date || !pid) return;
     const day = await getDay(date);
     const p = (day.photos || []).find(x => x.id === pid);
     if (!p) return;
     if (layout) {
+      const ar = photoAr(p);
+      const w = Number(layout.w) || 0;
+      const h = Number(layout.h) > 0 ? Number(layout.h) : w / ar;
       p.layout = {
-        x: Number(layout.x.toFixed(2)), y: Number(layout.y.toFixed(2)),
-        w: Number(layout.w.toFixed(2)), h: Number(layout.h.toFixed(2))
+        x: Number(Number(layout.x).toFixed(2)), y: Number(Number(layout.y).toFixed(2)),
+        w: Number(w.toFixed(2)), h: Number(h.toFixed(2)), u: 'w'
       };
     } else {
       delete p.layout;
@@ -1876,8 +1951,9 @@
     if (!st) return;
     const ar = Number(el.dataset.ar) || 0.75;
     // 자유 배치가 되면 상자 높이는 사진 비율로 잡는다 → 다시 그려도 같은 자리에 머문다
-    st.h = clampNum(st.w * lb.box.width / (lb.box.height * ar), 1, 100);
-    if (st.y + st.h > 100) st.y = Math.max(0, 100 - st.h);
+    st.h = st.w / ar;
+    const layerH = lb.box.height / lb.box.width * 100;      // 칸 높이를 ‘폭’ 기준으로
+    if (st.y + st.h > layerH) st.y = Math.max(0, layerH - st.h);
     ev.preventDefault();
     ev.stopPropagation();
     selectPhoto(el.dataset.date, el.dataset.pid);
@@ -1888,10 +1964,11 @@
     let moved = false, raf = 0;
     const paint = () => {
       raf = 0;
-      el.style.left = st.x.toFixed(2) + '%';
-      el.style.top = st.y.toFixed(2) + '%';
-      el.style.width = st.w.toFixed(2) + '%';
-      el.style.height = st.h.toFixed(2) + '%';
+      el.dataset.lu = 'w';
+      el.dataset.lx = st.x.toFixed(2);
+      el.dataset.ly = st.y.toFixed(2);
+      el.dataset.lw = st.w.toFixed(2);
+      paintFreePhoto(el);
     };
     const onMove = e => {
       const dxPx = e.clientX - sx, dyPx = e.clientY - sy;
@@ -1900,14 +1977,16 @@
       // 확대 배율이 걸려 있어도 손가락이 움직인 화면 거리 그대로 사진이 따라오게 한다
       const vis = wdVisualBox(lb.layer);
       if (!vis.w || !vis.h) return;
-      const dx = dxPx / vis.w * 100, dy = dyPx / vis.h * 100;
+      // 세로 이동도 ‘칸 폭’ 기준으로 센다 — 세로 화면에서 잡은 자리가 가로에서도 같게 보이도록
+      const dx = dxPx / vis.w * 100, dy = dyPx / vis.w * 100;
       if (mode === 'resize') {
         const w = clampNum(w0 + dx, PH_MIN_W, Math.max(PH_MIN_W, 100 - x0));
         st.w = w;
-        st.h = clampNum(w * vis.w / (vis.h * ar), 1, Math.max(1, 100 - y0));
+        st.h = w / ar;
+        st.y = clampNum(y0, 0, Math.max(0, layerH - st.h));
       } else {
         st.x = clampNum(x0 + dx, 0, Math.max(0, 100 - w0));
-        st.y = clampNum(y0 + dy, 0, Math.max(0, 100 - st.h));
+        st.y = clampNum(y0 + dy, 0, Math.max(0, layerH - st.h));
       }
       if (!raf) raf = requestAnimationFrame(paint);
     };
@@ -1940,12 +2019,13 @@
     else if (kind === 'small') w = Math.min(PH_PRESETS.small, st.w * 0.8);
     else w = PH_PRESETS[kind] || st.w;
     w = clampNum(w, PH_MIN_W, 100);
-    let h = w * lb.box.width / (lb.box.height * ar);
-    if (h > 100) { h = 100; w = clampNum(h * ar * lb.box.height / lb.box.width, PH_MIN_W, 100); }
+    const layerH = lb.box.height / lb.box.width * 100;     // 칸 높이 (폭 기준 %)
+    let h = w / ar;
+    if (h > layerH) { h = layerH; w = clampNum(h * ar, PH_MIN_W, 100); }
     const cx = st.x + st.w / 2, cy = st.y + st.h / 2;
     const L = {
       x: clampNum(cx - w / 2, 0, Math.max(0, 100 - w)),
-      y: clampNum(cy - h / 2, 0, Math.max(0, 100 - h)),
+      y: clampNum(cy - h / 2, 0, Math.max(0, layerH - h)),
       w, h
     };
     applyPhotoLayout(cur.el, L);
@@ -1999,6 +2079,11 @@
   let relayoutTimer = 0;
   function relayout() {
     if (state.view === 'week' && state.weekMode === 'diary') applyWeekZoom();
+    // 회전·창 크기 변화 뒤 사진을 지금 칸 크기에 다시 앉힌다 (v1.3.2)
+    if (state.view === 'week' && state.weekMode === 'diary') {
+      const host = $('#wdPage');
+      if (host) syncPhotoHeights(host);
+    }
     if (state.view === 'memo' && state.memo.rec) {
       // 글상자 글자는 캔버스 높이에 맞춰 크기를 정하므로 회전 뒤에 다시 계산한다
       $$('#memoCanvas .mm-item').forEach(el => {
@@ -4031,7 +4116,7 @@
     yearObjUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) { /* 무시 */ } });
     yearObjUrls = [];
     const host = $('#yearPrint');
-    if (host) host.innerHTML = '';
+    if (host) { host.innerHTML = ''; host.removeAttribute('style'); }
     document.body.classList.remove('year-mode');
     const rule = $('#pageRule');
     if (rule) rule.textContent = '';
@@ -4085,7 +4170,6 @@
     const med = day.meds && day.meds.done ? `<span class="yw-med" title="약 복용">💊</span>` : '';
     return sh + (we ? `<span class="yw-w">${we.e}</span>` : '') +
       (mo ? `<span class="yw-mood" title="${mo.label}">${mo.e}</span>` : '') +
-      (day.temp ? `<span class="yw-temp">${esc(day.temp)}</span>` : '') +
       med + evHeadBadge(day, 'yw', evSum);
   }
   function shortWon(n) {
@@ -4243,6 +4327,10 @@
     clearYearPrint();
     document.body.classList.add('year-mode');
     host.classList.remove('hidden');
+    // 인쇄용 장은 화면에서 숨겨져 있어(getBoundingClientRect = 0) 사진 자리를 잴 수 없다.
+    // 만드는 동안만 화면 밖에 펼쳐 두어 실제 칸 크기를 재고, 끝나면 원래대로 돌린다 (v1.3.2)
+    const prevStyle = host.getAttribute('style') || '';
+    host.style.cssText = 'display:block;position:absolute;left:-20000px;top:0;width:auto;';
     // 한 달만 찍을 때도 그 달 주간 장이 앞뒤 달로 걸치므로 일주일씩 넉넉히 읽는다
     const days = month
       ? await getDaysRange(ymd(addDays(new Date(year, month - 1, 1), -7)),
@@ -4272,6 +4360,7 @@
         const page = await buildYearWeekPage(year, w, days, prevMap);
         host.appendChild(page);
         syncPhotoHeights(page);          // 사진을 사진 비율에 맞춰 칸 안에 다시 앉힌다
+        watchPhotoLayers(page);
         order.push(`week-${pad(w.no)}`);
         weekCount++;
       }
@@ -4282,6 +4371,7 @@
     }
     const rule = $('#pageRule');
     if (rule) rule.textContent = '@page{size:A4 landscape;margin:7mm}';  // 가로 인쇄
+    host.setAttribute('style', prevStyle);          // 화면 밖 임시 배치를 되돌린다
     return {
       months: months.length, weeks: weekCount, pages: host.children.length,
       order: order, month: month || null
