@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.3.2';
-    } catch (e) { return '1.3.2'; }
+      return v || '1.3.3';
+    } catch (e) { return '1.3.3'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -664,50 +664,34 @@
   function canvasBlob(canvas, quality) {
     return new Promise(resolve => canvas.toBlob(b => resolve(b), 'image/jpeg', quality));
   }
-  /* 일간·계좌 사진은 원본 그대로 저장하지 않는다 — 긴 변 1080px · JPEG 0.78 의 ‘일반 이미지’로 줄여 보관 */
-  const PHOTO_MAX_SIDE = 1080;
-  const PHOTO_QUALITY = 0.78;
-  /* v1.2.3 — 월별 메모(＋ 사진)는 캡처 글자가 읽히도록 원본 해상도·화질 그대로 보관한다 */
-  const MEMO_PHOTO_QUALITY = 0.95;
-  /** 월별 메모 사진은 다시 줄이지 않고 고른 원본 파일을 그대로 담는다 (v1.2.3) */
+  /* v1.3.3 — 일간·계좌 사진도 원본 해상도·화질 그대로 보관한다.
+     v1.2.3 까지는 일간 사진을 긴 변 1080px · JPEG 0.78 로 줄여 담아 영수증·캡처의 글자가
+     알아볼 수 없을 만큼 뭉개졌다(사용자 제보). 이제 사진은 다시 인코딩하지 않고 고른 파일을
+     그대로 담아, 크게 보기에서 원본 그대로 읽을 수 있다. */
+  const PHOTO_MAX_SIDE = 1080;      // 예전 일간 사진 규격 — 새 사진에는 쓰지 않는다(백업 호환용으로만 남김)
+  const PHOTO_QUALITY = 0.95;       // 다시 담아야 할 때(브라우저가 못 읽는 형식)의 화질
+  const MEMO_PHOTO_QUALITY = 0.95;  // 월별 메모와 같은 값 — 이름만 옛 호환용
+  /** 사진 파일을 원본 해상도·화질 그대로 담는다 (일간·계좌·월별 메모 모두) */
   async function importPhotoFile(file, dayDate, cat) {
     const { img, url } = await loadImage(file);
     try {
       const nw = img.naturalWidth || img.width || 1, nh = img.naturalHeight || img.height || 1;
-      if (cat === 'memo') {
-        // 원본 해상도·화질 그대로 — 다시 인코딩하지 않고 고른 파일을 그대로 담는다.
-        // (브라우저가 읽을 수 있는 다른 형식만 원본 픽셀 수 그대로 JPEG 로 담는다)
-        let blob = file;
-        if (!/^image\/(jpeg|png|webp)$/i.test(file.type || '')) {
-          const full = document.createElement('canvas');
-          drawTo(full, img, Math.max(nw, nh));      // 해상도 축소 없음
-          const made = await canvasBlob(full, MEMO_PHOTO_QUALITY);
-          if (made) blob = made;
-        }
-        const thumb = document.createElement('canvas');
-        drawTo(thumb, img, 240);
-        const tBlob = await canvasBlob(thumb, 0.7);
-        try { img.src = ''; } catch (e) { /* 무시 */ }
-        const rec = {
-          id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-          day: dayDate, cat: 'memo', blob, thumb: tBlob, w: nw, h: nh, ts: Date.now()
-        };
-        await putPhoto(rec);
-        return { id: rec.id, w: rec.w, h: rec.h, ts: rec.ts };
+      // 원본 해상도·화질 그대로 — 다시 인코딩하지 않고 고른 파일을 그대로 담는다.
+      // (브라우저가 읽을 수 있는 다른 형식만 원본 픽셀 수 그대로 JPEG 로 담는다)
+      let blob = file;
+      if (!/^image\/(jpeg|png|webp)$/i.test(file.type || '')) {
+        const full = document.createElement('canvas');
+        drawTo(full, img, Math.max(nw, nh));      // 해상도 축소 없음
+        const made = await canvasBlob(full, PHOTO_QUALITY);
+        if (made) blob = made;
       }
-      // 원본 그대로 두지 않고 ‘일반 이미지’로 줄여 저장한다 (긴 변 1080px · JPEG 0.78)
-      const full = document.createElement('canvas');
-      drawTo(full, img, PHOTO_MAX_SIDE);
-      // 썸네일은 원본이 아니라 이미 줄인 캔버스에서 뽑는다 — 큰 원본을 다시 훑지 않아 빠르다 (v1.1.9)
       const thumb = document.createElement('canvas');
-      drawTo(thumb, full, 240);
-      // 두 장의 JPEG 인코딩을 동시에 돌리고, 원본 디코드 결과는 바로 놓아 준다
-      const [blob, tBlob] = await Promise.all([canvasBlob(full, PHOTO_QUALITY), canvasBlob(thumb, 0.7)]);
+      drawTo(thumb, img, 240);
+      const tBlob = await canvasBlob(thumb, 0.7);
       try { img.src = ''; } catch (e) { /* 무시 */ }
       const rec = {
         id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-        day: dayDate, cat: cat || 'day', blob, thumb: tBlob,
-        w: full.width, h: full.height, ts: Date.now()
+        day: dayDate, cat: cat || 'day', blob, thumb: tBlob, w: nw, h: nh, ts: Date.now()
       };
       await putPhoto(rec);
       return { id: rec.id, w: rec.w, h: rec.h, ts: rec.ts };
@@ -905,8 +889,8 @@
     ctx.fillRect(0, 0, cw, ch);
     ctx.drawImage(img, sx, sy, cw, ch, 0, 0, cw, ch);
     const src = await getPhoto(c.pid);
-    // 월별 메모 사진은 원본 화질 그대로 — 자른 픽셀을 줄이지도, 뭉개지지도 않게
-    const quality = (src && src.cat === 'memo') ? MEMO_PHOTO_QUALITY : 0.86;
+    // 원본 화질 그대로 — 자른 픽셀을 줄이지도, 뭉개지지도 않게 (v1.3.3: 일간 사진도)
+    const quality = PHOTO_QUALITY;
     // 썸네일은 자른 캔버스에서 바로 뽑는다 — 저장된 사진을 다시 읽어 디코드하지 않아 빠르다 (v1.2.3)
     const thumbCanvas = document.createElement('canvas');
     drawTo(thumbCanvas, canvas, 240);
@@ -1464,7 +1448,7 @@
     if (state.diaryPage === 'memo') {
       hint.textContent = state.photoMode
         ? '사진을 눌러 선택한 뒤 끌어 옮기고, 모서리를 끌거나 아래 버튼으로 크기를 바꿉니다 · 이 자리 그대로 PDF 결산 장에 찍힙니다'
-        : '‹ › 로 달을 넘기고 월 색인을 눌러 그 달로 갑니다 · 🖼️ 사진 배치로 사진을 옮기거나 ✎ 이 달 메모 고치기로 글상자를 고칩니다';
+        : '‹ › 로 달을 넘기고 월 색인을 눌러 그 달로 갑니다 · 사진을 누르면 크게 보기 · 🖼️ 사진 배치로 사진을 옮기거나 ✎ 이 달 메모 고치기로 글상자를 고칩니다';
       return;
     }
     if (state.photoMode) {
@@ -1472,8 +1456,8 @@
       return;
     }
     hint.textContent = isWideLayout()
-      ? '날짜 칸을 누르면 그날 일간 기록으로 이동합니다 · 두 손가락으로 확대'
-      : '넓은 종이 다이어리입니다 — 옆으로 밀어 보세요 · 날짜 칸을 누르면 그날 일간 · 두 손가락으로 확대';
+      ? '날짜 칸을 누르면 그날 일간 기록으로 이동합니다 · 사진을 누르면 크게 보기 · 두 손가락으로 확대'
+      : '넓은 종이 다이어리입니다 — 옆으로 밀어 보세요 · 날짜 칸을 누르면 그날 일간 · 사진을 누르면 크게 보기 · 두 손가락으로 확대';
   }
 
   /* ---------------- 날짜 칸 사진 자유 배치 (v1.1.8 · 좌표계 개편 v1.3.2) ----------------
@@ -2591,6 +2575,29 @@
     openLightbox(list, idx < 0 ? 0 : idx, 'memo', { month: rec.month });
   }
 
+  /** ○월 메모 장(다이어리 보기) 사진 — 그 달 메모 사진들로 크게 보기 (v1.3.3) */
+  function openDiaryMemoLightbox(rec, item) {
+    if (!rec || !item || item.type !== 'photo') return;
+    const list = (rec.items || []).filter(i => i.type === 'photo').map(i => ({ id: i.photoId, itemId: i.id }));
+    const idx = list.findIndex(x => x.itemId === item.id);
+    openLightbox(list, idx < 0 ? 0 : idx, 'diaryMemo', { month: rec.month });
+  }
+  /** ○월 메모 장 사진을 크게 보기에서 지운다 — 기록·사진을 함께 지우고 [되돌리기]로 살린다 */
+  async function deleteDiaryMemoPhoto(item) {
+    const rec = diaryMemoRec();
+    if (!rec || !item) return;
+    const idx = (rec.items || []).findIndex(i => i.id === item.id);
+    rec.items = rec.items.filter(i => i.id !== item.id);
+    state.photoSel = null;
+    await putMemo(rec);
+    closeLightbox();
+    await removePhotoNow(item.photoId, async () => {
+      rec.items.splice(Math.min(Math.max(idx, 0), rec.items.length), 0, item);
+      await putMemo(rec);
+      await renderDiaryMemo();
+    }, () => renderDiaryMemo());
+  }
+
   /** 예전 ‘월별 정산 · 자료 보관함’의 금액·메모는 지우지 않고 아래에 함께 보여 준다 */
   async function paintMemoLegacy() {
     const host = $('#memoLegacy');
@@ -3656,17 +3663,219 @@
     state.lightbox.ctx = ctx || null;
     state.lightbox.idx = Math.max(0, Math.min(idx, list.length - 1));
     $('#lightbox').classList.remove('hidden');
+    lbReset();
     await paintLightbox();
   }
   async function paintLightbox() {
     const { list, idx } = state.lightbox;
     $('#lbCount').textContent = `${idx + 1} / ${list.length}`;
+    const img = $('#lbImg');
+    lb.s = 1; lb.x = 0; lb.y = 0;      // 사진을 바꾸면 늘 ’화면에 맞춤’부터
+    lbTap = { t: 0, x: 0, y: 0 };
+    lbMovedAt = 0;
+    img.style.width = ''; img.style.height = '';    // 새 사진은 원래 크기로 두고 다시 잰다
     const u = await photoUrl(list[idx].id, false);
-    $('#lbImg').src = u || '';
+    img.src = u || '';
+    await new Promise(res => {
+      if (img.complete && img.naturalWidth) return res();
+      img.onload = () => res();
+      img.onerror = () => res();
+    });
+    lbMeasure();
+    lbReset();
   }
   function closeLightbox() {
     $('#lightbox').classList.add('hidden');
-    $('#lbImg').src = '';
+    const img = $('#lbImg');
+    lbReset();
+    img.style.transform = '';
+    img.src = '';
+  }
+
+  /* ---------------- 사진 크게 보기 — 두 손가락·더블탭·버튼 확대 (v1.3.3) ----------------
+     사진을 누르면 화면 가득 열리고, 작은 글씨까지 읽도록 확대한다.
+       · 두 손가락으로 벌리기/오므리기 (그 손가락 가운데를 기준으로 확대)
+       · 두 번 톡 (더블탭) — 그 자리를 기준으로 2배 ↔ 화면 맞춤
+       · 아래 [－] [＋] [1:1] [맞춤] 버튼, PC 에서는 마우스 휠
+       · 확대한 뒤 한 손가락으로 끌어 옮긴다 (사진 밖으로는 나가지 않는다)
+       · 배경을 누르거나 ✕ 로 닫는다
+     사진의 폭·높이를 배율만큼 직접 키우고(다시 그리므로 원본 픽셀로 선명하다) 이동은 translate 로만 한다. */
+  const lb = { s: 1, x: 0, y: 0, fitW: 0, fitH: 0, natW: 0, natH: 0, viewW: 0, viewH: 0, one: 1 };
+  const LB_MAX_SIDE = 14;               // 확대 상한 (원본 1:1 의 몇 배까지)
+  let lbTap = { t: 0, x: 0, y: 0 };
+  let lbMovedAt = 0;                    // 방금 끌었/벌렸는가 — 그 뒤 생기는 click 으로 창이 닫히지 않게
+
+  function lbTouched() { lbMovedAt = Date.now(); }
+  /** 끌거나 벌린 직후의 click 은 무시한다 — 확대해 옮기다가 창이 닫히지 않도록 */
+  function lbMovedRecently() { return Date.now() - lbMovedAt < 450; }
+  /** 누른 지점이 지금 보이는 사진 위인가 — 사진을 톡한 것을 ’배경 탭’으로 오해하지 않게 */
+  function lbHitImage(e) {
+    const img = $('#lbImg');
+    if (!img || typeof img.getBoundingClientRect !== 'function') return false;
+    const r = img.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  }
+
+  function lbReset() {
+    lb.s = 1; lb.x = 0; lb.y = 0;
+    lbTap = { t: 0, x: 0, y: 0 };
+    lbMovedAt = 0;
+    const img = $('#lbImg');
+    if (img && lb.fitW > 0 && lb.fitH > 0) {
+      img.style.width = lb.fitW.toFixed(2) + 'px';
+      img.style.height = lb.fitH.toFixed(2) + 'px';
+    }
+    lbApply();
+  }
+  /** 지금 보이는 사진·판의 크기를 잰다 — 화면 맞춤(1배)·원본 1:1 배율의 기준이 된다 */
+  function lbMeasure() {
+    const img = $('#lbImg'), view = $('#lbView');
+    if (!img || !view) return;
+    lb.natW = img.naturalWidth || 0;
+    lb.natH = img.naturalHeight || 0;
+    lb.viewW = view.clientWidth || 0;
+    lb.viewH = view.clientHeight || 0;
+    if (!lb.natW || !lb.natH || !lb.viewW || !lb.viewH) {
+      lb.fitW = lb.natW; lb.fitH = lb.natH; lb.one = 1;
+      return;
+    }
+    // 화면에 꼭 맞는 크기(1배) — 이 크기에 배율을 곱해 사진의 폭·높이를 직접 바꿔 그린다
+    const k = Math.min(lb.viewW / lb.natW, lb.viewH / lb.natH);
+    lb.fitW = lb.natW * k;
+    lb.fitH = lb.natH * k;
+    const dpr = window.devicePixelRatio || 1;
+    // 원본 1픽셀이 화면 1픽셀(device pixel)이 되는 배율 — 이게 [1:1]
+    lb.one = 1 / (k * dpr);
+    if (!(lb.one > 1)) lb.one = 1;
+  }
+  /** 확대 상한 — 원본 1:1 보다 조금 더, 최소 2배 */
+  function lbMaxScale() {
+    return Math.max(2, Math.min(LB_MAX_SIDE, lb.one * 1.6, lb.one + 4));
+  }
+  /** 지금 배율을 사진에 입힌다 — 판 밖으로 밀려나지 않게 자리를 잡아 준다.
+      transform: scale 대신 **폭·높이를 직접 키운다.** 브라우저가 그 크기로 다시 그리면
+      확대한 만큼 원본 픽셀로 선명하게 나온다(scale 은 처음 그린 작은 그림을 늘려 흐려질 수 있다). */
+  function lbApply() {
+    const img = $('#lbImg'), val = $('#lbZoomVal');
+    if (!img) return;
+    const maxX = Math.max(0, (lb.fitW * lb.s - lb.viewW) / 2);
+    const maxY = Math.max(0, (lb.fitH * lb.s - lb.viewH) / 2);
+    lb.x = Math.min(maxX, Math.max(-maxX, lb.x));
+    lb.y = Math.min(maxY, Math.max(-maxY, lb.y));
+    if (lb.s <= 1.001) { lb.x = 0; lb.y = 0; }
+    if (lb.fitW > 0 && lb.fitH > 0) {
+      img.style.width = (lb.fitW * lb.s).toFixed(2) + 'px';
+      img.style.height = (lb.fitH * lb.s).toFixed(2) + 'px';
+    }
+    img.style.transform = `translate(calc(-50% + ${lb.x.toFixed(1)}px), calc(-50% + ${lb.y.toFixed(1)}px))`;
+    if (val) {
+      const nearOne = Math.abs(lb.s - lb.one) <= Math.max(0.02, lb.one * 0.02);
+      val.textContent = lb.s <= 1.001 ? '맞춤' : (nearOne ? '1:1' : Math.round(lb.s * 100) + '%');
+    }
+    const bar = $('#lbZoomBar');
+    if (bar) bar.classList.toggle('zoomed', lb.s > 1.001);
+  }
+  /** [x,y] 지점을 기준으로 [s] 배까지 확대·축소 — 그 지점의 내용이 제자리에 머문다 */
+  function lbZoomTo(s, clientX, clientY) {
+    const view = $('#lbView');
+    if (!view) return;
+    const r = view.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const px = (typeof clientX === 'number') ? clientX : cx;
+    const py = (typeof clientY === 'number') ? clientY : cy;
+    const before = lb.s || 1;
+    const next = Math.min(lbMaxScale(), Math.max(1, s));
+    if (Math.abs(next - before) < 0.001) return;
+    lb.x = px - cx - (px - cx - lb.x) * (next / before);
+    lb.y = py - cy - (py - cy - lb.y) * (next / before);
+    lb.s = next;
+    lbApply();
+  }
+  /** 두 번 톡 — 화면 맞춤 ↔ 2배(원본이 작으면 1:1) */
+  function lbTapAt(ev) {
+    const now = Date.now();
+    const dbl = (now - lbTap.t < 420) && Math.hypot(ev.clientX - lbTap.x, ev.clientY - lbTap.y) < 44;
+    if (!dbl) { lbTap = { t: now, x: ev.clientX, y: ev.clientY }; return; }
+    lbTap = { t: 0, x: 0, y: 0 };
+    if (lb.s > 1.05) { lb.s = 1; lb.x = 0; lb.y = 0; lbApply(); }
+    else lbZoomTo(Math.max(2, lb.one), ev.clientX, ev.clientY);
+  }
+  /** 사진 판의 손가락·마우스 — 끌어 옮기기 · 두 손가락 확대 · 더블탭 · 휠 */
+  function bindLightboxZoom() {
+    const view = $('#lbView');
+    if (!view) return;
+    const pts = new Map();
+    let g = null;                    // 진행 중인 동작 { kind:'pan'|'pinch', … }
+    const midOf = () => {
+      const a = [...pts.values()];
+      if (a.length < 2) return { x: a[0] ? a[0].x : 0, y: a[0] ? a[0].y : 0 };
+      return { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 };
+    };
+    const distOf = () => {
+      const a = [...pts.values()];
+      return (a.length < 2) ? 0 : Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+    };
+    view.addEventListener('pointerdown', ev => {
+      if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      try { view.setPointerCapture(ev.pointerId); } catch (e) { /* 무시 */ }
+      lbMeasure();                      // 회전·창 크기가 바뀌었을 수 있다
+      if (pts.size === 1) {
+        g = { kind: 'pan', sx: ev.clientX, sy: ev.clientY, x0: lb.x, y0: lb.y, moved: false };
+      } else if (pts.size === 2) {
+        const m = midOf();
+        g = { kind: 'pinch', d0: distOf(), s0: lb.s, m0: m, x0: lb.x, y0: lb.y };
+        lbTouched();
+      }
+    });
+    view.addEventListener('pointermove', ev => {
+      if (!pts.has(ev.pointerId) || !g) return;
+      pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (g.kind === 'pan' && pts.size === 1) {
+        const dx = ev.clientX - g.sx, dy = ev.clientY - g.sy;
+        if (!g.moved && Math.hypot(dx, dy) < 4) return;
+        g.moved = true;
+        lbTouched();
+        lb.x = g.x0 + dx; lb.y = g.y0 + dy;
+        lbApply();
+      } else if (g.kind === 'pinch' && pts.size >= 2) {
+        const d = distOf();
+        const m = midOf();
+        const r = view.getBoundingClientRect();
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const next = Math.min(lbMaxScale(), Math.max(1, g.s0 * (d / (g.d0 || 1))));
+        lb.x = m.x - cx - (g.m0.x - cx - g.x0) * (next / g.s0);
+        lb.y = m.y - cy - (g.m0.y - cy - g.y0) * (next / g.s0);
+        lb.s = next;
+        g.moved = true;
+        lbTouched();
+        lbApply();
+      }
+    });
+    const end = ev => {
+      if (!pts.has(ev.pointerId)) return;
+      const was = g;
+      const single = pts.size === 1;
+      pts.delete(ev.pointerId);
+      if (pts.size === 1) {             // 두 손가락 중 하나를 떼면 남은 손가락으로 이어서 옮긴다
+        const a = [...pts.values()][0];
+        g = { kind: 'pan', sx: a.x, sy: a.y, x0: lb.x, y0: lb.y, moved: true };
+        return;
+      }
+      if (pts.size === 0) {
+        g = null;
+        if (single && was && was.kind === 'pan' && !was.moved && ev.type === 'pointerup') lbTapAt(ev);
+      }
+    };
+    view.addEventListener('pointerup', end);
+    view.addEventListener('pointercancel', end);
+    // PC — 마우스 휠로 확대·축소
+    view.addEventListener('wheel', ev => {
+      ev.preventDefault();
+      lbZoomTo(lb.s * (ev.deltaY < 0 ? 1.18 : 1 / 1.18), ev.clientX, ev.clientY);
+    }, { passive: false });
   }
 
   /* ---------------- 사진 삭제 (한 번 누르면 바로) ----------------
@@ -5419,6 +5628,23 @@
       const p = state.lightbox.list[state.lightbox.idx];
       if (p) await openCropModal(p.id);
     });
+    // 크게 보기 확대 단추 — ＋ － 1:1 맞춤 (v1.3.3). 두 손가락·더블탭·휠도 같이 받는다
+    {
+      const zbtn = (id, fn) => {
+        const b = $(id);
+        if (b) b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); fn(); });
+      };
+      zbtn('#lbZoomIn', () => lbZoomTo(lb.s * 1.5));
+      zbtn('#lbZoomOut', () => lbZoomTo(lb.s / 1.5));
+      zbtn('#lbZoomOne', () => lbZoomTo(lb.one));
+      zbtn('#lbZoomFit', () => { lb.s = 1; lb.x = 0; lb.y = 0; lbApply(); });
+      bindLightboxZoom();
+    }
+    // 창 크기·회전이 바뀌면 크게 보기의 기준 크기를 다시 잡는다
+    window.addEventListener('resize', () => {
+      const el = $('#lightbox');
+      if (el && !el.classList.contains('hidden')) { lbMeasure(); lbReset(); }
+    });
     $$('#cropRatios .mini-btn[data-ratio]').forEach(b => b.addEventListener('click', () => cropSetRatio(b.dataset.ratio)));
     $('#cropReset').addEventListener('click', () => cropResetBox());
     $('#cropApply').addEventListener('click', () => { applyCrop(); });
@@ -5436,6 +5662,29 @@
         const onHandle = !!(ev.target.closest && ev.target.closest('.wd-ph-handle'));
         photoDragStart(ev, ph, onHandle ? 'resize' : 'move');
       });
+      // v1.3.3 — 사진 배치가 꺼져 있을 때 사진을 톡/클릭하면 크게 보기(라이트박스)가 열린다.
+      // 날짜 칸(일간으로 이동)보다 먼저 받아야 하므로 capture 단계에서 가로챈다.
+      wdPageEl.addEventListener('click', ev => {
+        if (state.photoMode) return;
+        const t = ev.target;
+        if (!t || !t.closest) return;
+        const memoPh = t.closest('#wmsStage .wms-item.wms-photo');
+        if (memoPh) {
+          ev.preventDefault(); ev.stopPropagation();
+          const rec = diaryMemoRec();
+          if (!rec) return;
+          const item = diaryMemoItem(memoPh.dataset.id);
+          if (item) openDiaryMemoLightbox(rec, item);
+          return;
+        }
+        const ph = t.closest('.wd-ph');
+        if (!ph) return;
+        ev.preventDefault(); ev.stopPropagation();
+        const day = state.weekDays ? state.weekDays[ph.dataset.date] : null;
+        const list = (day && day.photos) || [];
+        if (!list.length) return;
+        openLightbox(list, Math.max(0, list.findIndex(x => x.id === ph.dataset.pid)), 'day');
+      }, true);
     }
     bindWeekPinch();
     paintWeekMode();
@@ -5507,6 +5756,18 @@
       if (!state.memo.photoMode) return;      // 종이 보기에서는 선택 해제도 받지 않는다 (v1.2.2)
       if (e.target === memoCanvasEl || (e.target.classList && e.target.classList.contains('memo-empty'))) selectMemoItem(null);
     });
+    // v1.3.3 — 사진 배치가 꺼져 있을 때 사진을 톡/클릭하면 크게 보기
+    if (memoCanvasEl) memoCanvasEl.addEventListener('click', e => {
+      if (state.memo.photoMode) return;
+      const t = e.target;
+      if (!t || !t.closest) return;
+      const el = t.closest('.mm-item.mm-photo');
+      if (!el) return;
+      e.preventDefault(); e.stopPropagation();
+      const rec = state.memo.rec;
+      const item = rec && rec.items.find(i => i.id === el.dataset.id);
+      if (item && item.type === 'photo') openMemoLightbox(item);
+    }, true);
 
     const weatherBtn = $('#weatherFetch');
     if (weatherBtn) weatherBtn.addEventListener('click', async () => {
@@ -5825,6 +6086,12 @@
         if (item) await deleteMemoPhoto(item);
         return;
       }
+      if (cat === 'diaryMemo') {
+        const rec = diaryMemoRec();
+        const item = rec && (rec.items || []).find(i => i.photoId === p.id);
+        if (item) await deleteDiaryMemoPhoto(item);
+        return;
+      }
       if (cat === 'account') { await deleteAccPhoto(p.id); return; }
       await deleteDayPhoto(p.id);
     });
@@ -5842,7 +6109,12 @@
     }));
     $('#settingsModal').addEventListener('click', e => { if (e.target.id === 'settingsModal') closeSettings(); });
     $('#lightbox').addEventListener('click', e => {
-      if (e.target.id === 'lightbox' || e.target.id === 'lbStage') closeLightbox();
+      const t = e.target;
+      if (!t || !t.id) return;
+      if (t.id !== 'lightbox' && t.id !== 'lbStage' && t.id !== 'lbView') return;
+      if (lbHitImage(e)) return;              // 사진을 톡한 것 — 닫지 않는다
+      if (lbMovedRecently()) return;          // 확대해 끌던 손가락이 만든 click — 창을 닫지 않는다
+      closeLightbox();
     });
 
     $('#calClientId').addEventListener('input', e => { settings.calClientId = e.target.value.trim(); saveSettings(); });
@@ -6007,6 +6279,24 @@
     setMemoPhotoMode,
     syncPhotoHeights,
     memoSelect: id => selectMemoItem(id || null),
+    // 미리보기·점검용: 크게 보기(라이트박스) 상태 — 열림·배율·사진 원본 크기 (v1.3.3)
+    lightboxDebug: () => ({
+      open: !$('#lightbox').classList.contains('hidden'),
+      cat: state.lightbox.cat || '', count: state.lightbox.list.length, idx: state.lightbox.idx,
+      s: lb.s, x: lb.x, y: lb.y, one: lb.one,
+      nat: { w: lb.natW, h: lb.natH }, fit: { w: lb.fitW, h: lb.fitH },
+      label: $('#lbZoomVal') ? $('#lbZoomVal').textContent : '',
+      transform: $('#lbImg') ? $('#lbImg').style.transform : ''
+    }),
+    openLightboxForTest: async (list, idx, cat) => { await openLightbox(list, idx, cat); },
+    // 미리보기 점검용: 크게 보기의 배율·자리를 바로 정한다 (사진 위 글자를 보여 줄 때)
+    lbSet: (s, x, y) => {
+      if (typeof s === 'number') lb.s = s;
+      if (typeof x === 'number') lb.x = x;
+      if (typeof y === 'number') lb.y = y;
+      lbApply();
+      return { s: lb.s, x: lb.x, y: lb.y, one: lb.one };
+    },
     goDiaryMemo: async (year, month) => { await goDiaryMemo(year, month); },
     // 미리보기 점검용: 다이어리 보기의 ○월 메모 장 상태(선택·배치)를 그대로 돌려준다
     diaryMemoDebug: () => ({
