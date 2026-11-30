@@ -231,7 +231,7 @@ object AmountParser {
             add(p.start, p.end, p.value, p.hasUnit, p.grouped)
         }
 
-        // 2-2) 숫자만 있는 조각이 이어지면(`322` `101` `073원`) 하나의 금액으로 붙인다
+        // 2-2) 숫자만 있는 조각이 이어지면(`128` `340` `912원`) 하나의 금액으로 붙인다
         var i = 0
         while (i < pieces.size) {
             if (pieces[i] == null || pieces[i]!!.value != null) { i++; continue }
