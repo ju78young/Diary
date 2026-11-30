@@ -287,7 +287,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 5. **점검** — 단위 테스트 `PhotoPrepTest` **24/24**, 새 Playwright 점검 `tools/test_photo_lightbox.py` **38/38**(일간 사진 원본 1440×3088·바이트 동일, 자르기 원본 픽셀 유지, 주간/일간/월별 메모/○월 메모 장에서 크게 보기 열림·원본 해상도, `＋ － 1:1 맞춤`·더블탭·두 손가락·끌어 옮기기·배경 탭 닫기, 배치 중 선택·이동 유지), 기존 `tools/test_photo_ratio.py` **34/34** 도 그대로 통과. PC 판(1400×900)에서도 크게 보기·1:1 확대 확인(`diary-pc/tools/check_lightbox_pc.py` 6/6).
 6. 디버그 APK: `Nurungji-Weekly-Diary-v1.3.3-debug.apk` (versionCode 20) · PC `Setup`/`ZIP` 도 v1.3.3.
 
-미리보기: `preview_v133_quality.png`(같은 캡처를 예전 1080px·JPEG 0.78 vs 원본으로 담아 글자 선명도 비교) · `preview_v133_lightbox.png`(크게 보기 1:1 확대) · `preview_v133_week.png`(주간 장 사진).
+미리보기: `preview_v133_quality.png`(같은 캡처를 예전 1080px·JPEG 0.78 vs 원본으로 담아 글자 선명도 비교) · `preview_v133_lightbox.png`(크게 보기 화면 — 아래 `－ ＋ 1:1 맞춤`) · `preview_v133_week.png`(주간 장 사진).
 
 ## 5-2. v1.3.2 변경 (2026-11-30)
 
