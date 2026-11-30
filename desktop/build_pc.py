@@ -14,6 +14,7 @@
   3. 실행기(server.py · 누룽지 다이어리 실행.bat)와 config.json 을 넣고
   4. dist/Nurungji-Diary-PC.zip 으로 묶는다.
 """
+import re
 import argparse
 import json
 import os
@@ -31,7 +32,7 @@ _CANDIDATES = [
     HERE.parent / "weekly-diary-app" / "app" / "src" / "main" / "assets" / "www",
 ]
 DEFAULT_WWW = next((c for c in _CANDIDATES if (c / "app.js").exists()), _CANDIDATES[-1])
-VERSION = "1.3.5"
+VERSION = "1.3.6"
 FOLDER = "누룽지 다이어리 PC"
 
 
@@ -54,7 +55,14 @@ def patch_html(text):
 def patch_sync_js(text, client_id, client_secret):
     text = text.replace("__NURUNGJI_CLIENT_ID__", client_id or "")
     text = text.replace("__NURUNGJI_CLIENT_SECRET__", client_secret or "")
+    # v1.3.6 — sync.js 안의 버전도 build_pc.py 한 곳에서 온다(그동안 '1.3.0' 으로 박혀 있었다)
+    text = re.sub(r"const VERSION = '[^']*';", "const VERSION = '%s';" % VERSION, text, count=1)
     return text
+
+
+def patch_server_py(text):
+    """설치본 server.py 의 APP_VERSION 도 이 파일의 VERSION 으로 맞춘다."""
+    return re.sub(r'APP_VERSION = "[^"]*"', 'APP_VERSION = "%s"' % VERSION, text, count=1)
 
 
 def readme(client_id):
@@ -138,6 +146,9 @@ def build(args):
     (out_root / "www" / "sync.js").write_text(sync_text, encoding="utf-8")
 
     shutil.copy2(SRC / "server.py", out_root / "server.py")
+    # server.py 의 APP_VERSION · sync.js 의 VERSION 도 이 파일의 VERSION 하나로 맞춘다
+    srv = out_root / "server.py"
+    srv.write_text(patch_server_py(srv.read_text(encoding="utf-8")), encoding="utf-8")
     shutil.copy2(SRC / "누룽지 다이어리 실행.bat", out_root / "누룽지 다이어리 실행.bat")
 
     cfg = {

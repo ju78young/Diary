@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.3.5';
-    } catch (e) { return '1.3.5'; }
+      return v || '1.3.6';
+    } catch (e) { return '1.3.6'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -42,25 +42,60 @@
   const MEALS = [['lunch', '점심', 'l'], ['dinner', '저녁', 'd']];
   const MEAL_KEYS = ['breakfast', 'lunch', 'dinner', 'snack'];
   // 상단 기분·상태 이모티콘 — 날짜 칸 머리에 근무현황·날씨와 나란히 표시된다
+  // v1.3.6 — 여러 개를 한꺼번에 고를 수 있다(day.moods 배열, day.mood 는 첫 번째 값의 예전 호환).
+  //   40~50대 일상에 맞춰 유아틱한 표정은 덜고(🥰→😄, 🤯→😣, 😢→😔) 뜨밤·한잔·나들이·산책·경사를 더했다.
   const MOODS = [
     { k: '', e: '—', label: '없음' },
     { k: 'good', e: '😊', label: '좋음' },
-    { k: 'happy', e: '🥰', label: '행복' },
+    { k: 'happy', e: '😄', label: '기쁨' },
     { k: 'calm', e: '😌', label: '평온' },
+    { k: 'steamy', e: '❤️‍🔥', label: '뜨밤' },
+    { k: 'drink', e: '🍺', label: '한잔' },
+    { k: 'coffee', e: '☕', label: '여유' },
+    { k: 'drive', e: '🚗', label: '나들이' },
+    { k: 'walk', e: '🚶', label: '산책' },
+    { k: 'workout', e: '💪', label: '운동' },
     { k: 'tired', e: '😴', label: '피곤' },
     { k: 'fire', e: '🔥', label: '열일' },
-    { k: 'workout', e: '💪', label: '운동' },
-    { k: 'coffee', e: '☕', label: '여유' },
+    { k: 'angry', e: '😤', label: '스트레스' },
+    { k: 'busy', e: '😣', label: '바쁨' },
     { k: 'sick', e: '🤒', label: '아픔' },
-    { k: 'busy', e: '🤯', label: '바쁨' },
-    { k: 'party', e: '🎉', label: '기념' },
+    { k: 'party', e: '🎉', label: '경사' },
     { k: 'music', e: '🎵', label: '음악' },
-    { k: 'sad', e: '😢', label: '슬픔' },
-    { k: 'angry', e: '😤', label: '화남' }
+    { k: 'sad', e: '😔', label: '아쉬움' }
   ];
+  /** 실제로 고를 수 있는 기분 키(빈 값 제외) */
+  const MOOD_KEYS = new Set(MOODS.map(m => m.k).filter(Boolean));
+  /** 예전 기록(day.mood 문자열)도 잃지 않고 배열로 읽어 준다 */
+  function moodKeysOf(day) {
+    if (!day) return [];
+    const arr = Array.isArray(day.moods) ? day.moods.filter(k => MOOD_KEYS.has(k)) : [];
+    if (arr.length) return arr.filter((k, i) => arr.indexOf(k) === i);
+    return (typeof day.mood === 'string' && MOOD_KEYS.has(day.mood)) ? [day.mood] : [];
+  }
+  function moodOpts(day) {
+    return moodKeysOf(day).map(k => MOODS.find(m => m.k === k)).filter(Boolean);
+  }
+  /** 첫 번째 기분 — 예전 코드(검색·요약)와의 호환 */
   function moodOpt(day) {
-    if (!day || !day.mood) return null;
-    return MOODS.find(m => m.k === day.mood) || null;
+    return moodOpts(day)[0] || null;
+  }
+  /** 고른 기분을 저장한다 — 배열과 예전 문자열을 함께 맞춰 둔다(예전 버전·백업 호환) */
+  function setMoods(day, keys) {
+    const list = (keys || []).filter(k => MOOD_KEYS.has(k));
+    day.moods = list;
+    day.mood = list[0] || '';
+  }
+  /** 여러 기분을 한 줄로 — 칸이 좁으면 max 개까지만 보이고 나머지는 +n */
+  function moodEmojis(day, max) {
+    const list = moodOpts(day);
+    if (!list.length) return '';
+    const shown = list.slice(0, max);
+    const rest = list.length - shown.length;
+    return esc(shown.map(m => m.e).join('')) + (rest > 0 ? `<span class="mood-more">+${rest}</span>` : '');
+  }
+  function moodTitle(day) {
+    return moodOpts(day).map(m => m.label).join(' · ');
   }
   const MED_LEGACY_KEYS = ['morning', 'lunch', 'evening'];
   const SCOPE_CAL = 'https://www.googleapis.com/auth/calendar.readonly';
@@ -308,7 +343,7 @@
 
   function emptyDay(date) {
     return {
-      date, weather: null, temp: '', shift: null, mood: '', memo: '', schedules: [], photos: [],
+      date, weather: null, temp: '', shift: null, mood: '', moods: [], memo: '', schedules: [], photos: [],
       meals: { breakfast: '', lunch: '', dinner: '', snack: '' },
       meds: { done: false, time: '', note: '', morning: false, lunch: false, evening: false },
       shopping: [],
@@ -327,8 +362,11 @@
     if (typeof d.meds.time !== 'string' || !/^\d{2}:\d{2}$/.test(d.meds.time)) d.meds.time = '';
     if (!d.meds.done) d.meds.time = '';
     if (typeof d.meds.note !== 'string') d.meds.note = '';
-    // 기분·상태 이모티콘 — 목록에 없는 값은 비운다
-    if (typeof d.mood !== 'string' || !MOODS.some(m => m.k === d.mood)) d.mood = '';
+    // 기분·상태 이모티콘 — v1.3.6 부터 여러 개. 예전 기록의 day.mood 문자열도 그대로 읽는다
+    const moods = Array.isArray(d.moods) ? d.moods.filter(k => MOOD_KEYS.has(k)) : [];
+    const legacyMood = (typeof d.mood === 'string' && MOOD_KEYS.has(d.mood)) ? d.mood : '';
+    d.moods = (moods.length ? moods : (legacyMood ? [legacyMood] : [])).filter((k, i, a) => a.indexOf(k) === i);
+    d.mood = d.moods[0] || '';
     // ⚡ 전기차 충전 금액 — 숫자만 남긴다 (v1.2.1). 예전 기록에는 없으니 빈 값으로 둔다
     d.evCharge = onlyDigits(d.evCharge).slice(0, 12);
     // 장보기(v1.1.7에서 화면에서 뺐다) — 예전 기록·백업은 그대로 보관한다
@@ -1056,7 +1094,7 @@
     updateHeader();
   }
   function dayHasData(day) {
-    return !!(day.memo || day.schedules.length || day.photos.length || day.weather || day.shift || day.mood
+    return !!(day.memo || day.schedules.length || day.photos.length || day.weather || day.shift || moodKeysOf(day).length
       || day.meals.breakfast || day.meals.lunch || day.meals.dinner || day.meals.snack
       || day.meds.done || day.meds.note
       || evChargeOf(day) > 0
@@ -1076,8 +1114,12 @@
     const temp = day.temp ? `<span class="badge other">${esc(day.temp)}</span>` : '';
     const medLabel = medTakenLabel(day.meds);
     const medBadge = medLabel ? `<span class="badge med">💊 ${medLabel}</span>` : '';
-    const mo = moodOpt(day);
-    const moodBadge = mo ? `<span class="badge mood" title="${mo.label}">${mo.e} ${mo.label}</span>` : '';
+    // 기분 배지 — 여럿이면 앞의 3개까지 이름과 함께, 나머지는 +n (v1.3.6)
+    const moods = moodOpts(day);
+    const moodBadge = moods.length
+      ? moods.slice(0, 3).map(m => `<span class="badge mood" title="${m.label}">${m.e} ${m.label}</span>`).join('') +
+        (moods.length > 3 ? `<span class="badge mood" title="${esc(moodTitle(day))}">+${moods.length - 3}</span>` : '')
+      : '';
   // ⚡ 전기차 충전 — 그날 금액, 말일이면 그 달 합계
   const evSum = isMonthEnd(day.date) ? await evMonthSum(date.getFullYear(), date.getMonth() + 1) : null;
   const evBadge = evHeadBadge(day, 'dc', evSum);
@@ -1184,14 +1226,14 @@
     const sh = day.shift && SHIFTS[day.shift]
       ? `<span class="wd-sh ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].short}</span>` : '';
     const we = WEATHERS.find(w => w.k === day.weather);
-    const mo = moodOpt(day);
+    const mo = moodEmojis(day, 4);
     // 💊 약 복용은 일정란 대신 머리줄에 작은 배지로 (v1.3.0)
     const med = day.meds && day.meds.done
       ? `<span class="wd-med" title="약 복용${day.meds.time ? ' ' + esc(day.meds.time) : ''}">💊</span>` : '';
     return `<div class="wd-dhead">
         <span class="wd-ddate">${mmd(d)}</span>
         <span class="wd-dwd${wd === 0 ? ' sun' : (wd === 6 ? ' sat' : '')}">${WEEKDAYS[wd]}</span>
-        ${sh}${we ? `<span class="wd-w">${we.e}</span>` : ''}${mo ? `<span class="wd-mood" title="${mo.label}">${mo.e}</span>` : ''}
+        ${sh}${we ? `<span class="wd-w">${we.e}</span>` : ''}${mo ? `<span class="wd-mood" title="${esc(moodTitle(day))}">${mo}</span>` : ''}
         ${med}${evHeadBadge(day, 'wd', evSum)}
       </div>`;
   }
@@ -3310,7 +3352,7 @@
     if (!list.length) {
       const d = document.createElement('div');
       d.className = 'photo-empty';
-      d.textContent = '계좌 캡처 없음 · ‘＋ 계좌 캡처 첨부’로 추가하세요 (긴 변 1080px로 자동 압축)';
+      d.textContent = '계좌 캡처 없음 · ‘＋ 계좌 캡처 첨부’로 추가하세요 (원본 화질 그대로 담김)';
       host.appendChild(d);
     }
   }
@@ -3357,14 +3399,20 @@
    */
   const AIM_LABEL = { pension: '퇴직연금', isa: 'ISA', total: '총액' };
   /** 캡처에서 대표 금액 하나 — 후보 중 가장 큰 금액(보통 잔액), 없으면 점수 1등 */
+  /**
+   * 캡처 대표 금액 — v1.3.6: 앱이 글자 크기·부호·퍼센트까지 보고 고른 `total` 을 먼저 쓴다.
+   * (예전에는 후보 중 값이 가장 큰 숫자를 썼다. 그래서 총액이 잘못 읽히면 아래 수익금 줄이 대표가 됐다.)
+   */
   function pickMainAmount(res) {
     if (!res) return null;
+    if (res.total && res.total.value) return res.total;
     const list = ((res.candidates || []).filter(h => h && h.value)) || [];
     if (list.length) {
-      const max = list.reduce((a, b) => (b.value > a.value ? b : a), list[0]);
-      return max.value >= 10000 ? max : list[0];
+      const good = list.filter(h => !h.flagged && (h.score === undefined || h.score >= 0));
+      const max = (good.length ? good : list).reduce((a, b) => (b.value > a.value ? b : a), (good.length ? good : list)[0]);
+      return max.value >= 10000 ? max : (good[0] || list[0]);
     }
-    return res.total || res.pension || res.isa || null;
+    return res.pension || res.isa || null;
   }
   function amountText(hit, withWon) {
     return withWon ? fmtNum(hit.value) + '원' : fmtThousands(String(hit.value));
@@ -3642,15 +3690,25 @@
   function renderMood(day) {
     const host = $('#moodRow');
     if (!host) return;
-    host.innerHTML = MOODS.map(m =>
-      `<button type="button" class="mood-btn${m.k === '' ? ' none' : ''}${day.mood === m.k ? ' on' : ''}" data-mood="${m.k}"
-         aria-pressed="${day.mood === m.k ? 'true' : 'false'}" title="${m.label}">
+    const picked = moodKeysOf(day);
+    host.innerHTML = MOODS.map(m => {
+      const on = m.k === '' ? picked.length === 0 : picked.includes(m.k);
+      return `<button type="button" class="mood-btn${m.k === '' ? ' none' : ''}${on ? ' on' : ''}" data-mood="${m.k}"
+         aria-pressed="${on ? 'true' : 'false'}" title="${m.label}">
          <span class="e">${m.e}</span><span class="l">${m.label}</span>
-       </button>`).join('');
+       </button>`;
+    }).join('');
     $$('.mood-btn', host).forEach(b => b.addEventListener('click', async () => {
       const cur = dayForEdit();
       if (!cur) return;
-      cur.mood = cur.mood === b.dataset.mood ? '' : b.dataset.mood;
+      const key = b.dataset.mood;
+      const now = moodKeysOf(cur);
+      // v1.3.6 — 여러 개를 켜고 끈다. ‘없음’을 누르면 모두 지운다
+      let next;
+      if (!key) next = [];
+      else if (now.includes(key)) next = now.filter(k => k !== key);
+      else next = now.concat([key]);
+      setMoods(cur, next);
       await putDay(cur);
       if (state.dayData === cur) {
         renderMood(cur);
@@ -3662,8 +3720,10 @@
   function paintMoodState(day) {
     const el = $('#moodState');
     if (!el) return;
-    const mo = moodOpt(day);
-    el.textContent = mo ? `${mo.e} ${mo.label}` : '터치해서 선택';
+    const list = moodOpts(day);
+    el.textContent = list.length
+      ? list.map(m => `${m.e} ${m.label}`).join(' · ') + (list.length > 1 ? ` (${list.length}개)` : '')
+      : '터치해서 선택 · 여러 개 고를 수 있어요';
   }
   async function renderPhotoGrid(day) {
     const host = $('#photoGrid');
@@ -4154,8 +4214,8 @@
     }
     if (day.meds && day.meds.done) add('med', '약 복용', '복용 ' + (day.meds.time || ''));
     if (day.meds && day.meds.note) add('mednote', '약 메모', day.meds.note);
-    const mo = moodOpt(day);
-    if (mo) add('mood', '기분', mo.label);
+    const moodLabels = moodOpts(day).map(m => m.label);
+    if (moodLabels.length) add('mood', '기분', moodLabels.join(' · '));
     if (day.account && day.account.note) add('accnote', '계좌 메모', day.account.note);
     return hits;
   }
@@ -4407,10 +4467,10 @@
     const sh = day.shift && SHIFTS[day.shift]
       ? `<span class="yw-sh ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].label}</span>` : '';
     const we = WEATHERS.find(w => w.k === day.weather);
-    const mo = moodOpt(day);
+    const mo = moodEmojis(day, 3);
     const med = day.meds && day.meds.done ? `<span class="yw-med" title="약 복용">💊</span>` : '';
     return sh + (we ? `<span class="yw-w">${we.e}</span>` : '') +
-      (mo ? `<span class="yw-mood" title="${mo.label}">${mo.e}</span>` : '') +
+      (mo ? `<span class="yw-mood" title="${esc(moodTitle(day))}">${mo}</span>` : '') +
       med + evHeadBadge(day, 'yw', evSum);
   }
   function shortWon(n) {
@@ -4704,7 +4764,8 @@
         });
       }
       out.push({
-        date: d.date, weather: d.weather || null, temp: d.temp || '', shift: d.shift || null, mood: d.mood || '',
+        date: d.date, weather: d.weather || null, temp: d.temp || '', shift: d.shift || null,
+        mood: d.mood || '', moods: moodKeysOf(d),          // v1.3.6 — 여러 개(예전 mood 도 함께 담는다)
         memo: d.memo || '', schedules: d.schedules || [], photos,
         evCharge: d.evCharge || '',          // ⚡ 전기차 충전 금액 (v1.2.1)
         meals: d.meals || { breakfast: '', lunch: '', dinner: '', snack: '' },
@@ -4804,7 +4865,12 @@
       if (d.weather !== undefined && d.weather !== null) merged.weather = d.weather;
       if (d.temp) merged.temp = d.temp;
       if (d.shift) merged.shift = d.shift;
-      if (typeof d.mood === 'string' && MOODS.some(m => m.k === d.mood)) merged.mood = d.mood;
+      if (Array.isArray(d.moods)) {
+        const list = d.moods.filter(k => MOOD_KEYS.has(k));
+        if (list.length) setMoods(merged, list);
+      } else if (typeof d.mood === 'string' && MOOD_KEYS.has(d.mood)) {
+        setMoods(merged, [d.mood]);
+      }
       if (d.memo) merged.memo = d.memo;
       if (d.evCharge !== undefined && d.evCharge !== null) merged.evCharge = onlyDigits(d.evCharge);   // ⚡ 전기차 충전
       if (d.meals && typeof d.meals === 'object') {
@@ -6401,6 +6467,14 @@
       return out;
     },
     goDay: async date => { await openDay(date); },
+    // 미리보기 점검용: 기분(이모티콘) 여러 개를 한 번에 저장한다 (v1.3.6)
+    setMoodsToDay: async (date, keys) => {
+      const d = await getDay(date);
+      setMoods(d, keys || []);
+      await putDay(d);
+      if (state.view === 'day' && state.day === date) { state.dayData = await getDay(date); await renderDay(); }
+      return { moods: d.moods, mood: d.mood };
+    },
     // 미리보기·점검용: 내용 검색 (v1.3.1)
     openSearch,
     closeSearch,

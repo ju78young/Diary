@@ -27,3 +27,6 @@ tools/_sample_*.png
 
 # Python
 __pycache__/
+
+# PC 설치형 빌드용 내장 파이썬(11MB) — 저장소에 올리지 않는다
+desktop/assets/

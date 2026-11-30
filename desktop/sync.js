@@ -13,7 +13,7 @@
            지운 날짜는 '지움 표시'를 남겨 양쪽에서 함께 지운다.
    ============================================================ */
 (function () {
-  const VERSION = '1.3.0';
+  const VERSION = '1.3.6';
   const IS_PC = !window.NurungjiBridge;
   const KEY = 'nurungji.sync.v1';
   const SYNC_NAME = 'nurungji_diary_sync.json';
@@ -28,7 +28,7 @@
   const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 
   /* 빌드할 때 실제 클라이언트 ID 로 바뀐다 (PC 는 서버 config.json 값을 쓴다) */
-  let BAKED = { clientId: '__NURUNGJI_CLIENT_ID__', clientSecret: '__NURUNGJI_CLIENT_SECRET__' };
+  let BAKED = { clientId: '334647469588-vtqiumj1f17pf8vjj1jrvatjt5iac29j.apps.googleusercontent.com', clientSecret: '' };
   if (/^__NURUNGJI/.test(BAKED.clientId)) BAKED = { clientId: '', clientSecret: '' };
 
   const $ = s => document.querySelector(s);

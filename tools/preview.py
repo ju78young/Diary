@@ -559,17 +559,52 @@ def main():
                 # 3-1) 기분·상태 이모티콘 — 탭 한 번으로 고르고 저장
                 moods_n = page.eval_on_selector_all("#moodRow .mood-btn", "els => els.length")
                 ok("기분 이모티콘 10종 이상", moods_n >= 11, str(moods_n))
+                ok("‘뜨밤’ 이모티콘 있음", page.locator('#moodRow .mood-btn[data-mood="steamy"]').count() == 1
+                   and "뜨밤" in (page.text_content('#moodRow .mood-btn[data-mood="steamy"]') or ""))
+                # 샘플 기록에 이미 고른 기분이 있어도 같은 조건에서 재도록 먼저 비운다
+                page.click('#moodRow .mood-btn[data-mood=""]')
+                page.wait_for_timeout(400)
                 page.click('#moodRow .mood-btn[data-mood="happy"]')
                 page.wait_for_timeout(500)
                 saved = page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-28')).mood")
                 ok("기분 선택 저장", saved == "happy", str(saved))
-                ok("기분 선택 표시", "행복" in (page.text_content("#moodState") or "")
+                ok("기분 선택 표시", "기쁨" in (page.text_content("#moodState") or "")
                    and page.eval_on_selector('#moodRow .mood-btn[data-mood="happy"]', 'e => e.classList.contains("on")'),
                    page.text_content("#moodState") or "")
                 page.click('#moodRow .mood-btn[data-mood="happy"]')
                 page.wait_for_timeout(500)
                 cleared = page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-28')).mood")
                 ok("같은 이모티콘 다시 누르면 해제", cleared == "", str(cleared))
+
+                # 3-2) v1.3.6 — 여러 개를 한꺼번에 (뜨밤 + 한잔)
+                page.click('#moodRow .mood-btn[data-mood="steamy"]')
+                page.wait_for_timeout(350)
+                page.click('#moodRow .mood-btn[data-mood="drink"]')
+                page.wait_for_timeout(500)
+                multi = page.evaluate("async () => { const d = await window.NurungjiTest.getDay('2026-11-28'); return { moods: d.moods || [], mood: d.mood || '' }; }")
+                ok("기분 여러 개 저장", multi["moods"] == ["steamy", "drink"] and multi["mood"] == "steamy",
+                   json.dumps(multi, ensure_ascii=False))
+                ok("둘 다 켜진 상태로 보임",
+                   page.eval_on_selector('#moodRow .mood-btn[data-mood="steamy"]', 'e => e.classList.contains("on")')
+                   and page.eval_on_selector('#moodRow .mood-btn[data-mood="drink"]', 'e => e.classList.contains("on")'),
+                   page.text_content("#moodState") or "")
+                ok("고른 기분 이름 나란히 표시", "뜨밤" in (page.text_content("#moodState") or "")
+                   and "한잔" in (page.text_content("#moodState") or ""), page.text_content("#moodState") or "")
+                # 날짜 카드 배지에도 둘 다
+                week_list()
+                page.wait_for_timeout(400)
+                card = page.text_content('.day-card[data-date="2026-11-28"] .dc-badges') or ""
+                ok("날짜 카드에 고른 기분 모두 표시", "뜨밤" in card and "한잔" in card, card[:80])
+                page.click('.day-card[data-date="2026-11-28"]')
+                page.wait_for_timeout(600)
+                # ‘없음’을 누르면 모두 지워진다
+                page.click('#moodRow .mood-btn[data-mood=""]')
+                page.wait_for_timeout(450)
+                cleared2 = page.evaluate("async () => { const d = await window.NurungjiTest.getDay('2026-11-28'); return { moods: d.moods || [], mood: d.mood || '' }; }")
+                ok("‘없음’ 누르면 모두 해제", cleared2["moods"] == [] and cleared2["mood"] == "",
+                   json.dumps(cleared2, ensure_ascii=False))
+                page.click('#moodRow .mood-btn[data-mood=""]')
+                page.wait_for_timeout(400)
                 page.click('#moodRow .mood-btn[data-mood="tired"]')
                 page.wait_for_timeout(500)
 
@@ -1146,6 +1181,11 @@ def main():
                 day24 = [x for x in data["days"] if x["date"] == "2026-11-24"][0]
                 ok("백업에 간식 필드 유지(호환)", day24["meals"].get("snack") == "귤", json.dumps(day24["meals"], ensure_ascii=False))
                 ok("백업에 기분 이모티콘 포함", day28.get("mood") == "tired", str(day28.get("mood")))
+                ok("백업에 기분 배열(moods)도 포함", day28.get("moods") == ["tired"],
+                   json.dumps(day28.get("moods"), ensure_ascii=False))
+                day27_ex = [x for x in data["days"] if x["date"] == "2026-11-27"][0]
+                ok("예전 단일 기분도 배열(moods)로 내보냄", day27_ex.get("moods") == ["fire"]
+                   and day27_ex.get("mood") == "fire", json.dumps(day27_ex.get("moods"), ensure_ascii=False))
                 ok("백업에 사진 포함", any(p.get("dataUrl", "").startswith("data:image/jpeg") for p in day28["photos"]),
                    str(len(day28["photos"])) + "장")
                 day27 = [x for x in data["days"] if x["date"] == "2026-11-27"][0]
@@ -1326,6 +1366,37 @@ def main():
                   }, { aim: 'pension' })""")
                 ok("전용 캡처는 퇴직연금 칸에 바로", page.input_value("#accPension") == "48,200,000",
                    page.input_value("#accPension"))
+
+                # v1.3.6 — 캡처 전체(큰 총액 + 작은 수익금 줄)에서 총액을 고르는지
+                #   앱(OCR)이 고른 total 을 먼저 쓴다 — 수익금(flagged)이 값으로 더 커도 총액 칸에는 총액이 들어간다
+                page.evaluate("""async () => await window.NurungjiTest.applyOcrToDay('2026-11-18', {
+                    ok: true,
+                    total: { value: 128340912, raw: '128,340,912', label: '', score: 48, support: 2 },
+                    pension: null, isa: null,
+                    candidates: [
+                      { value: 128340912, raw: '128,340,912', label: '', score: 48, support: 2, flagged: false },
+                      { value: 181560408, raw: '+ 181,560,408 (25.41%)', label: '', score: -20, support: 1, flagged: true }
+                    ]
+                  }, { aim: 'total' })""")
+                page.wait_for_timeout(500)
+                d18 = page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-18')).account")
+                ok("총액 캡처 — 수익금이 더 커도 앱이 고른 총액을 쓴다",
+                   d18.get("amount") == "128,340,912원", json.dumps(d18, ensure_ascii=False)[:120])
+
+                # 항목을 모르는 캡처도 ‘값이 가장 큰 숫자’가 아니라 앱이 고른 총액을 안내한다
+                page.evaluate("""async () => await window.NurungjiTest.applyOcrToDay('2026-11-19', {
+                    ok: true, total: { value: 128340912, raw: '128,340,912', label: '', score: 48, support: 2 },
+                    pension: null, isa: null,
+                    candidates: [
+                      { value: 128340912, raw: '128,340,912', label: '', score: 48, support: 2, flagged: false },
+                      { value: 181560408, raw: '+ 181,560,408 (25.41%)', label: '', score: -20, support: 1, flagged: true }
+                    ]
+                  })""")
+                page.wait_for_timeout(500)
+                d19 = page.evaluate("async () => (await window.NurungjiTest.getDay('2026-11-19')).account")
+                pending19 = ((d19.get("ocr") or {}).get("pending") or {})
+                ok("모호한 캡처 — 수익금이 아니라 총액을 안내",
+                   pending19.get("value") == 128340912, json.dumps(d19.get("ocr"), ensure_ascii=False)[:140])
 
                 # 📷 버튼으로 실제 사진을 올리면 캡처 목록에 항목 라벨이 붙는다
                 with page.expect_file_chooser() as fc:
@@ -1509,6 +1580,22 @@ def main():
                    str(page.eval_on_selector_all("#wdPage .wd-cell", "els => els.length")))
                 wdays = page.eval_on_selector_all("#wdPage .wd-day", "els => els.map(e => e.dataset.date)")
                 ok("일~토 7칸", wdays == [f"2026-11-{d}" for d in range(22, 29)], ",".join(wdays))
+
+                # 12-1a) v1.3.6 — 여러 기분이 주간 날짜 칸 머리에 나란히 (칸이 넘치지 않게 4개 + +n)
+                legacy = page.evaluate("async () => { const d = await window.NurungjiTest.getDay('2026-11-23'); return { moods: d.moods || [], mood: d.mood || '' }; }")
+                ok("예전 단일 기분(mood)도 배열로 읽힘", legacy["moods"] == ["good"] and legacy["mood"] == "good",
+                   json.dumps(legacy, ensure_ascii=False))
+                page.evaluate("async () => await window.NurungjiTest.setMoodsToDay('2026-11-27', ['steamy','drink','walk','coffee','drive'])")
+                page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-27')")
+                page.wait_for_timeout(600)
+                mo = page.text_content('#wdPage .wd-day[data-date="2026-11-27"] .wd-mood') or ""
+                ok("주간 칸에 여러 기분 나란히(4개 + +1)",
+                   "🔥" in mo and "🍺" in mo and "🚶" in mo and "☕" in mo and "+1" in mo, mo)
+                ok("기분 머리줄은 한 줄 높이 안", page.evaluate("""() => {
+                    const h = document.querySelector('#wdPage .wd-day[data-date="2026-11-27"] .wd-dhead');
+                    const cell = document.querySelector('#wdPage .wd-day[data-date="2026-11-27"]');
+                    return !!h && h.getBoundingClientRect().height <= cell.getBoundingClientRect().height * 0.32;
+                  }"""))
                 ok("월 탭 13개(1~12+memo)", page.eval_on_selector_all("#wdPage .wd-tab", "els => els.length") == 13)
                 ok("다이어리 머리에 기간·주차", "11.22" in (page.text_content("#wdPage .wd-range") or ""),
                    page.text_content("#wdPage .wd-range"))
@@ -2235,6 +2322,20 @@ def main():
                 restored = stored_layout("2026-11-23", 0)
                 ok("복원하면 사진 자리·크기가 되살아남", bool(restored) and abs(restored["x"] - 12.5) < 0.01
                    and abs(restored["w"] - 30) < 0.01, json.dumps(restored, ensure_ascii=False))
+
+                # 14-5b) v1.3.6 — 예전 백업(단일 mood 문자열)과 새 백업(moods 배열) 둘 다 읽는다
+                page.evaluate("""async () => {
+                    await window.NurungjiTest.applyBackup({ days: [
+                        { date: '2026-11-10', mood: 'calm' },
+                        { date: '2026-11-11', moods: ['drink', 'steamy'], mood: 'drink' }
+                      ] }, 'merge');
+                  }""")
+                b1 = page.evaluate("async () => { const d = await window.NurungjiTest.getDay('2026-11-10'); return { moods: d.moods || [], mood: d.mood || '' }; }")
+                b2 = page.evaluate("async () => { const d = await window.NurungjiTest.getDay('2026-11-11'); return { moods: d.moods || [], mood: d.mood || '' }; }")
+                ok("예전 백업의 단일 기분도 복원", b1["moods"] == ["calm"] and b1["mood"] == "calm",
+                   json.dumps(b1, ensure_ascii=False))
+                ok("새 백업의 여러 기분 복원", b2["moods"] == ["drink", "steamy"] and b2["mood"] == "drink",
+                   json.dumps(b2, ensure_ascii=False))
 
                 # 14-6) 초기화 → 기본 배치(칸 아래 나란히)로
                 page.evaluate("() => window.NurungjiTest.goWeek('diary')")

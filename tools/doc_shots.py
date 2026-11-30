@@ -168,6 +168,16 @@ def main():
                 page.wait_for_selector("#weekView .day-card", timeout=8000)
                 page.wait_for_timeout(350)
 
+            def open_day(date_str):
+                """샘플 기록이 있는 날을 연다 — 오늘이 다른 주여도 그 주로 옮겨 간다."""
+                week_list()
+                if not page.locator(f'.day-card[data-date="{date_str}"]').count():
+                    page.evaluate(f"async () => await window.NurungjiTest.goWeekOf('{date_str}')")
+                    week_list()
+                page.click(f'.day-card[data-date="{date_str}"]')
+                page.wait_for_selector("#dayView:not(.hidden)", timeout=6000)
+                page.wait_for_timeout(700)
+
             # ── 주간 다이어리 보기 / 확대 / 목록 ─────────────────
             week_diary()
             shot("preview_weekly_diary_view.png", "주간 다이어리 보기")
@@ -184,9 +194,7 @@ def main():
             shot("preview_weekly.png", "목록 보기")
 
             # ── 일간 + 계좌 현황 (금액은 빈 칸) ────────────────
-            page.click('.day-card[data-date="2026-11-27"]')
-            page.wait_for_selector("#dayView:not(.hidden)", timeout=5000)
-            page.wait_for_timeout(700)
+            open_day("2026-11-27")
             shot("preview_daily.png", "일간")
             page.eval_on_selector("#accountCard", "el => el.scrollIntoView({block: 'start'})")
             page.wait_for_timeout(500)
@@ -194,9 +202,7 @@ def main():
             shot("preview_account_sum.png", "계좌 현황(자동 합산 칸)")
             shot("preview_account_ocr.png", "계좌 현황(캡처 OCR 칸)")
             week_list()
-            page.click('.day-card[data-date="2026-11-28"]')
-            page.wait_for_selector("#dayView:not(.hidden)", timeout=5000)
-            page.wait_for_timeout(700)
+            open_day("2026-11-28")
             shot("preview_daily_weekend.png", "주말 일간")
 
             # ── 월별 메모 캔버스 (금액 없는 카드) ───────────────
