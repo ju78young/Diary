@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.3.4';
-    } catch (e) { return '1.3.4'; }
+      return v || '1.3.5';
+    } catch (e) { return '1.3.5'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1420,6 +1420,27 @@
   const MM_PX = 96 / 25.4;                        // CSS 1mm = 3.7795px
   const WD_PAPER_PX_W = 283 * MM_PX;              // PDF 주간 장과 같은 본문 폭 (1069.6px)
   const WD_PAPER_W = 900;                         // 세로 화면에서 종이를 그리는 기준 폭(px)
+  /** 종이 메모 칸 한 줄에 들어가는 폭 — 252px(283mm 종이에서 여백·칸 간격을 뺀 본문 폭) ÷
+      8.2pt(10.9333px) = 23.05em. 화면 배율(zoom)과 상관없는 고정 비율이라, 일간 메모 칸의
+      글자 크기를 이 값으로 나누면 세 곳(일간·주간 화면·PDF)의 줄바꿈 자리가 같아진다. (v1.3.5) */
+  const PAPER_MEMO_EM = 23.05;
+  const MEMO_FS_MIN = 12.2;                       // 일간 메모가 너무 작아지지 않게
+  const MEMO_FS_MAX = 15;                         // 넓은 화면에서도 글자가 커지지 않게
+  /** 일간 ‘하루 일과 메모’ 칸의 한 줄 글자 수를 주간·PDF 날짜 칸과 똑같이 맞춘다 (v1.3.5)
+      폰 폭(360px)에서 좌우 여백을 뺀 본문 286px ÷ 23.05 = 12.4px — 지금까지의 13.5px 보다
+      한 줄에 들어가는 글자 수가 주간 칸과 같아진다. 화면이 넓으면 그만큼 글자도 커진다. */
+  function fitMemoInput() {
+    const t = $('#memoInput');
+    if (!t) return;
+    const cs = getComputedStyle(t);
+    const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const room = t.clientWidth - pad;              // 글자가 앉는 본문 폭 (clientWidth 는 안쪽 여백 포함, 테두리 제외)
+    if (!(room > 60)) return;
+    const fs = clampNum(room / PAPER_MEMO_EM, MEMO_FS_MIN, MEMO_FS_MAX);
+    const cur = parseFloat(t.style.getPropertyValue('--memo-fs'));
+    if (Math.abs(cur - fs) < 0.05) return;
+    t.style.setProperty('--memo-fs', fs.toFixed(2) + 'px');
+  }
   function isWideLayout() {
     return window.innerWidth >= 680 || window.innerWidth > window.innerHeight;
   }
@@ -2067,6 +2088,12 @@
   let relayoutTimer = 0;
   function relayout() {
     if (state.view === 'week' && state.weekMode === 'diary') applyWeekZoom();
+    // 일간 메모 칸은 폭이 바뀌면 글자 크기도 다시 맞춘다 — 한 줄 글자 수를 주간 칸과 똑같이 (v1.3.5)
+    if (state.view === 'day') {
+      fitMemoInput();
+      const m = $('#memoInput');
+      if (m) { m.style.height = 'auto'; m.style.height = Math.max(150, m.scrollHeight + 4) + 'px'; }
+    }
     // 회전·창 크기 변화 뒤 사진을 지금 칸 크기에 다시 앉힌다 (v1.3.2)
     if (state.view === 'week' && state.weekMode === 'diary') {
       const host = $('#wdPage');
@@ -2726,6 +2753,7 @@
     // 메모
     const memo = $('#memoInput');
     if (document.activeElement !== memo && memo.value !== (day.memo || '')) memo.value = day.memo || '';
+    fitMemoInput();                    // 한 줄 글자 수를 주간·PDF 칸과 같게 (v1.3.5)
     memo.style.height = 'auto';
     memo.style.height = Math.max(150, memo.scrollHeight + 4) + 'px';
 
@@ -6412,7 +6440,29 @@
       wide: isWideLayout(),
       moods: $$('#wdPage .wd-mood').length
     }),
-    debugState: () => ({ day: state.day, dataDate: state.dayData && state.dayData.date, view: state.view })
+    debugState: () => ({ day: state.day, dataDate: state.dayData && state.dayData.date, view: state.view }),
+    // 미리보기 점검용: 일간 메모 칸과 종이 메모 칸의 ‘한 줄 글자 폭(em)’을 재어 견준다 (v1.3.5)
+    memoFit: () => {
+      const t = $('#memoInput');
+      const out = { paperEm: PAPER_MEMO_EM };
+      if (t) {
+        const cs = getComputedStyle(t);
+        const fs = parseFloat(cs.fontSize);
+        const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        out.input = { font: +fs.toFixed(2), lh: +parseFloat(cs.lineHeight).toFixed(2),
+                      room: t.clientWidth - pad, em: +((t.clientWidth - pad) / fs).toFixed(2),
+                      wb: cs.wordBreak, ow: cs.overflowWrap, ls: cs.letterSpacing };
+      }
+      const paper = document.querySelector('.yw-memo') || document.querySelector('.wd-memo');
+      if (paper) {
+        const cs2 = getComputedStyle(paper);
+        const pfs = parseFloat(cs2.fontSize);
+        out.paper = { font: +pfs.toFixed(2), room: paper.clientWidth,
+                      em: +(paper.clientWidth / pfs).toFixed(2), wb: cs2.wordBreak, ow: cs2.overflowWrap };
+      }
+      return out;
+    },
+    fitMemoInput
   };
 
   async function init() {

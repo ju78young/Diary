@@ -20,7 +20,10 @@ import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 SRC = HERE / "src" if (HERE / "src").exists() else HERE
-VERSION = "1.3.1"
+# 버전은 build_pc.py 한 곳에서만 정한다 — 설치형·포터블·APK 가 같은 번호를 쓴다 (v1.3.5)
+sys.path.insert(0, str(HERE))
+import build_pc as _build_pc
+VERSION = _build_pc.VERSION
 BUILD = HERE / "build" / "setup"
 PAYLOAD = BUILD / "payload"
 DIST = HERE / "dist"
