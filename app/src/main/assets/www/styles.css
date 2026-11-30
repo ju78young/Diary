@@ -44,6 +44,29 @@
   --radius:18px;
   --safe-t:env(safe-area-inset-top,0px);
   --safe-b:env(safe-area-inset-bottom,0px);
+  /* ── 주간 종이 한 장의 치수 (v1.3.4) ──────────────────────────────
+     화면의 다이어리 보기(.wd-)와 1년 PDF 의 주간 장(.yw-)이 **같은 수치**를 쓴다.
+     같은 mm·pt 를 쓰므로 칸의 가로:세로, 글자 크기 대비 칸 폭, 줄 높이, 여백,
+     줄 간격이 두 곳에서 똑같고, 화면에서 본 그대로 PDF 로 찍힌다.
+     (A4 가로 297×210mm · 여백 7mm → 본문 283×195.5mm) */
+  --wk-page-w:283mm;
+  --wk-page-h:195.5mm;
+  --wk-tab-w:6.6mm;
+  --wk-tab-h:3.4mm;
+  --wk-tabs-gap:1.2mm;
+  --wk-tabs-mb:1.4mm;
+  --wk-head-gap:3mm;
+  --wk-head-mb:1.2mm;
+  --wk-grid-gap:1mm;
+  --wk-cell-border:.3mm;
+  --wk-cell-radius:.9mm;
+  --wk-dhead-pad:.7mm 1.3mm;
+  --wk-body-pad:.8mm 1.4mm 1.2mm;
+  --wk-body-size:8.2pt;
+  --wk-body-lh:1.38;
+  --wk-rule-1:4.3mm;
+  --wk-rule-2:4.55mm;
+  --wk-gap-in:.2mm;
 }
 
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -285,7 +308,10 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer;border
   color:var(--ink-2);font-variant-numeric:tabular-nums;
 }
 
-/* ── 주간 다이어리 보기 (굿노트 스타일 · 4열 × 2행) ──────── */
+/* ── 주간 다이어리 보기 (굿노트 스타일 · 4열 × 2행) ────────
+   v1.3.4 — 종이 한 장을 A4 가로 본문(283×195.5mm)으로 못 박고, 칸·글자·여백을
+   PDF 주간 장(.yw-)과 **같은 mm·pt** 로 그린다. 확대는 app.js 가 zoom 으로
+   종이 전체를 같은 배율로 키우는 방식이라, 화면에서 본 비율·줄바꿈이 PDF 와 같다. */
 .week-diary{padding:4px 10px calc(10px + var(--safe-b));display:flex;flex-direction:column;gap:7px}
 .wd-scroll{
   overflow:auto;-webkit-overflow-scrolling:touch;
@@ -294,103 +320,106 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer;border
   background:var(--paper-3);
   padding:6px;
 }
-/* 세로 화면에서는 종이가 화면보다 넓어(900px) 좌우로 밀어 본다 — 폭은 app.js 가 정한다 */
+/* 세로 화면에서는 종이가 화면보다 넓어 좌우로 밀어 본다 — 배율은 app.js 가 정한다 */
 body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
+/* 종이 한 장 — .year-page 와 같은 상자 (테두리·그림자는 자리 계산에 영향 없는 outline) */
 .wd-page{
-  width:100%;min-width:0;box-sizing:border-box;
-  background:#FFFDF9;border:1px solid #D8CBB2;border-radius:10px;
-  padding:9px 9px 11px;display:flex;flex-direction:column;gap:6px;
-  box-shadow:0 2px 10px -4px rgba(93,74,44,.25);
+  width:var(--wk-page-w);height:var(--wk-page-h);
+  box-sizing:border-box;overflow:hidden;
+  background:#FFFDF9;border-radius:10px;
+  padding:0;display:flex;flex-direction:column;gap:0;
+  box-shadow:0 2px 10px -4px rgba(93,74,44,.25);outline:1px solid #D8CBB2;
   transform-origin:top left;
 }
-.wd-tabs{display:flex;gap:3px;justify-content:flex-end}
+.wd-tabs{display:flex;gap:var(--wk-tabs-gap);justify-content:flex-end;margin-bottom:var(--wk-tabs-mb)}
 .wd-tab{
-  width:19px;height:13px;border:.5px solid #D8CEBB;border-radius:3px;background:transparent;
-  font-size:8px;color:#8A7F6A;display:flex;align-items:center;justify-content:center;
-  padding:0;font-family:inherit;cursor:pointer;
+  width:var(--wk-tab-w);height:var(--wk-tab-h);border:.25mm solid #D8CEBB;border-radius:.9mm;background:transparent;
+  font-size:5pt;color:#8A7F6A;display:flex;align-items:center;justify-content:center;
+  padding:0;font-family:inherit;cursor:pointer;flex:none;
 }
 .wd-tab:active{background:#F1E9D8}
 .wd-tab.on{background:#E8F0E2;border-color:#7E9A6B;color:#3F5533;font-weight:800}
-.wd-tab.memo{width:26px;font-size:7.5px;letter-spacing:.02em}
-.wd-head{display:flex;align-items:baseline;gap:7px;border-bottom:1.5px solid #CBBFA6;padding-bottom:4px}
-.wd-mnum{font-size:26px;font-weight:800;color:#D9CEB6;line-height:.85}
-.wd-name{font-size:11px;letter-spacing:.24em;color:#8A7F6A;font-weight:800}
-.wd-year{font-size:10px;color:#A79A82;letter-spacing:.06em}
-.wd-range{margin-left:auto;font-size:10px;color:#8A7F6A;font-weight:650;font-variant-numeric:tabular-nums}
+.wd-tab.memo{width:auto;min-width:9mm;font-size:5pt;letter-spacing:.02em;padding:0 .5mm}
+.wd-head{display:flex;align-items:baseline;gap:var(--wk-head-gap);margin-bottom:var(--wk-head-mb)}
+.wd-mnum{font-size:22pt;font-weight:800;color:#D9CEB6;line-height:.9}
+.wd-name{font-size:10pt;letter-spacing:.34em;color:#8A7F6A;font-weight:800}
+.wd-year{font-size:7.5pt;color:#A79A82;letter-spacing:.1em}
+.wd-range{margin-left:auto;font-size:6.8pt;color:#8A7F6A;font-weight:650;font-variant-numeric:tabular-nums}
 .wd-grid{
-  display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,minmax(180px,auto));
-  gap:5px;
+  flex:1;min-height:0;
+  display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;
+  gap:var(--wk-grid-gap);
 }
 .wd-cell{
-  border:1px solid #CBBFA6;border-radius:6px;overflow:hidden;
-  display:flex;flex-direction:column;min-height:180px;background:#fff;min-width:0;
+  border:var(--wk-cell-border) solid #CBBFA6;border-radius:var(--wk-cell-radius);overflow:hidden;
+  display:flex;flex-direction:column;min-height:0;background:#fff;min-width:0;
   padding:0;text-align:left;font-family:inherit;color:inherit;
+  /* <button> 은 UA 스타일의 line-height:normal 을 쓰므로, PDF(.year-page)와 같은 1.45 로 맞춘다 */
+  line-height:1.45;
 }
-.wd-day{cursor:pointer;transition:box-shadow .15s,transform .1s}
-.wd-day:active{transform:scale(.985);box-shadow:0 0 0 2px rgba(185,107,69,.35)}
+.wd-day{cursor:pointer;transition:box-shadow .15s}
+.wd-day:active{box-shadow:0 0 0 2px rgba(185,107,69,.35)}
 .wd-day.today{box-shadow:0 0 0 2px #B08A2E}
 .wd-dhead{
-  display:flex;align-items:center;gap:4px;flex-wrap:wrap;
-  padding:4px 5px;border-bottom:1px solid #DED3BD;background:#FBF7EE;flex:none;
+  display:flex;align-items:center;gap:1.2mm;flex-wrap:wrap;row-gap:0;
+  padding:var(--wk-dhead-pad);border-bottom:.25mm solid #DED3BD;background:#FBF7EE;flex:none;
 }
-.wd-ddate{font-size:11.5px;font-weight:800;color:#43504C;font-variant-numeric:tabular-nums}
-.wd-dwd{font-size:8.5px;letter-spacing:.04em;color:#8A7F6A;font-weight:700}
+.wd-ddate{font-size:10pt;font-weight:800;color:#43504C;font-variant-numeric:tabular-nums}
+.wd-dwd{font-size:7.2pt;letter-spacing:.08em;color:#8A7F6A;font-weight:700}
 .wd-dwd.sun{color:#B4482F}
 .wd-dwd.sat{color:#3F6E9A}
-.wd-sh{font-size:8.5px;padding:0 4px;border-radius:4px;background:#E8F0E2;color:#3F5533;white-space:nowrap;font-weight:700}
+.wd-sh{font-size:6.6pt;padding:0 1.1mm;border-radius:.8mm;background:#E8F0E2;color:#3F5533;white-space:nowrap;font-weight:700}
 .wd-sh.afternoon{background:#FBEFD9;color:#8A6A20}
 .wd-sh.night{background:#E7E4F3;color:#4B4276}
 .wd-sh.off,.wd-sh.vacation{background:#F0EDE6;color:#7A6E58}
 .wd-sh.sick{background:#FBE6E2;color:#9A4A38}
 .wd-sh.holiday{background:#F8E7BC;color:#8A6512}
 .wd-sh.halfpm{background:#F4E3ED;color:#8E4A6B}
-.wd-w{font-size:10px}
-.wd-mood{font-size:10.5px;line-height:1}
-.wd-temp{font-size:8.5px;color:#8A7F6A}
+.wd-w{font-size:8.4pt}
+.wd-mood{font-size:8.4pt}
+.wd-temp{font-size:7pt;color:#8A7F6A}
 .wd-dbody{
-  flex:1 0 auto;min-height:0;padding:3px 5px 4px;font-size:9.5px;line-height:1.35;color:#3A4744;
-  overflow:visible;display:flex;flex-direction:column;gap:1px;position:relative;
+  flex:1;min-height:0;padding:var(--wk-body-pad);
+  font-size:var(--wk-body-size);line-height:var(--wk-body-lh);color:#3A4744;
+  overflow:hidden;display:flex;flex-direction:column;position:relative;
 }
 /* 줄어든 칸에서도 줄끼리 겹치지 않게 — 넘치는 줄은 아래에서 잘린다 */
 .wd-dbody > *{flex:0 0 auto}
 /* 칸 안 내용은 필요한 만큼만 쓰고, 맨 아래 자금현황 줄은 칸 바닥에 붙여 둔다 */
-.wd-dinner{flex:0 0 auto;min-height:0;overflow:visible;display:flex;flex-direction:column;gap:1px}
+.wd-dinner{flex:0 0 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:var(--wk-gap-in)}
 /* 사진 자리 좌표 공간 — 계좌 줄을 뺀 본문 전체 (사진은 0~100%로 이 안에 놓인다) */
 .wd-darea{flex:1 1 auto;min-height:0;position:relative;display:flex;flex-direction:column}
 .wd-dinner > *{flex:0 0 auto}
-.wd-dbody.ruled{background-image:repeating-linear-gradient(#fff 0 13px,#EDE6D6 13px 14px)}
+.wd-dbody.ruled{background-image:repeating-linear-gradient(#fff 0 var(--wk-rule-1),#EDE6D6 var(--wk-rule-1) var(--wk-rule-2))}
 .wd-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wd-line b{color:#7A6E58;font-weight:700}
 .wd-done{color:#6E8F5A}
 .wd-med{color:#3F5533;font-weight:800}
-.wd-meal{color:#6B6153;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:8.8px;letter-spacing:-.02em}
-.wd-note{color:#8A7F6A;font-size:8.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wd-memo{white-space:pre-wrap;color:#4A5450;word-break:break-word;font-size:9px}
-.wd-photos{display:flex;gap:3px;margin-top:2px;align-items:center}
+.wd-meal{color:#6B6153;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:5.2pt;letter-spacing:-.02em}
+.wd-note{color:#8A7F6A;font-size:5.2pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wd-memo{white-space:pre-wrap;color:#4A5450;word-break:break-word}
+.wd-photos{display:flex;gap:.8mm;margin-top:.8mm;align-items:center}
 /* v1.2.3 — 일정·메모가 많은 날은 칸 안 간격·줄 간격·글자를 살짝 좁혀 최대한 들어가게 */
-.wd-dbody.dense1{font-size:9px;line-height:1.24;gap:0}
-.wd-dbody.dense1 .wd-memo{font-size:8.6px}
-.wd-dbody.dense1 .wd-meal{font-size:8.4px}
-.wd-dbody.dense1 .wd-note{font-size:8.1px}
-.wd-dbody.dense1 .wd-acc-line{font-size:8.4px}
-.wd-dbody.dense2{font-size:8.5px;line-height:1.18;gap:0}
-.wd-dbody.dense2 .wd-memo{font-size:8.2px}
-.wd-dbody.dense2 .wd-meal{font-size:8px}
-.wd-dbody.dense2 .wd-note{font-size:7.7px}
-.wd-dbody.dense2 .wd-acc-line{font-size:8px}
-.wd-photos img{width:26px;height:20px;object-fit:cover;border:1px solid #DED3BD;border-radius:3px}
-.wd-phmore{font-size:8.5px;color:#8A7F6A}
+.wd-dbody.dense1{font-size:7.4pt;line-height:1.28}
+.wd-dbody.dense1 .wd-meal,.wd-dbody.dense1 .wd-note{font-size:6.8pt}
+.wd-dbody.dense1 .wd-acc-line{font-size:6.6pt}
+.wd-dbody.dense2{font-size:6.8pt;line-height:1.22}
+.wd-dbody.dense2 .wd-meal,.wd-dbody.dense2 .wd-note{font-size:6.2pt}
+.wd-dbody.dense2 .wd-acc-line{font-size:6pt}
+.wd-photos img{width:14mm;height:10mm;object-fit:cover;border:.2mm solid #DED3BD;border-radius:.6mm}
+.wd-phmore{font-size:5pt;color:#8A7F6A}
+/* 자금현황 줄 — PDF(.yw-acc-line)와 같은 모양(색 글자 한 줄, 테두리·배경 없음) */
 .wd-acc-line{
-  margin-top:auto;padding:2px 3px 1px;color:#3F6E9A;font-weight:800;font-size:9px;
-  line-height:1.3;border-top:1px dashed #D8CBB2;background:#F4F9FC;
-  white-space:normal;word-break:keep-all;border-radius:0 0 4px 4px;
+  margin-top:auto;padding:0;color:#3F6E9A;font-weight:800;font-size:var(--wk-body-size);
+  line-height:var(--wk-body-lh);border:0;background:none;
+  white-space:normal;word-break:keep-all;border-radius:0;
 }
 .wd-fill{background:#FCFAF4}
 .wd-memo-head{
-  font-size:9px;letter-spacing:.22em;color:#A79A82;padding:4px;text-align:center;
-  border-bottom:1px solid #DED3BD;flex:none;font-weight:700;
+  font-size:5.8pt;letter-spacing:.24em;color:#A79A82;padding:.7mm 1.3mm;text-align:center;
+  border-bottom:.25mm solid #DED3BD;flex:none;font-weight:700;
 }
-.wd-memo-body{flex:1;min-height:34px;background-image:repeating-linear-gradient(#FCFAF4 0 13px,#EDE6D6 13px 14px)}
+.wd-memo-body{flex:1;min-height:0;background-image:repeating-linear-gradient(#FCFAF4 0 var(--wk-rule-1),#EDE6D6 var(--wk-rule-1) var(--wk-rule-2))}
 .wd-hint{font-size:11px;color:var(--ink-3);text-align:center;line-height:1.5}
 .wd-acc-line.empty{color:#A79A82;font-weight:600;border-top:none}
 
@@ -702,12 +731,15 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .memo-card{padding-bottom:11px}
 .memo-input{
   width:100%;min-height:150px;resize:vertical;
-  padding:12px;border-radius:12px;
+  padding:10px 11px;border-radius:12px;
   border:1px solid var(--line-2);
   background:
-    repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 27px, rgba(180,160,125,.22) 27px 28px),
+    repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 25px, rgba(180,160,125,.22) 25px 26px),
     #FFFEFB;
-  font-family:inherit;font-size:14.5px;line-height:28px;color:var(--ink);
+  font-family:inherit;font-size:13.5px;line-height:26px;letter-spacing:-.01em;color:var(--ink);
+  /* v1.3.4 — 한국어는 띄어쓰기 자리에서 줄을 바꾼다(한두 글자만 다음 줄로 떨어지는 현상 완화).
+     띄어쓰기 없는 긴 낱말은 칸을 넘지 않게 그 안에서 넘긴다. */
+  word-break:keep-all;overflow-wrap:anywhere;
   outline:none;
 }
 .memo-input:focus{border-color:#D9B78E;box-shadow:0 0 0 3px rgba(217,183,142,.18)}
@@ -1031,16 +1063,11 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   .week-seg .seg-btn{flex:0 0 auto;padding:7px 16px;white-space:nowrap}
   .week-zoom{margin-left:auto}
 
-  /* ── 주간 다이어리 보기 : 4열×2행, 폭은 화면에 꽉 차고 칸 높이는 내용만큼 — 넘치면 세로 스크롤 (v1.1.7) ── */
+  /* ── 주간 다이어리 보기 : 4열×2행 종이 한 장 — 폭은 화면에 꽉 차고(종이 비율 그대로),
+        아래가 남으면 세로 스크롤 (v1.3.4 — 칸 높이는 종이 비율이 정한다) ── */
   .week-diary{flex:1;min-height:0;padding:2px 6px 4px;gap:4px}
   .wd-scroll{flex:1;min-height:0;max-height:none;display:block;padding:5px}
-  .wd-page{max-width:none;height:auto;min-height:calc(100dvh - 150px);padding:7px 8px 8px;border-radius:9px;gap:5px}
-  .wd-grid{flex:1;min-height:0;grid-template-rows:repeat(2,minmax(200px,auto))}
-  .wd-cell{min-height:200px}
-  .wd-dbody{font-size:9.5px;line-height:1.32}
-  .wd-ddate{font-size:12px}
-  .wd-acc-line{font-size:9.5px}
-  .wd-dhead{padding:3px 5px}
+  .wd-page{border-radius:9px}
   .wd-hint{display:none}
 
   /* ── 주간 목록 보기는 가로 폭을 살려 3열 ── */
@@ -1071,14 +1098,14 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 
 .year-print{display:none}
 .year-page{
-  width:283mm;height:195.5mm;box-sizing:border-box;overflow:hidden;
+  width:var(--wk-page-w);height:var(--wk-page-h);box-sizing:border-box;overflow:hidden;
   background:#fff;color:#2E3835;position:relative;display:flex;flex-direction:column;
   font-family:"BMJUA",-apple-system,BlinkMacSystemFont,'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif;
   page-break-after:always;break-after:page;
 }
 /* 달 색인 탭 (굿노트 템플릿처럼 위쪽에 1~12 + memo) */
-.yp-tabs{display:flex;gap:1.2mm;justify-content:flex-end;margin-bottom:1.4mm}
-.yp-tab{width:6.6mm;height:3.4mm;border:0.25mm solid #D8CEBB;border-radius:0.9mm;
+.yp-tabs{display:flex;gap:var(--wk-tabs-gap);justify-content:flex-end;margin-bottom:var(--wk-tabs-mb)}
+.yp-tab{width:var(--wk-tab-w);height:var(--wk-tab-h);border:0.25mm solid #D8CEBB;border-radius:0.9mm;
   font-size:5pt;color:#8A7F6A;display:flex;align-items:center;justify-content:center}
 .yp-tab.on{background:#E8F0E2;border-color:#7E9A6B;color:#3F5533;font-weight:700}
 
@@ -1115,14 +1142,14 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .yq-legacy b{color:#6B6153;font-weight:600}
 
 /* 주간 */
-.yw-head{display:flex;align-items:baseline;gap:3mm;margin-bottom:1.2mm}
+.yw-head{display:flex;align-items:baseline;gap:var(--wk-head-gap);margin-bottom:var(--wk-head-mb)}
 .yw-mnum{font-size:22pt;font-weight:800;color:#D9CEB6;line-height:0.9}
 .yw-name{font-size:10pt;letter-spacing:.34em;color:#8A7F6A;font-weight:600}
 .yw-year{font-size:7.5pt;color:#A79A82;letter-spacing:.1em}
 .yw-range{margin-left:auto;font-size:6.8pt;color:#8A7F6A}
-.yw-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;gap:1mm}
-.yw-cell{border:0.3mm solid #CBBFA6;border-radius:0.9mm;overflow:hidden;display:flex;flex-direction:column;min-height:0;background:#fff}
-.yw-dhead{display:flex;align-items:center;gap:1.2mm;padding:0.7mm 1.3mm;border-bottom:0.25mm solid #DED3BD;background:#FBF7EE;flex:none}
+.yw-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;gap:var(--wk-grid-gap)}
+.yw-cell{border:var(--wk-cell-border) solid #CBBFA6;border-radius:var(--wk-cell-radius);overflow:hidden;display:flex;flex-direction:column;min-height:0;background:#fff}
+.yw-dhead{display:flex;align-items:center;gap:1.2mm;padding:var(--wk-dhead-pad);border-bottom:0.25mm solid #DED3BD;background:#FBF7EE;flex:none}
 .yw-ddate{font-size:10pt;font-weight:700;color:#43504C}
 .yw-dwd{font-size:7.2pt;letter-spacing:.08em;color:#8A7F6A}
 .yw-dwd.sun{color:#B4482F}
@@ -1137,9 +1164,9 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .yw-w{font-size:8.4pt}
 .yw-mood{font-size:8.4pt}
 .yw-temp{font-size:7pt;color:#8A7F6A}
-.yw-dbody{flex:1;min-height:0;padding:0.8mm 1.4mm 1.2mm;font-size:8.2pt;line-height:1.38;color:#3A4744;overflow:hidden;position:relative;display:flex;flex-direction:column}
+.yw-dbody{flex:1;min-height:0;padding:var(--wk-body-pad);font-size:var(--wk-body-size);line-height:var(--wk-body-lh);color:#3A4744;overflow:hidden;position:relative;display:flex;flex-direction:column}
 .yw-darea{flex:1 1 auto;min-height:0;position:relative;display:flex;flex-direction:column}
-.yw-ruled{background-image:repeating-linear-gradient(#fff 0 4.3mm,#EDE6D6 4.3mm 4.55mm)}
+.yw-ruled{background-image:repeating-linear-gradient(#fff 0 var(--wk-rule-1),#EDE6D6 var(--wk-rule-1) var(--wk-rule-2))}
 .yw-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .yw-line b{color:#7A6E58;font-weight:600}
 .yw-line i{font-style:normal;color:#A79A82;font-size:5.1pt;margin-right:1mm}
@@ -1253,7 +1280,7 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   margin-left:auto;flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums;
   background:#F3EFE3;border:1px solid #E4DBC6;border-radius:5px;color:#6B6153;font-weight:700;
 }
-.wd-ev{font-size:8.5px;padding:0 4px;line-height:1.4}
+.wd-ev{font-size:4.6pt;padding:0 .6mm;line-height:1.2}
 .wd-ev.total{background:#FBF0DC;border-color:#E8D2A6;color:#8A6A20}
 .yw-ev{font-size:4.6pt;padding:0 .6mm;line-height:1.2}
 .yw-ev.total{background:#FBF0DC;border-color:#E8D2A6;color:#8A6A20}
@@ -1304,12 +1331,11 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .card-head-right .field-hint,.card-head-right .card-hint{white-space:nowrap}
 
 /* ── 💊 약 복용 배지 (일정란 대신 머리줄) ── */
-.wd-dhead .wd-med{font-size:10px;line-height:1;color:#3F5533}
+.wd-dhead .wd-med{font-size:7.6pt;line-height:1;color:#3F5533}
 .yw-dhead .yw-med{font-size:7.6pt;line-height:1;color:#3F5533}
-.wd-dbody.dense1 .wd-note,.wd-dbody.dense2 .wd-note{font-size:8.2px}
 
 /* PDF 날짜 칸도 화면과 같은 구조 — 본문(.yw-darea)이 자리를 채우고 계좌 줄은 칸 바닥에 */
-.yw-dinner{flex:0 0 auto;min-height:0;display:flex;flex-direction:column;gap:0.2mm}
+.yw-dinner{flex:0 0 auto;min-height:0;display:flex;flex-direction:column;gap:var(--wk-gap-in)}
 
 /* ────────────────────────────────────────────────────────────────────────────
    🔍 내용 검색 (v1.3.1)

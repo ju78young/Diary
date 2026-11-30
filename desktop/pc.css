@@ -34,14 +34,8 @@
   .mini-btn:hover { background: var(--paper-3); }
 }
 
-/* ── 주간 종이 다이어리 : 넓은 화면에선 칸 높이를 조금 더 ── */
+/* ── 주간 종이 다이어리 : 화면이 넓으면 종이가 폭을 채운다(v1.3.4 — 칸 높이는 종이 비율이 정한다) ── */
 @media (min-width: 1200px) {
-  .wd-page { min-height: calc(100dvh - 124px); padding: 6px 8px 8px; gap: 4px; }
-  .wd-grid { grid-template-rows: repeat(2, minmax(300px, auto)); }
-  .wd-cell { min-height: 300px; }
-  .wd-dbody { font-size: 10.2px; line-height: 1.4; }
-  .wd-ddate { font-size: 14px; }
-  .wd-acc-line { font-size: 10.5px; }
   .week-grid { grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 10px 12px 0; }
 }
 

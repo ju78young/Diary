@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.3.3';
-    } catch (e) { return '1.3.3'; }
+      return v || '1.3.4';
+    } catch (e) { return '1.3.4'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1412,10 +1412,14 @@
   }
 
   /** 확대 배율을 화면에 적용한다.
-      종이 폭은 항상 가로 다이어리 기준(WD_PAPER_W = 900px)을 지킨다.
-      세로 화면에서는 종이가 화면보다 넓어 좌우로 밀어 보게 되고, 가로 화면에서는
-      화면 폭을 꽉 찍은 뒤 칸 높이만큼 세로로 스크롤된다. (v1.1.7) */
-  const WD_PAPER_W = 900;
+      v1.3.4 — 종이는 언제나 A4 가로 본문(283×195.5mm) 한 장이고, 화면 폭에 맞춰
+      종이 전체를 같은 배율로 zoom 한다. 그래서 칸의 가로:세로·글자 크기 대비 칸 폭·
+      줄바꿈이 화면에서도 PDF 주간 장과 똑같다.
+      세로 화면에서는 종이가 화면보다 넓어(900px 상당) 좌우로 밀어 보고,
+      가로 화면에서는 화면 폭을 꽉 채운 뒤 남는 아래는 세로로 스크롤한다. */
+  const MM_PX = 96 / 25.4;                        // CSS 1mm = 3.7795px
+  const WD_PAPER_PX_W = 283 * MM_PX;              // PDF 주간 장과 같은 본문 폭 (1069.6px)
+  const WD_PAPER_W = 900;                         // 세로 화면에서 종이를 그리는 기준 폭(px)
   function isWideLayout() {
     return window.innerWidth >= 680 || window.innerWidth > window.innerHeight;
   }
@@ -1428,10 +1432,10 @@
     const wide = isWideLayout();
     const room = Math.max(240, (scroll ? scroll.clientWidth : 392) - 12);
     if (page) {
-      // zoom 은 자식의 % 폭까지 같이 줄여 버리므로, 기준 폭을 px 로 못 박아 둔다
+      // 종이 폭(px)은 화면이 정하고, 안쪽 수치(mm·pt)는 PDF 와 같은 그대로 —
+      // zoom 이 종이 전체를 같은 배율로 키우므로 비율·줄바꿈이 PDF 와 같다
       const base = wide ? room : Math.max(WD_PAPER_W, room);
-      page.style.width = base + 'px';
-      page.style.zoom = String(z);
+      page.style.zoom = String((base / WD_PAPER_PX_W) * z);
       document.body.classList.toggle('wd-paper', !wide);
     }
     const label = $('#wzLabel');
@@ -4488,7 +4492,7 @@
       const photos = await photoLayerHtml(day, 'yw', id => yearPhotoUrl(id));
       // 말일 칸에는 그 달 ⚡ 전기차 충전 합계를 머리줄에 함께 적는다
       const evSum = isMonthEnd(ds) ? evSumOf(days, d.getFullYear(), d.getMonth() + 1) : null;
-      cells.push(`<div class="yw-cell yw-day${isOut ? ' out' : ''}">
+      cells.push(`<div class="yw-cell yw-day${isOut ? ' out' : ''}" data-date="${ds}">
           <div class="yw-dhead">
             <span class="yw-ddate">${mmd(d)}</span>
             <span class="yw-dwd${wd === 0 ? ' sun' : (wd === 6 ? ' sat' : '')}">${WD_EN[wd]}</span>
@@ -4667,7 +4671,7 @@
         const rec = await getPhoto(p.id);
         if (!rec) continue;
         photos.push({
-          id: rec.id, w: rec.w, h: rec.h, ts: rec.ts, dataUrl: await blobToDataUrl(rec.blob),
+          id: rec.id, w: rec.w, h: rec.h, ts: rec.ts, dataUrl: await blobToDataUrlSafe(rec.blob),
           layout: photoLayoutOf(p)          // 날짜 칸 사진 자리·크기 (v1.1.8)
         });
       }
@@ -4696,7 +4700,7 @@
         for (const p of it.photos) {
           const rec = await getPhoto(p.id);
           if (!rec) continue;
-          photos.push({ id: rec.id, w: rec.w, h: rec.h, ts: rec.ts, dataUrl: await blobToDataUrl(rec.blob) });
+          photos.push({ id: rec.id, w: rec.w, h: rec.h, ts: rec.ts, dataUrl: await blobToDataUrlSafe(rec.blob) });
         }
         items.push({
           id: it.id, key: it.key, title: it.title, custom: !!it.custom,
@@ -4721,7 +4725,7 @@
           row.photoId = it.photoId;
           const p = await getPhoto(it.photoId);
           if (p) {
-            row.photo = { id: p.id, w: p.w || 0, h: p.h || 0, ts: p.ts || 0, dataUrl: await blobToDataUrl(p.blob || p.thumb) };
+            row.photo = { id: p.id, w: p.w || 0, h: p.h || 0, ts: p.ts || 0, dataUrl: await blobToDataUrlSafe(p.blob || p.thumb) };
           }
         }
         items.push(row);
@@ -4736,7 +4740,7 @@
     for (const p of (acc.photos || [])) {
       const rec = await getPhoto(p.id);
       if (!rec) continue;
-      photos.push({ id: rec.id, w: rec.w, h: rec.h, ts: rec.ts, dataUrl: await blobToDataUrl(rec.blob) });
+      photos.push({ id: rec.id, w: rec.w, h: rec.h, ts: rec.ts, dataUrl: await blobToDataUrlSafe(rec.blob) });
     }
     return {
       amount: acc.amount || '', profit: acc.profit || '', pension: acc.pension || '', isa: acc.isa || '',
@@ -4751,6 +4755,12 @@
       fr.onerror = () => reject(fr.error);
       fr.readAsDataURL(blob);
     });
+  }
+  /** 사진 한 장을 dataURL 로 — 읽지 못하는 사진(원본 파일이 사라진 경우 등)은 null 로 넘겨
+      백업·PDF 전체가 멈추지 않게 한다 (v1.3.4) */
+  async function blobToDataUrlSafe(blob) {
+    try { return await blobToDataUrl(blob); }
+    catch (e) { console.warn('사진을 읽지 못해 건너뜁니다', e && e.message); return null; }
   }
   function dataUrlToBlob(dataUrl) {
     const [head, b64] = dataUrl.split(',');

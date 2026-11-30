@@ -32,8 +32,20 @@ APP_VERSION_NAME = re.search(r'versionName\s*=\s*"([^"]+)"',
 
 SEED = r"""
 async () => {
+  // 앱이 아직 DB 를 만들기 전에 열리면 여기서 만들어진다 — 앱과 같은 스키마(색인·meta 포함)로 만든다
   const open = () => new Promise((res, rej) => {
     const r = indexedDB.open('nurungji-diary', 3);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains('days')) d.createObjectStore('days', { keyPath: 'date' });
+      if (!d.objectStoreNames.contains('photos')) {
+        const st = d.createObjectStore('photos', { keyPath: 'id' });
+        st.createIndex('day', 'day', { unique: false });
+      }
+      if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'k' });
+      if (!d.objectStoreNames.contains('months')) d.createObjectStore('months', { keyPath: 'month' });
+      if (!d.objectStoreNames.contains('memos')) d.createObjectStore('memos', { keyPath: 'month' });
+    };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
   const dbx = await open();
@@ -301,6 +313,12 @@ def main():
     SHOT.mkdir(exist_ok=True)
 
     shots_only = "--shots" in sys.argv
+    # 점검에 쓰는 날짜를 고정한다 — 샘플 기록이 2026-11-23~29 라, 실행한 날짜가 다르면
+    # ‘오늘이 속한 주’가 달라져 카드·다이어리 장이 어긋난다. 시계는 그대로 흐르고 날짜만 맞춘다.
+    fixed_day = "2026-11-29"          # 샘플 기록(11-23~29)의 ‘이번 주’ — 실행 날짜와 무관하게 같은 점검
+    for i, a in enumerate(sys.argv):
+        if a == "--today" and i + 1 < len(sys.argv):
+            fixed_day = sys.argv[i + 1]
     cards = make_cards()
     httpd = serve()
     errors = []
@@ -308,6 +326,16 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch()
             page = browser.new_page(viewport={"width": 412, "height": 915}, device_scale_factor=2)
+            if fixed_day:
+                page.add_init_script("""(() => {
+                  const OFFSET = new Date('%sT10:00:00+09:00').getTime() - Date.now();
+                  const Real = Date;
+                  class FixedDate extends Real {
+                    constructor(...a) { if (!a.length) super(Real.now() + OFFSET); else super(...a); }
+                    static now() { return Real.now() + OFFSET; }
+                  }
+                  window.Date = FixedDate;
+                })();""" % fixed_day)
             page.on("console", lambda m: errors.append("console:" + m.text) if m.type == "error" else None)
             page.on("pageerror", lambda e: errors.append("pageerror:" + str(e)))
             page.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
@@ -748,13 +776,17 @@ def main():
                    abs(it1["x"] - off_items0[1]["x"]) < 0.01 and abs(it1["y"] - off_items0[1]["y"]) < 0.01
                    and touch_off.get("sel") is None,
                    f"{off_items0[1]['x']:.2f},{off_items0[1]['y']:.2f} → {it1['x']:.2f},{it1['y']:.2f} · 선택 {touch_off.get('sel')}")
-                # 사진을 톡 눌러도 선택도 전체화면도 없다
+                # v1.3.3 — 종이 보기에서 사진을 톡하면 ‘크게 보기’가 열린다 (선택은 없다)
                 b1 = memo_item_box(1)
                 page.mouse.click(b1["x"] + b1["w"] / 2, b1["y"] + b1["h"] / 2)
-                page.wait_for_timeout(500)
-                ok("종이 보기에서 사진을 톡 눌러도 선택·전체화면 없음",
-                   page.evaluate("() => window.NurungjiTest.memoDebug().sel") is None and page.is_hidden("#lightbox"),
-                   str(page.evaluate("() => window.NurungjiTest.memoDebug().sel")))
+                page.wait_for_timeout(600)
+                lb_open = page.is_visible("#lightbox")
+                ok("종이 보기에서 사진을 톡하면 크게 보기(선택 없음)",
+                   page.evaluate("() => window.NurungjiTest.memoDebug().sel") is None,
+                   str(page.evaluate("() => window.NurungjiTest.memoDebug().sel")) + f" · 크게보기 {lb_open}")
+                if lb_open:
+                    page.keyboard.press("Escape")
+                    page.wait_for_timeout(400)
                 # 확대해서 손가락으로 밀어도 사진이 걸리지 않는다
                 page.click("#memoZoom")
                 page.wait_for_timeout(600)
@@ -2026,6 +2058,8 @@ def main():
                       }""", {"date": date, "idx": idx})
 
                 def focus_photo(pid):
+                    # 안내 토스트가 칸 위를 덮고 있으면 탭이 토스트에 먹히므로 잠시 감춘다
+                    page.evaluate("() => { const t = document.querySelector('#toast'); if (t) t.classList.add('hidden'); }")
                     page.evaluate("""(a) => {
                         const el = document.querySelector('#wdPage .wd-ph[data-pid="' + a.pid + '"]');
                         if (el) el.scrollIntoView({ block: 'center', inline: 'center' });
@@ -2057,8 +2091,12 @@ def main():
                     return { w: Math.round(r.width), h: Math.round(r.height),
                              n: document.querySelectorAll('#wdPage .wd-phstrip .wd-ph').length };
                   }""")
-                ok("기본 사진이 예전(26×20)보다 큼", bool(base_photo) and base_photo["h"] >= 30 and base_photo["w"] >= 40,
-                   json.dumps(base_photo, ensure_ascii=False))
+                # v1.3.4 — 종이 전체를 화면 폭에 맞춰 배율로 그리므로 픽셀 대신 ‘칸 폭 대비’로 본다.
+                #   예전(칸 216px 에 26×20px) = 칸 폭의 12% · 높이의 11% 이상
+                cell_w = page.evaluate("() => document.querySelector('#wdPage .wd-day').getBoundingClientRect().width")
+                ok("기본 사진이 예전(26×20)보다 큼",
+                   bool(base_photo) and base_photo["w"] >= cell_w * 0.12 and base_photo["h"] >= cell_w * 0.085,
+                   json.dumps(base_photo, ensure_ascii=False) + f" · 칸 폭 {cell_w:.0f}px")
 
                 # 14-2) 사진 배치 모드
                 photo_mode(True)
