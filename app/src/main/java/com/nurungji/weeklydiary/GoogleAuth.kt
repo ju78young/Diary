@@ -234,6 +234,10 @@ class GoogleAuth(private val activity: Activity) {
 
     private fun friendlyError(t: Throwable): String {
         val raw = (t.message ?: "").trim()
+        // 승인 화면에서 너무 오래 머물러 루프백 서버가 기다리다 지친 경우
+        if (t is SocketTimeoutException && raw.contains("accept", true)) {
+            return "승인 시간이 지났습니다. 다시 연결해 주세요"
+        }
         if (isTransientNetworkError(t)) {
             return "구글과 연결이 잠시 막혔습니다(네트워크). 와이파이·모바일 데이터를 확인하고 다시 연결해 주세요"
         }
