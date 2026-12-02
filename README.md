@@ -7,18 +7,18 @@
 - 앱 이름: **누룽지 다이어리**
 - 패키지: `com.nurungji.weeklydiary`
 - 최소 지원: Android 8.0(API 26) / 대상: Android 14(API 34)
-- 버전: 1.3.7 (versionCode 24)
+- 버전: 1.3.8 (versionCode 25)
 
 ---
 
-## 💻 Windows PC 판 (v1.3.6)
+## 💻 Windows PC 판 (v1.3.8)
 
 폰과 같은 화면을 Windows 노트북에서도 쓰고, 구글 드라이브로 **폰 ↔ PC 기록을 서로 맞춥니다.**
 
 | 배포 파일 | 설명 |
 |---|---|
-| `Nurungji-Diary-PC-Setup-v1.3.6.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
-| `Nurungji-Diary-PC-v1.3.6.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
+| `Nurungji-Diary-PC-Setup-v1.3.8.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
+| `Nurungji-Diary-PC-v1.3.8.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
 
 - PC 판 소스·빌드 도구는 [`desktop/`](desktop/) 에 있습니다(`server.py`, `sync.js`, `pc.css`, `build_pc.py`, `build_setup.py`).
 - 화면은 폰과 같은 `assets/www` 한 벌이고, PC 에서는 `pc.css` 로 넓은 화면 배치만 더합니다.
@@ -289,6 +289,21 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - 서버 없음. 구글 API는 사용자가 직접 연결했을 때만, 그 토큰으로만 호출합니다.
 - 계좌 캡처 OCR은 **기기 안 ML Kit** 으로만 처리합니다. 사진과 인식 결과가 밖으로 나가지 않습니다.
 - 앱 삭제 시 기기 내 기록도 함께 사라지므로, 삭제 전 `JSON 내보내기` 또는 `드라이브 백업` 을 권합니다.
+
+## 5-8. v1.3.8 변경 (2026-12-03)
+
+사용자 제보 — 폰과 PC 사이 **동기화·드라이브 백업이 두 번째부터 실패**하고, 화면에는 `동기화 중…` 만 남음.
+
+1. **원인 ① 갱신 방식** — 구글 드라이브 API v3 에서 기존 파일을 덮어쓸 때는 `PATCH`(files.update)인데 화면이 `POST`(files.create)를 보냈습니다. 그래서 **파일이 처음 만들어진 뒤의 갱신이 모두 실패**했고(`nurungji_diary_sync.json` · `누룽지_위클리다이어리_백업.json`), 드라이브에는 12-02 노트북이 만든 빈 `nurungji_diary_sync.json`(234B)만 남았습니다.
+   - `sync.js` `uploadFile` — `fileId` 가 있으면 **PATCH**, 없으면 POST. PATCH 메타데이터에는 **`parents` 를 넣지 않습니다**(넣으면 400/403).
+   - `desktop/server.py` `_upload` — 고정 `POST` 대신 화면이 보낸 방식을 그대로 전달.
+   - `app.js` `netUpload` — 방식을 인자로 받고, `driveBackup` 은 기존 백업 파일이 있으면 PATCH 로 갱신.
+2. **원인 ② 응답이 없으면 영영 기다림** — 폰 쪽 응답 대기(`bridgeWait`)가 시간 초과 때 Map 에서만 지우고 **끝내지 않아** `동기화 중…` 에 머물렀습니다. 이제 시간 초과는 실패로 끝나고(`구글 응답이 없습니다 (시간 초과)`), PC 쪽 요청도 `AbortController` 로 시간을 끊습니다.
+3. **빈 파일이 폰 기록을 지우지 않음** — 병합은 날짜별 `updatedAt` 기준이라 빈 파일은 폰 기록을 덮지 않습니다(왕복 점검으로 확인).
+4. **화면이 주간 보기로 튀던 문제** — 기록을 받은 뒤 보기를 다시 그릴 때 `.tab.active` 를 찾았는데 실제 선택 표시는 `.on` 이라 늘 못 찾고 **주간 탭을 눌러 버렸습니다**. 이제 보던 탭을 그대로 다시 그리고, 글자를 쓰는 중이면 손대지 않습니다.
+5. **가짜 드라이브(`server.py --mock`)도 실제처럼** — 기존 파일에 POST 로 갱신하면 **405**, PATCH 에 `parents` 를 넣으면 **400**, 없는 파일이면 404. 회귀가 생기면 점검에서 바로 잡힙니다.
+6. **점검** — 단위 테스트 **48/48** · 동기화 왕복 **28/28**(`tools/test_sync_roundtrip.py` — 빈 파일 위 폰 동기화 · 2·3회차 갱신 · 사진 · 지움 표시 · 백업 POST/PATCH/405) · 화면 점검 **416/432**(남은 16건은 v1.3.5·v1.3.6 과 똑같이 실패하던 예전 기대값).
+7. 디버그 APK: `Nurungji-Weekly-Diary-v1.3.8-debug.apk` (versionCode **25**) — 기존 설치본과 **같은 디버그 키**(`76:1F:CF:F7:…`)로 서명해 기록·사진이 그대로 남습니다. 공개 소스에는 보안 비밀(`GOCSPX-…`)을 넣지 않습니다.
 
 ## 5-7. v1.3.7 변경 (2026-12-02)
 

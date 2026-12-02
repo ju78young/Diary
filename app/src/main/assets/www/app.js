@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.3.7';
-    } catch (e) { return '1.3.7'; }
+      return v || '1.3.8';
+    } catch (e) { return '1.3.8'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -635,17 +635,18 @@
     const res = await fetch(url, { method, headers: h, body: body || undefined });
     return { status: res.status, body: await res.text() };
   }
-  async function netUpload(clientId, url, headers, bodyText) {
+  async function netUpload(clientId, url, headers, bodyText, method) {
+    method = method || 'POST';
     if (!hasBridge) {
       const h = Object.assign({}, headers);
       if (clientId && memTokens[clientId]) h.Authorization = 'Bearer ' + memTokens[clientId];
-      const res = await fetch(url, { method: 'POST', headers: h, body: bodyText });
+      const res = await fetch(url, { method, headers: h, body: bodyText });
       return { status: res.status, body: await res.text() };
     }
     const bytes = new TextEncoder().encode(bodyText);
     const id = 'u' + (++netSeq);
     const p = new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
-    Bridge.uploadBegin(id, clientId, 'POST', url, JSON.stringify(headers || {}));
+    Bridge.uploadBegin(id, clientId, method, url, JSON.stringify(headers || {}));
     const CHUNK = 280000;
     for (let off = 0; off < bytes.length; off += CHUNK) {
       if (!Bridge.uploadChunk(id, bytesToB64(bytes.subarray(off, off + CHUNK)))) throw new Error('업로드 준비 실패');
@@ -5474,15 +5475,18 @@
       if (lr.status !== 200) throw new Error('목록 조회 실패 HTTP ' + lr.status);
       const found = (readJSON(lr.body) || {}).files || [];
       const boundary = 'nurungji' + Date.now().toString(36);
-      let url, bodyText;
+      let url, bodyText, method;
       if (found.length) {
+        // 이미 백업 파일이 있으면 덮어쓴다 — 드라이브 v3 는 files.update(PATCH) 만 받는다 (v1.3.8)
         url = `https://www.googleapis.com/upload/drive/v3/files/${found[0].id}?uploadType=multipart&fields=id,name,modifiedTime,size`;
         bodyText = multipart(boundary, null, json, 'application/json');
+        method = 'PATCH';
       } else {
         url = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,size';
         bodyText = multipart(boundary, { name: BACKUP_NAME, mimeType: 'application/json' }, json, 'application/json');
+        method = 'POST';
       }
-      const res = await netUpload(key, url, { 'Content-Type': 'multipart/related; boundary=' + boundary }, bodyText);
+      const res = await netUpload(key, url, { 'Content-Type': 'multipart/related; boundary=' + boundary }, bodyText, method);
       if (res.status !== 200 && res.status !== 201) throw new Error('업로드 실패 HTTP ' + res.status + ' ' + (res.body || '').slice(0, 200));
       settings.lastBackupAt = Date.now();
       saveSettings();

@@ -30,3 +30,6 @@ __pycache__/
 
 # PC 설치형 빌드용 내장 파이썬(11MB) — 저장소에 올리지 않는다
 desktop/assets/
+
+# PC 설치형 빌드 결과물(로컬)
+desktop/dist/

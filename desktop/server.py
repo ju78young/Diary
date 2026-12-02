@@ -49,7 +49,7 @@ DATA = os.path.join(HERE, "데이터")
 CONFIG_PATH = os.path.join(HERE, "config.json")
 TOKEN_PATH = os.path.join(DATA, "구글토큰.json")
 BACKUP_PATH = os.path.join(DATA, "누룽지_다이어리_로컬백업.json")
-APP_VERSION = "1.3.6"
+APP_VERSION = "1.3.8"
 
 SCOPE = ("openid https://www.googleapis.com/auth/userinfo.email "
          "https://www.googleapis.com/auth/drive.file")
@@ -363,8 +363,12 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return self._json({"status": 0, "error": "데이터를 읽을 수 없습니다"})
         headers = reqj.get("headers") or {}
+        # v1.3.8 — 기존 파일 덮어쓰기는 PATCH(files.update)다. 화면이 보낸 방식을 그대로 전달한다.
+        method = str(reqj.get("method") or "POST").upper()
+        if method not in ("POST", "PATCH", "PUT"):
+            return self._json({"status": 0, "error": "허용되지 않은 업로드 방식: %s" % method})
         try:
-            code, payload = self._do_google(url, "POST", data, headers, token, False)
+            code, payload = self._do_google(url, method, data, headers, token, False)
             return self._json({"status": code, "body": payload})
         except Exception as e:
             return self._json({"status": 0, "error": "%s: %s" % (type(e).__name__, e)})
@@ -393,17 +397,28 @@ class Handler(BaseHTTPRequestHandler):
                         content = body[:-2] if body.endswith(b"\r\n") else body
                         break
             fid = None
-            # /upload/drive/v3/files/<id>?uploadType=multipart 는 그 파일을 덮어쓴다
             m = re.search(r"/files/([^/?]+)", p.path)
-            if m and m.group(1) in MOCK["files"]:
-                fid = m.group(1)
-            if fid is None:
-                for exist in MOCK["files"].values():
-                    if exist["name"] == meta.get("name") and (meta.get("parents") or []) == exist.get("parents"):
-                        fid = exist["id"]
-                        break
-            if fid and not meta.get("parents"):
-                meta["parents"] = MOCK["files"][fid].get("parents") or []
+            path_id = m.group(1) if m else ""
+            if path_id:
+                # 기존 파일 덮어쓰기 — 실제 구글 드라이브(v3)는 PATCH(files.update) 만 받는다.
+                # POST 로 오면 405 로 되돌려서, 화면 쪽이 다시 POST 로 돌아가면 점검에서 잡히게 한다.
+                if method not in ("PATCH", "PUT"):
+                    return 405, json.dumps({"error": {"code": 405, "message": "Method Not Allowed — files.update needs PATCH"}})
+                if path_id not in MOCK["files"]:
+                    return 404, json.dumps({"error": {"code": 404, "message": "File not found: %s" % path_id}})
+                # PATCH 메타데이터에 parents 를 넣으면 실제로는 400/403 이 난다
+                if "parents" in meta:
+                    return 400, json.dumps({"error": {"code": 400,
+                                                      "message": "The resource body includes fields which are not directly writable."}})
+                old = MOCK["files"][path_id]
+                if not meta.get("name"):
+                    meta["name"] = old.get("name", "")
+                meta["parents"] = old.get("parents") or []
+                fid = path_id
+            else:
+                # 새 파일 만들기 — 실제 드라이브처럼 같은 이름이 있어도 새 파일이 하나 더 생긴다
+                if method != "POST":
+                    return 405, json.dumps({"error": {"code": 405, "message": "Method Not Allowed"}})
             fid = _mock_put(meta.get("name", ""), content, meta.get("mimeType", "application/octet-stream"),
                             meta.get("parents") or [], fid)
             return 200, json.dumps({"id": fid, "name": meta.get("name"),

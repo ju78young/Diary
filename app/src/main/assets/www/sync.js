@@ -13,7 +13,7 @@
            지운 날짜는 '지움 표시'를 남겨 양쪽에서 함께 지운다.
    ============================================================ */
 (function () {
-  const VERSION = '1.3.7';
+  const VERSION = '1.3.8';
   const IS_PC = !window.NurungjiBridge;
   const KEY = 'nurungji.sync.v1';
   const SYNC_NAME = 'nurungji_diary_sync.json';
@@ -298,18 +298,49 @@
   }
   function bridgeWait(kind, ms) {
     const id = 'sync' + (++seq);
-    const p = new Promise((resolve, reject) => waits.set(id, { kind, resolve, reject }));
-    setTimeout(() => { if (waits.has(id)) { waits.delete(id); p.catch(() => {}); } }, ms || 120000);
+    let timer = 0;
+    const p = new Promise((resolve, reject) => {
+      waits.set(id, {
+        kind,
+        resolve: v => { clearTimeout(timer); resolve(v); },
+        reject: e => { clearTimeout(timer); reject(e); }
+      });
+      // 응답이 끝내 오지 않으면 그대로 두지 않고 실패로 끝낸다 (v1.3.8)
+      // — 예전에는 Map 에서만 지워서 await 가 영원히 걸려 '동기화 중…' 에 머물렀다.
+      timer = setTimeout(() => {
+        if (waits.has(id)) {
+          waits.delete(id);
+          reject(new Error(kind === 'oauth' ? '구글 승인 응답이 없습니다 — 잠시 뒤 다시 연결해 주세요'
+                                             : '구글 응답이 없습니다 (시간 초과)'));
+        }
+      }, ms || 120000);
+    });
     return { id, p };
+  }
+
+  /** PC 로컬 서버 호출 — 응답이 없으면 기다리지 않고 실패로 끝낸다 (v1.3.8) */
+  async function pcFetch(url, opts, ms) {
+    opts = opts || {};
+    if (typeof AbortController === 'undefined') return fetch(url, opts);
+    const ac = new AbortController();
+    const timer = setTimeout(() => { try { ac.abort(); } catch (e) { /* 무시 */ } }, ms || 30000);
+    try {
+      return await fetch(url, Object.assign({}, opts, { signal: ac.signal }));
+    } catch (e) {
+      if (e && (e.name === 'AbortError' || /abort/i.test(String(e.message || '')))) {
+        throw new Error('PC 서버 응답이 없습니다 (시간 초과)');
+      }
+      throw e;
+    } finally { clearTimeout(timer); }
   }
 
   async function http(method, url, opts) {
     opts = opts || {};
     if (IS_PC) {
-      const res = await fetch('/api/google', {
+      const res = await pcFetch('/api/google', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ method, url, headers: opts.headers || {}, body: opts.body || '' })
-      });
+      }, opts.timeout || 45000);
       if (!res.ok) {
         const t = await res.text();
         throw new Error('로컬 서버 오류 HTTP ' + res.status + ' ' + t.slice(0, 120));
@@ -326,10 +357,10 @@
   /** 이진 파일 받기 → base64 문자열 */
   async function httpBinaryB64(url) {
     if (IS_PC) {
-      const res = await fetch('/api/google', {
+      const res = await pcFetch('/api/google', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ method: 'GET', url, asBase64: true })
-      });
+      }, 120000);
       const j = await res.json();
       if (!res.ok) throw new Error('로컬 서버 오류 HTTP ' + res.status);
       if (j.status !== 200 || !j.base64) throw new Error('사진을 받지 못했습니다 HTTP ' + j.status);
@@ -355,11 +386,15 @@
     return bytesToB64(all);
   }
 
-  /** 파일 올리기 (multipart). bytes 는 Uint8Array 또는 문자열 */
+  /** 파일 올리기 (multipart). bytes 는 Uint8Array 또는 문자열
+      v1.3.8 — 드라이브 API v3 에서 기존 파일을 덮어쓸 때는 PATCH(files.update) 여야 한다.
+      POST 는 새 파일(files.create)만 되므로, 예전에는 첫 생성 뒤의 갱신이 모두 실패했다.
+      또 PATCH 의 메타데이터에는 parents 를 넣으면 400/403 이 나서 이름 같은 허용 필드만 보낸다. */
   async function uploadFile(opts) {
     const boundary = 'nurungji' + Date.now().toString(36);
     const meta = { name: opts.name, mimeType: opts.mime || 'application/octet-stream' };
     if (opts.parentId && !opts.fileId) meta.parents = [opts.parentId];
+    const method = opts.fileId ? 'PATCH' : 'POST';
     const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: ${meta.mimeType}\r\n\r\n`;
     const tail = `\r\n--${boundary}--`;
     const headBytes = new TextEncoder().encode(head);
@@ -374,17 +409,17 @@
     if (IS_PC) {
       const all = new Uint8Array(headBytes.length + bodyBytes.length + tailBytes.length);
       all.set(headBytes, 0); all.set(bodyBytes, headBytes.length); all.set(tailBytes, headBytes.length + bodyBytes.length);
-      const res = await fetch('/api/upload', {
+      const res = await pcFetch('/api/upload', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, headers, dataB64: bytesToB64(all) })
-      });
+        body: JSON.stringify({ method, url, headers, dataB64: bytesToB64(all) })
+      }, 180000);
       const j = await res.json();
       return { status: Number(j.status) || 0, body: j.body || '' };
     }
     const all = new Uint8Array(headBytes.length + bodyBytes.length + tailBytes.length);
     all.set(headBytes, 0); all.set(bodyBytes, headBytes.length); all.set(tailBytes, headBytes.length + bodyBytes.length);
-    const w = bridgeWait('http');
-    window.NurungjiBridge.uploadBegin(w.id, syncClientId(), 'POST', url, JSON.stringify(headers));
+    const w = bridgeWait('http', 180000);
+    window.NurungjiBridge.uploadBegin(w.id, syncClientId(), method, url, JSON.stringify(headers));
     const CHUNK = 280000;
     for (let off = 0; off < all.length; off += CHUNK) {
       if (!window.NurungjiBridge.uploadChunk(w.id, bytesToB64(all.subarray(off, off + CHUNK)))) throw new Error('업로드 준비 실패');
@@ -804,9 +839,15 @@
 
   function refreshViews() {
     try {
-      const tab = document.querySelector('.tab.active') || document.querySelector('.tab[data-view="week"]');
-      if (tab) tab.click();
-      else window.dispatchEvent(new Event('resize'));
+      // 지금 보고 있는 보기를 그대로 다시 그린다 (v1.3.8)
+      // — 예전에는 `.tab.active` 를 찾았는데 탭의 선택 표시는 `.on` 이라 늘 못 찾고
+      //   주간 탭을 눌러 버려서, 기록을 받으면 화면이 주간 보기로 튀었다.
+      const ae = document.activeElement;
+      const typing = ae && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName || ''));
+      if (typing) return;                       // 글자를 쓰는 중이면 손대지 않는다
+      const tab = document.querySelector('.tab.on') || document.querySelector('.tab.active');
+      if (tab) { tab.click(); return; }
+      window.dispatchEvent(new Event('resize'));
     } catch (e) { /* 무시 */ }
   }
 
@@ -817,7 +858,7 @@
   }
 
   async function pcApi(path, body) {
-    const res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method: 'GET' });
+    const res = await pcFetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method: 'GET' }, 45000);
     return await res.json();
   }
 
@@ -1127,10 +1168,10 @@
         app: 'nurungji-weekly-diary', version: 3, appVersion: VERSION,
         exportedAt: nowIso(), days: out, months, memos
       };
-      const res = await fetch('/api/local/backup', {
+      const res = await pcFetch('/api/local/backup', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ days: out.length, photos: photos.length, json: JSON.stringify(payload) })
-      });
+      }, 30000);
       if (res.ok) { localSaveAt = Date.now(); localDirty = false; }
     } catch (e) { /* 다음에 다시 */ }
   }
@@ -1140,7 +1181,7 @@
     try {
       const days = await storeAll('days');
       if (days.length) return false;
-      const r = await fetch('/api/local/backup');
+      const r = await pcFetch('/api/local/backup', { method: 'GET' }, 20000);
       const j = await r.json();
       if (!j || !j.json) return false;
       const obj = readJSON(j.json);
@@ -1163,7 +1204,7 @@
       try { await storeAll('days'); break; } catch (e) { await sleep(400); }
     }
     if (IS_PC) {
-      const info = await fetch('/api/info').then(r => r.json()).catch(() => null);
+      const info = await pcFetch('/api/info', { method: 'GET' }, 15000).then(r => r.json()).catch(() => null);
       if (info) {
         if (info.clientId) { settings.clientId = settings.clientId || info.clientId; }
         if (info.deviceName) settings.deviceName = info.deviceName;
