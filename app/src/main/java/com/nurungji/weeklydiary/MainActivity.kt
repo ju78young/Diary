@@ -338,6 +338,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 앱이 다시 앞으로 나왔다 — 구글 토큰 교환이 이때를 기다린다(Custom Tab 을 닫고 돌아왔을 때).
+        GoogleAuth.onAppForeground()
+    }
+
+    override fun onPause() {
+        GoogleAuth.onAppBackground()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         try {
             photoPrep.shutdownNow()

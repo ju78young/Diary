@@ -9,10 +9,14 @@ import androidx.browser.customtabs.CustomTabsIntent
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -28,6 +32,33 @@ import java.util.Base64
  * 리디렉션 URI(http://127.0.0.1:포트)를 따로 등록하지 않아도 된다.
  */
 class GoogleAuth(private val activity: Activity) {
+
+    companion object {
+        /**
+         * 앱 화면이 앞에 떠 있는지 — MainActivity 의 onResume/onPause 가 알려 준다.
+         *
+         * 구글 인증은 Chrome Custom Tab(실제 브라우저)에서 받는다. 승인이 끝나면 구글은
+         * 127.0.0.1 로 돌려보내는데, 그 순간 앱은 Custom Tab 뒤(백그라운드)에 있다.
+         * 안드로이드 14+ / 삼성 One UI 는 백그라운드 앱의 DNS·네트워크를 막아서
+         * 토큰 교환(postForm)이 `Unable to resolve host "oauth2.googleapis.com"` 로 실패했다.
+         * 그래서 토큰 교환은 '앱이 다시 앞으로 나온 뒤'에 하고, 그래도 잠깐 막히면 몇 번 더 시도한다.
+         */
+        /** 사용자가 Custom Tab 을 닫고 돌아오기를 기다리는 최대 시간(2분 30초) */
+        private const val FOREGROUND_WAIT_MS = 150_000L
+
+        @Volatile
+        private var foreground: Boolean = true
+
+        fun onAppForeground() {
+            foreground = true
+        }
+
+        fun onAppBackground() {
+            foreground = false
+        }
+
+        fun isAppForeground(): Boolean = foreground
+    }
 
     private val prefs: SharedPreferences =
         activity.getSharedPreferences("nurungji_google", Context.MODE_PRIVATE)
@@ -131,11 +162,15 @@ class GoogleAuth(private val activity: Activity) {
                     "redirect_uri" to redirect
                 )
                 if (clientSecret.isNotEmpty()) params["client_secret"] = clientSecret
-                val json = postForm("https://oauth2.googleapis.com/token", params)
+
+                // 사용자가 Custom Tab 을 닫고 앱으로 돌아올 때까지 기다린다(최대 2분 30초).
+                // 돌아온 뒤에 토큰을 받아야 DNS 차단을 피할 수 있다.
+                awaitForeground(FOREGROUND_WAIT_MS)
+                val json = postFormWithRetry("https://oauth2.googleapis.com/token", params)
                 saveTokens(clientId, clientSecret, json, null)
                 onDone(true, "")
             } catch (t: Throwable) {
-                onDone(false, t.message ?: "연결에 실패했습니다")
+                onDone(false, friendlyError(t))
             } finally {
                 try {
                     server?.close()
@@ -144,6 +179,65 @@ class GoogleAuth(private val activity: Activity) {
                 }
             }
         }.start()
+    }
+
+    /** 앱이 다시 앞으로 나올 때까지 기다린다. 이미 앞에 있으면 곧바로 지나간다. */
+    private fun awaitForeground(limitMs: Long) {
+        val until = System.currentTimeMillis() + limitMs
+        while (!isAppForeground() && System.currentTimeMillis() < until) {
+            Thread.sleep(200)
+        }
+    }
+
+    /**
+     * 토큰 교환 — 앱으로 돌아오는 순간에도 DNS 가 잠깐 막혀 UnknownHostException 이 날 수 있다.
+     * 일시적인 네트워크 오류면 800ms 간격으로 25번(약 20초) 다시 시도한다.
+     * (같은 승인 코드로 다시 보내는 것이라 코드가 아직 살아 있는 동안은 그대로 통한다.)
+     */
+    private fun postFormWithRetry(
+        url: String,
+        params: Map<String, String>,
+        tries: Int = 25
+    ): JSONObject {
+        var last: Throwable? = null
+        for (i in 1..tries) {
+            try {
+                return postForm(url, params)
+            } catch (t: Throwable) {
+                last = t
+                if (i == tries || !isRetryable(t)) throw t
+                Thread.sleep(800)
+            }
+        }
+        throw last ?: IllegalStateException("토큰을 받지 못했습니다")
+    }
+
+    /** 다시 보내 볼 만한 오류인지 — 잠깐 막힌 네트워크 오류나 구글 쪽 5xx·429 */
+    private fun isRetryable(t: Throwable): Boolean =
+        isTransientNetworkError(t) ||
+            Regex("HTTP (5\\d\\d|429)").containsMatchIn(t.message ?: "")
+
+    /** 잠깐 막혔다가 풀릴 수 있는 오류(호스트를 못 찾음 · 연결 거부 · 시간 초과 등)인지 */
+    private fun isTransientNetworkError(t: Throwable): Boolean {
+        var c: Throwable? = t
+        while (c != null) {
+            if (c is UnknownHostException || c is ConnectException ||
+                c is SocketTimeoutException || c is SocketException
+            ) return true
+            c = c.cause
+        }
+        val m = t.message ?: ""
+        return m.contains("Unable to resolve host", true) ||
+            m.contains("Network is unreachable", true) ||
+            m.contains("timeout", true)
+    }
+
+    private fun friendlyError(t: Throwable): String {
+        val raw = (t.message ?: "").trim()
+        if (isTransientNetworkError(t)) {
+            return "구글과 연결이 잠시 막혔습니다(네트워크). 와이파이·모바일 데이터를 확인하고 다시 연결해 주세요"
+        }
+        return raw.ifEmpty { "연결에 실패했습니다" }
     }
 
     private fun saveTokens(clientId: String, secret: String, json: JSONObject, keepRefresh: String?) {
@@ -205,7 +299,10 @@ class GoogleAuth(private val activity: Activity) {
               <div style="padding:28px 22px;border-radius:18px;background:#FFFDF8;border:1px solid #E4D9C4;box-shadow:0 12px 30px -18px rgba(60,45,25,.5);max-width:320px">
                 <div style="font-size:34px;margin-bottom:6px">${if (failed) "😕" else "🌿"}</div>
                 <h2 style="margin:6px 0 8px;font-size:18px;color:$color">$title</h2>
-                <p style="margin:0;font-size:13px;color:#6B6153">누룽지 다이어리 앱으로 돌아가 주세요.</p>
+                <p style="margin:0;font-size:13px;color:#6B6153;line-height:1.55">
+                  이 창이 저절로 닫히지 않으면<br><b>위쪽 X</b> 를 눌러 주세요.<br>
+                  다이어리로 돌아오면 자동으로 마무리됩니다.
+                </p>
               </div>
             </body></html>
         """.trimIndent()
