@@ -27,6 +27,7 @@
 """
 import functools
 import http.server
+import json
 import os
 import pathlib
 import socketserver
@@ -292,6 +293,22 @@ def main():
             brows = page.evaluate(MEASURE_THUMB, {"pid": "pa"})
             ok("예전 목록용 썸네일은 111×240", (brows["w"], brows["h"]) == (111, 240),
                f'썸네일 {brows["w"]}×{brows["h"]}')
+            # 원본을 읽을 수 없는 사진(깨진 파일)은 목록용 썸네일로라도 PDF 에 넣는다
+            bad = page.evaluate("""async () => {
+              const orig = await window.NurungjiTest.getPhoto('pa');
+              const bad = new Blob([new Uint8Array([1, 2, 3, 4, 5])], { type: 'image/jpeg' });
+              const rec = Object.assign({}, orig, { id: 'pbad', blob: bad, w: 1080, h: 2340 });
+              const out = await window.NurungjiTest.pdfPhotoBlob(rec, 2000);
+              if (!out) return null;
+              const u = URL.createObjectURL(out);
+              const im = new Image(); im.src = u;
+              try { await im.decode(); } catch (e) { /* 무시 */ }
+              const o = { w: im.naturalWidth, h: im.naturalHeight, size: out.size };
+              URL.revokeObjectURL(u);
+              return o;
+            }""")
+            ok("원본이 깨진 사진은 썸네일로 대신 — 빈 칸이 되지 않음",
+               bool(bad) and (bad["w"], bad["h"]) == (111, 240), json.dumps(bad, ensure_ascii=False))
 
             # ── C. 일간 화면 `현재 화면 PDF` ──────────────────────────────
             print("\n[C] 일간 화면 — 현재 화면 PDF 사진")

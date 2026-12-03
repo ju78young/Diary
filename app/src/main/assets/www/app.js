@@ -4404,17 +4404,19 @@
   const PDF_MONTH_PHOTO_MAX = 2000;    // 한 달 PDF
   const PDF_YEAR_PHOTO_MAX = 1400;     // 1년 PDF — 사진이 많아도 폰 메모리가 버티게
 
-  /** PDF 에 넣을 사진 — 저장된 원본을 긴 변 maxSide 로 줄인 JPEG (이미 그보다 작으면 원본 그대로) */
+  /** PDF 에 넣을 사진 — 저장된 원본을 긴 변 maxSide 로 줄인 JPEG (이미 그보다 작으면 원본 그대로)
+      원본을 읽지 못하는 사진(기기에서 사진 파일이 사라진 경우 등)은 목록용 썸네일로라도 넣는다. */
   async function pdfPhotoBlob(rec, maxSide) {
     if (!rec) return null;
     const srcBlob = rec.blob || rec.thumb;
     if (!srcBlob) return null;
     if (!maxSide) return srcBlob;
     let loaded;
-    try { loaded = await loadImage(srcBlob); } catch (e) { return srcBlob; }
+    try { loaded = await loadImage(srcBlob); } catch (e) { return rec.thumb || srcBlob; }
     const { img, url } = loaded;
     try {
-      const nw = img.naturalWidth || img.width || 1, nh = img.naturalHeight || img.height || 1;
+      const nw = img.naturalWidth || img.width || 0, nh = img.naturalHeight || img.height || 0;
+      if (!nw || !nh) return rec.thumb || srcBlob;            // 깨진 사진 — 흐리더라도 썸네일
       if (Math.max(nw, nh) <= maxSide) return srcBlob;
       const c = document.createElement('canvas');
       drawTo(c, img, maxSide);
@@ -4434,12 +4436,27 @@
   let screenPdfTimer = null;
   function restoreScreenPdfPhotos() {
     if (screenPdfTimer) { clearTimeout(screenPdfTimer); screenPdfTimer = null; }
-    for (const item of screenPdfRestore) {
-      try { if (item.img && item.img.isConnected) item.img.src = item.prevSrc; } catch (e) { /* 무시 */ }
-    }
+    const items = screenPdfRestore;
     screenPdfRestore = [];
-    screenPdfUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) { /* 무시 */ } });
+    for (const item of items) {
+      try {
+        if (!item.img || !item.img.isConnected) continue;      // 화면이 다시 그려졌으면 그만
+        // 예전 주소는 그 사이 화면이 다시 그려질 때 revoke 됐을 수 있다 — 그때는 새로 받아 온다
+        if (item.pid) {
+          photoUrl(item.pid, true).then(u => { if (u && item.img.isConnected) item.img.src = u; })
+            .catch(() => { try { item.img.src = item.prevSrc; } catch (e) { /* 무시 */ } });
+        } else {
+          item.img.src = item.prevSrc;
+        }
+      } catch (e) { /* 무시 */ }
+    }
+    const urls = screenPdfUrls;
     screenPdfUrls = [];
+    // 지금 화면이 아직 쓰는 사진 주소는 남기고, 아무도 안 쓰는 것만 정리한다
+    setTimeout(() => {
+      const live = new Set(Array.from(document.querySelectorAll('img')).map(i => i.src));
+      urls.forEach(u => { if (!live.has(u)) { try { URL.revokeObjectURL(u); } catch (e) { /* 무시 */ } } });
+    }, 1500);
   }
   window.addEventListener('afterprint', () => {
     if (screenPdfRestore.length || screenPdfUrls.length) restoreScreenPdfPhotos();
@@ -4467,7 +4484,7 @@
       if (!blob) return;
       const u = URL.createObjectURL(blob);
       screenPdfUrls.push(u);
-      screenPdfRestore.push({ img, prevSrc: img.src });
+      screenPdfRestore.push({ img, prevSrc: img.src, pid });
       img.src = u;
       if (typeof img.decode === 'function') {
         try { await img.decode(); } catch (e) { /* 무시 */ }
