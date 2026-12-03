@@ -1249,12 +1249,16 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   .schedule-editor,.weather-row,.shift-row,.med-btn,.med-once,.med-time,.photo-hint,
   .schedule-hint,.week-foot,.month-legend,.month-foot,.toast,.busy,
   .modal-backdrop,.lightbox,input[type="file"],.day-foot,
+  .thumb-del,
   .card-hint,#addSchedule,#addPhoto,#addShop,.type-input,
   .ma-del,.ma-addphoto,#maAdd,.ma-foot,.acc-foot,.acct-hint,
   .memo-months,.memo-topbar,.memo-tools,.memo-hint,.memo-line,.memo-legacy{display:none !important}
 
-  /* 월별 메모 — 지금 보고 있는 달 캔버스를 한 장으로 */
-  .memo-view{padding:0 !important;display:block !important}
+  /* 월별 메모 — 지금 보고 있는 달 캔버스를 한 장으로
+     (v1.3.9) 숨겨 둔 화면은 인쇄하지 않는다 — 예전에는 .memo-view 의 display:block 이
+     .hidden 의 display:none 보다 뒤에 있어, 주간·일간 화면 PDF 에 월 메모까지 같이 찍혔다. */
+  .memo-view{padding:0 !important}
+  .memo-view:not(.hidden){display:block !important}
   .memo-scroll{overflow:visible !important}
   .memo-stage{width:100% !important;box-shadow:none !important;border:none !important;padding:0 !important}
   .memo-canvas{box-shadow:none !important}

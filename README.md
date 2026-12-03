@@ -7,18 +7,18 @@
 - 앱 이름: **누룽지 다이어리**
 - 패키지: `com.nurungji.weeklydiary`
 - 최소 지원: Android 8.0(API 26) / 대상: Android 14(API 34)
-- 버전: 1.3.8 (versionCode 25)
+- 버전: 1.3.9 (versionCode 26)
 
 ---
 
-## 💻 Windows PC 판 (v1.3.8)
+## 💻 Windows PC 판 (v1.3.9)
 
 폰과 같은 화면을 Windows 노트북에서도 쓰고, 구글 드라이브로 **폰 ↔ PC 기록을 서로 맞춥니다.**
 
 | 배포 파일 | 설명 |
 |---|---|
-| `Nurungji-Diary-PC-Setup-v1.3.8.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
-| `Nurungji-Diary-PC-v1.3.8.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
+| `Nurungji-Diary-PC-Setup-v1.3.9.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
+| `Nurungji-Diary-PC-v1.3.9.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
 
 - PC 판 소스·빌드 도구는 [`desktop/`](desktop/) 에 있습니다(`server.py`, `sync.js`, `pc.css`, `build_pc.py`, `build_setup.py`).
 - 화면은 폰과 같은 `assets/www` 한 벌이고, PC 에서는 `pc.css` 로 넓은 화면 배치만 더합니다.
@@ -245,6 +245,19 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 또는 폰으로 APK 파일을 옮겨 "출처를 알 수 없는 앱 설치"를 허용한 뒤 설치합니다.
 (디버그 서명 APK라 Play 스토어를 거치지 않습니다.)
 
+### 개인용 빌드 (본인용 · 공개하지 않음)
+
+공개 소스에는 **구글 OAuth 보안 비밀**과 **날씨를 가져올 사는 곳**이 들어 있지 않습니다.
+본인용 APK·PC 설치파일은 빌드 직전에만 아래 두 곳을 채워넣고, 빌드가 끝나면 원래대로 되돌립니다.
+
+1. `app/src/main/assets/www/sync.js` — `BAKED.clientSecret` 에 `GOCSPX-…`
+2. `app/src/main/assets/www/app.js` — `WEATHER_PLACE`·`WEATHER_LAT`·`WEATHER_LON`
+
+```bash
+python3 desktop/build_pc.py     --client-id … --client-secret GOCSPX-…   # PC 포터블
+python3 desktop/build_setup.py  --client-id … --client-secret GOCSPX-…   # PC 설치형 + 포터블
+```
+
 ---
 
 ## 4. 구조
@@ -288,7 +301,36 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - 모든 기록은 기기 안 `IndexedDB`(`nurungji-diary`)와 사진 Blob 저장소에만 있습니다.
 - 서버 없음. 구글 API는 사용자가 직접 연결했을 때만, 그 토큰으로만 호출합니다.
 - 계좌 캡처 OCR은 **기기 안 ML Kit** 으로만 처리합니다. 사진과 인식 결과가 밖으로 나가지 않습니다.
+- ☁️ 날씨 가져오기만 Open-Meteo(무료)에 **날짜·좌표**를 보냅니다. 공개 소스의 기본 좌표는 **서울**이고, 개인용 빌드는 빌드할 때 실제 사는 곳으로 바꿔 넣습니다(아래 3. 빌드 참고).
+- 공개 저장소·공개 릴리즈에는 보안 비밀(`GOCSPX-…`)과 사는 곳(동네 이름·좌표)을 넣지 않습니다.
 - 앱 삭제 시 기기 내 기록도 함께 사라지므로, 삭제 전 `JSON 내보내기` 또는 `드라이브 백업` 을 권합니다.
+
+## 5-9. v1.3.9 변경 (2026-12-04)
+
+사용자 제보 — **"PDF 저장 시 사진 첨부한 거 화질 안 좋음"**, 그리고 **"주간 화면에서 현재 화면 PDF 저장을 하면 A4 세로로 나와 오른쪽 날짜 칸이 잘리고 화면 버튼과 월 메모까지 같이 찍힌다"**.
+
+1. **PDF 사진 화질 — 원본에서 다시 뽑는다**
+   - 원인: PDF 를 만들 때 원본 대신 **목록용 작은 썸네일(긴 변 240px)** 을 넣었습니다. 1080×2340 휴대폰 캡처가 종이에 **111×240** 으로 들어가, 종이를 키울수록 같은 작은 그림이 늘어나 더 흐려졌습니다.
+   - 고침: `app.js` 의 `pdfPhotoBlob()` 이 저장된 원본에서 긴 변 기준으로 다시 뽑아 넣습니다.
+
+     | PDF 종류 | 이전 | v1.3.9 (사진 긴 변) |
+     |---|---|---|
+     | 현재 화면 PDF | 240px | **최대 2000px** |
+     | 한 달 PDF | 240px | **최대 2000px** |
+     | 1년 PDF | 240px | **최대 1400px** (사진이 많아도 폰 메모리가 버티게) |
+
+   - 원본이 그보다 작은 사진(예: 800×600)은 **늘리지 않고** 그대로 넣습니다(JPEG 재압축도 하지 않음).
+   - `현재 화면 PDF`(일간·월별 메모)는 화면 속 사진을 인쇄하는 동안만 2000px 판으로 바꿔 두었다가, `afterprint` 또는 10분 뒤에 원래 썸네일로 되돌립니다(`upgradeScreenPhotosForPdf` · `restoreScreenPdfPhotos`).
+2. **주간 화면 `현재 화면 PDF` = A4 가로 한 장**
+   - 원인: 화면을 그대로 찍어 A4 **세로**로 인쇄되어 283mm 폭 종이의 오른쪽 칸이 잘리고, 화면 버튼·아래 다른 보기까지 함께 찍혔습니다.
+   - 고침: 주간 다이어리 화면에서는 화면을 찍지 않고 **그 주간 장 한 장만** 백업 PDF 와 같은 종이(283×195.5mm)로 만들어 `@page{size:A4 landscape;margin:7mm}` 로 인쇄합니다(`buildWeekPrintHere` · `saveWeekPdfHere`). 화면 버튼·월 메모는 들어가지 않고, 날짜 칸 7개가 잘리지 않습니다.
+3. **인쇄에서 사진의 ✕(삭제) 버튼을 뺐다** — 일간 화면 PDF 에 사진마다 붙던 삭제 버튼이 찍히지 않습니다(`.thumb-del`).
+4. **공개 소스에서 사는 곳을 뺐다** — 날씨를 가져올 곳(`WEATHER_PLACE`·좌표)이 개인 주거지로 박혀 있었습니다. 공개 소스는 **서울** 기본값이고, 개인용 APK·PC 빌드는 빌드할 때 실제 사는 곳 이름·좌표로 바꿔 넣습니다.
+5. **점검** — 단위 테스트 **48/48** · `tools/test_photo_ratio.py` **34/34** · `tools/test_sync_roundtrip.py` **28/28** · `tools/preview.py` **416/432**(남은 16건은 v1.3.5~v1.3.8 과 똑같이 실패하던 예전 기대값 — 같은 결과를 v1.3.8 소스에서도 확인) · 새 `tools/test_pdf_quality.py` **39/39**.
+   - `test_pdf_quality.py` 가 확인하는 것: 1080×2340 → **923×2000**, 3000×2000 → **2000×1333**, 800×600 은 그대로 / 일간 화면 사진이 인쇄 직전 2000px 로 바뀌고 끝나면 썸네일로 복귀 / 한 달 PDF 6장·1년 PDF 64장의 날짜 칸 사진이 각각 2000px·1400px / **주간 현재 화면 PDF 가 1장·가로 A4(841.9×595pt)** 이고 칸 7개가 종이 안에 들어옴.
+6. 디버그 APK: `Nurungji-Weekly-Diary-v1.3.9-debug.apk` (versionCode **26**) — 기존 설치본과 **같은 디버그 키**(`76:1F:CF:F7:…`)로 서명해 기록·사진이 그대로 남습니다. 공개 소스·공개 릴리즈에는 보안 비밀(`GOCSPX-…`)과 사는 곳이 들어가지 않습니다.
+
+미리보기: [`preview_v139_week_pdf.png`](preview_v139_week_pdf.png)(주간 `현재 화면 PDF` — A4 가로 한 장) · [`preview_v139_day_pdf_photo.png`](preview_v139_day_pdf_photo.png)(일간 PDF 사진 확대 — 글자·눈금이 읽힘)
 
 ## 5-8. v1.3.8 변경 (2026-12-03)
 

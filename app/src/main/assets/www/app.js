@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.3.8';
-    } catch (e) { return '1.3.8'; }
+      return v || '1.3.9';
+    } catch (e) { return '1.3.9'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -211,9 +211,11 @@
 
   /* ---------------- ☁️ 날씨 가져오기 (Open-Meteo · 무료) ----------------
      지금 보고 있는 날짜의 날씨 아이콘과 최저/최고 기온을 채운다.
-     채운 뒤에도 날씨 버튼·기온 칸은 그대로 손으로 고칠 수 있다. */
-  const WEATHER_PLACE = '부산 기장 정관';
-  const WEATHER_LAT = 35.326, WEATHER_LON = 129.174;
+     채운 뒤에도 날씨 버튼·기온 칸은 그대로 손으로 고칠 수 있다.
+     (v1.3.9) 공개 소스에는 사는 곳을 넣지 않는다 — 기본값은 서울이고,
+     개인용 APK·PC 빌드는 빌드할 때 이 세 값을 실제 사는 곳 이름·좌표로 바꿔 넣는다. */
+  const WEATHER_PLACE = '서울';
+  const WEATHER_LAT = 37.5665, WEATHER_LON = 126.978;
   const WMO_KEY = {
     0: 'sunny', 1: 'cloud', 2: 'cloud', 3: 'overcast', 45: 'overcast', 48: 'overcast',
     51: 'rain', 53: 'rain', 55: 'rain', 56: 'rain', 57: 'rain',
@@ -1154,7 +1156,8 @@
     if ((day.photos || []).length) {
       const ids = day.photos.slice(0, 4).map(p => p.id);
       const urls = await Promise.all(ids.map(id => photoUrl(id, true)));
-      body += `<div class="dc-photos">` + urls.map(u => u ? `<img class="dc-photo" src="${u}" alt="">` : '').join('') +
+      body += `<div class="dc-photos">` + urls.map((u, idx) => u
+        ? `<img class="dc-photo" src="${u}" data-pid="${esc(ids[idx])}" alt="">` : '').join('') +
         (day.photos.length > 4 ? `<div class="dc-photo-more">+${day.photos.length - 4}</div>` : '') + `</div>`;
     }
 
@@ -3341,7 +3344,7 @@
       el.className = 'photo-thumb';
       el.setAttribute('role', 'button');
       el.tabIndex = 0;
-      el.innerHTML = u ? `<img src="${u}" alt="">` : '';
+      el.innerHTML = u ? `<img src="${u}" data-pid="${esc(p.id)}" alt="">` : '';
       if (p.aim && AIM_LABEL[p.aim]) el.insertAdjacentHTML('beforeend', `<span class="thumb-tag">${AIM_LABEL[p.aim]}</span>`);
       el.appendChild(makeThumbDelete(() => deleteAccPhoto(p.id)));
       el.addEventListener('click', () => openLightbox(list, list.findIndex(x => x.id === p.id), 'account'));
@@ -3740,7 +3743,7 @@
       el.className = 'photo-thumb';
       el.setAttribute('role', 'button');
       el.tabIndex = 0;
-      el.innerHTML = u ? `<img src="${u}" alt="">` : '';
+      el.innerHTML = u ? `<img src="${u}" data-pid="${esc(p.id)}" alt="">` : '';
       el.appendChild(makeThumbDelete(() => deleteDayPhoto(p.id)));
       el.addEventListener('click', () => openLightbox(list, list.findIndex(x => x.id === p.id), 'day'));
       el.addEventListener('keydown', e => {
@@ -4393,23 +4396,170 @@
     const d = parseYmd(state.day);
     return `누룽지 다이어리 ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
-  function savePdf() {
+  /* PDF 안의 사진 화질 (v1.3.9)
+     예전에는 PDF·현재 화면 모두 목록용 썸네일(긴 변 240px)을 그대로 썼다.
+     1080×2340 캡처가 PDF 에 111×240 으로 들어가, 종이를 키울수록 더 흐려졌다(사용자 제보).
+     이제 PDF 를 만들 때 저장된 원본에서 다시 뽑아 넣는다. */
+  const PDF_SCREEN_PHOTO_MAX = 2000;   // 현재 화면 PDF — 화면 속 사진을 이 크기로 바꿔 인쇄
+  const PDF_MONTH_PHOTO_MAX = 2000;    // 한 달 PDF
+  const PDF_YEAR_PHOTO_MAX = 1400;     // 1년 PDF — 사진이 많아도 폰 메모리가 버티게
+
+  /** PDF 에 넣을 사진 — 저장된 원본을 긴 변 maxSide 로 줄인 JPEG (이미 그보다 작으면 원본 그대로) */
+  async function pdfPhotoBlob(rec, maxSide) {
+    if (!rec) return null;
+    const srcBlob = rec.blob || rec.thumb;
+    if (!srcBlob) return null;
+    if (!maxSide) return srcBlob;
+    let loaded;
+    try { loaded = await loadImage(srcBlob); } catch (e) { return srcBlob; }
+    const { img, url } = loaded;
+    try {
+      const nw = img.naturalWidth || img.width || 1, nh = img.naturalHeight || img.height || 1;
+      if (Math.max(nw, nh) <= maxSide) return srcBlob;
+      const c = document.createElement('canvas');
+      drawTo(c, img, maxSide);
+      const made = await canvasBlob(c, PHOTO_QUALITY);
+      c.width = 0; c.height = 0;
+      return made || srcBlob;
+    } finally {
+      try { img.src = ''; } catch (e) { /* 무시 */ }
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  /* 현재 화면 PDF — 화면 속 사진(목록용 썸네일)을 인쇄하는 동안만 선명한 사진으로 바꿔 둔다.
+     인쇄 창은 화면이 열린 뒤 한참 뒤에 찍히므로, afterprint 또는 10분 뒤에 원래대로 되돌린다. */
+  let screenPdfUrls = [];
+  let screenPdfRestore = [];
+  let screenPdfTimer = null;
+  function restoreScreenPdfPhotos() {
+    if (screenPdfTimer) { clearTimeout(screenPdfTimer); screenPdfTimer = null; }
+    for (const item of screenPdfRestore) {
+      try { if (item.img && item.img.isConnected) item.img.src = item.prevSrc; } catch (e) { /* 무시 */ }
+    }
+    screenPdfRestore = [];
+    screenPdfUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) { /* 무시 */ } });
+    screenPdfUrls = [];
+  }
+  window.addEventListener('afterprint', () => {
+    if (screenPdfRestore.length || screenPdfUrls.length) restoreScreenPdfPhotos();
+  });
+
+  /** 지금 보고 있는 화면의 사진만 — 숨은 보기(주·일간·메모)의 사진까지 2000px 로 만들지 않는다 */
+  function screenPdfScopeSel() {
+    if (state.view === 'day') return '#dayView img';
+    if (state.view === 'week') return state.weekMode === 'list' ? '#weekView img' : '#weekDiary img';
+    if (state.view === 'memo') return '#memoView img';
+    return '';
+  }
+
+  async function upgradeScreenPhotosForPdf(maxSide) {
+    restoreScreenPdfPhotos();
+    const sel = screenPdfScopeSel();
+    if (!sel) return;
+    const imgs = Array.from(document.querySelectorAll(sel));
+    const tasks = imgs.map(async img => {
+      const holder = img.closest('[data-pid]');
+      const pid = img.dataset.pid || (holder && holder.dataset.pid);
+      if (!pid) return;
+      const rec = await getPhoto(pid);
+      const blob = await pdfPhotoBlob(rec, maxSide);
+      if (!blob) return;
+      const u = URL.createObjectURL(blob);
+      screenPdfUrls.push(u);
+      screenPdfRestore.push({ img, prevSrc: img.src });
+      img.src = u;
+      if (typeof img.decode === 'function') {
+        try { await img.decode(); } catch (e) { /* 무시 */ }
+      }
+    });
+    await Promise.all(tasks);
+  }
+
+  async function savePdf() {
     // 1년 PDF를 만든 직후라면 그 인쇄용 페이지를 먼저 치운다(현재 화면이 가려지지 않게)
     if (document.body.classList.contains('year-mode')) clearYearPrint();
+    // 주간 다이어리 화면이면 그 주간 장 한 장만 A4 가로로 (v1.3.9)
+    if (state.view === 'week' && state.weekMode === 'diary' && state.diaryPage === 'week') {
+      return saveWeekPdfHere();
+    }
     const title = currentDocTitle();
+    try { await upgradeScreenPhotosForPdf(PDF_SCREEN_PHOTO_MAX); } catch (e) { /* 실패하면 화면 그대로 인쇄 */ }
     if (hasBridge && typeof Bridge.saveAsPdf === 'function') {
-      try { Bridge.saveAsPdf(title); toast('PDF로 저장 창을 엽니다', 2500); }
-      catch (e) { toast('PDF 저장 실패: ' + e.message, 3500); }
+      try {
+        Bridge.saveAsPdf(title);
+        toast('PDF로 저장 창을 엽니다', 2500);
+        screenPdfTimer = setTimeout(restoreScreenPdfPhotos, 600000);
+      } catch (e) {
+        restoreScreenPdfPhotos();
+        toast('PDF 저장 실패: ' + e.message, 3500);
+      }
       return;
     }
     toast('인쇄 창에서 “PDF로 저장”을 고르세요', 2600);
-    setTimeout(() => window.print(), 350);
+    setTimeout(() => {
+      window.print();
+      screenPdfTimer = setTimeout(restoreScreenPdfPhotos, 600000);
+    }, 350);
+  }
+
+  /* 주간 화면의 `현재 화면 PDF` — 그 주간 장 하나를 A4 가로 한 장으로 깔끔하게 (v1.3.9)
+     화면을 그대로 찍으면 A4 세로라 오른쪽 날짜 칸이 잘리고 화면 버튼·월 메모가 같이 찍혔다.
+     백업 PDF(한 달·1년)의 주간 장과 같은 종이를 한 장만 만들어 그 장만 인쇄한다. */
+  async function buildWeekPrintHere() {
+    const host = $('#yearPrint');
+    if (!host) throw new Error('인쇄 영역을 찾지 못했습니다');
+    const start = addDays(state.weekStart, -1);            // 일요일
+    const wk = diaryWeekOf(start);
+    clearYearPrint();
+    document.body.classList.add('year-mode');
+    host.classList.remove('hidden');
+    const prevStyle = host.getAttribute('style') || '';
+    host.style.cssText = 'display:block;position:absolute;left:-20000px;top:0;width:auto;';
+    // 말일 칸의 ⚡ 충전 월 합계를 위해 그 달 1일부터 그 주 끝까지 읽는다
+    const from = new Date(start.getFullYear(), start.getMonth(), 1);
+    const days = await getDaysRange(ymd(from), ymd(addDays(start, 7)));
+    const dates = [];
+    for (let i = 0; i < 7; i++) dates.push(ymd(addDays(start, i)));
+    const prevMap = await prevTotalsFor(dates);
+    const page = await buildYearWeekPage(wk.year, wk, days, prevMap, PDF_SCREEN_PHOTO_MAX);
+    host.appendChild(page);
+    syncPhotoHeights(page);
+    watchPhotoLayers(page);
+    const rule = $('#pageRule');
+    if (rule) rule.textContent = '@page{size:A4 landscape;margin:7mm}';   // 가로 한 장
+    host.setAttribute('style', prevStyle);
+    return { pages: 1, week: wk.no, start: ymd(wk.start), end: ymd(wk.end) };
+  }
+
+  async function saveWeekPdfHere() {
+    const title = currentDocTitle();
+    busy(true, '이번 주 다이어리를 A4 가로 한 장으로 만드는 중…');
+    try {
+      const r = await buildWeekPrintHere();
+      await new Promise(res => setTimeout(res, 200));      // 레이아웃·사진 디코딩 여유
+      if (hasBridge && typeof Bridge.saveAsPdfLandscape === 'function') {
+        Bridge.saveAsPdfLandscape(title);
+      } else if (hasBridge && typeof Bridge.saveAsPdf === 'function') {
+        Bridge.saveAsPdf(title);
+      } else {
+        toast('A4 가로 한 장 · 인쇄 창에서 ‘PDF로 저장’을 고르세요', 3200);
+        setTimeout(() => window.print(), 400);
+      }
+      toast(`${r.start} ~ ${r.end} 주간 · A4 가로 한 장 · PDF로 저장 창을 엽니다`, 3400);
+      setTimeout(clearYearPrint, 600000);
+      return r;
+    } catch (e) {
+      clearYearPrint();
+      toast('주간 PDF를 만들지 못했습니다: ' + e.message, 4200);
+      return null;
+    } finally { busy(false); }
   }
 
   /* ---------------- 1년 다이어리 PDF (월 12장 + 주 52/53장, 가로 A4) ----------------
      굿노트에 올려 쓰는 종이 다이어리처럼, 한 해 전체를 가로형 A4 벡터 텍스트로 찍는다.
      화면 조작 요소는 인쇄에서 숨기고 #yearPrint 안의 페이지만 인쇄한다.
-     사진은 저장된 썸네일(240px)만 써서 64장을 한 번에 만들어도 메모리가 버틴다. */
+     한 달 PDF 는 사진을 긴 변 2000px, 1년 PDF 는 메모리를 고려해 1400px 까지 원본에서 다시 뽑아 쓴다 (v1.3.9). */
   const MONTH_EN = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE',
     'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
   const WD_EN = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
@@ -4423,13 +4573,13 @@
     const rule = $('#pageRule');
     if (rule) rule.textContent = '';
   }
-  function yearPhotoUrl(id) {
-    return getPhoto(id).then(rec => {
-      if (!rec) return '';
-      const u = URL.createObjectURL(rec.thumb || rec.blob);
-      yearObjUrls.push(u);
-      return u;
-    });
+  async function yearPhotoUrl(id, maxSide) {
+    const rec = await getPhoto(id);
+    const blob = await pdfPhotoBlob(rec, maxSide);
+    if (!blob) return '';
+    const u = URL.createObjectURL(blob);
+    yearObjUrls.push(u);
+    return u;
   }
   /** 월별 메모 사진 — 영수증 글자가 읽히도록 저장된 원본(긴 변 1080px)을 그대로 쒴다 */
   function yearMemoPhotoUrl(id) {
@@ -4565,7 +4715,7 @@
   }
 
   /** 주간 1장 — 왼쪽 위 MEMO + 일~토 7칸 (4열 × 2행) */
-  async function buildYearWeekPage(year, week, days, prevMap) {
+  async function buildYearWeekPage(year, week, days, prevMap, photoMaxSide) {
     const page = document.createElement('div');
     page.className = 'year-page yp-week';
     page.dataset.page = `week-${pad(week.no)}`;
@@ -4578,7 +4728,7 @@
       const isOut = d.getFullYear() !== year;
       const wd = d.getDay();
       // 앱에서 맞춰 둔 사진 자리·크기를 그대로 (같은 백분율 좌표)
-      const photos = await photoLayerHtml(day, 'yw', id => yearPhotoUrl(id));
+      const photos = await photoLayerHtml(day, 'yw', id => yearPhotoUrl(id, photoMaxSide));
       // 말일 칸에는 그 달 ⚡ 전기차 충전 합계를 머리줄에 함께 적는다
       const evSum = isMonthEnd(ds) ? evSumOf(days, d.getFullYear(), d.getMonth() + 1) : null;
       cells.push(`<div class="yw-cell yw-day${isOut ? ' out' : ''}" data-date="${ds}">
@@ -4653,13 +4803,15 @@
       const m = weekMonthOf(w.start);
       (weeksByMonth[m] = weeksByMonth[m] || []).push(w);
     });
+    // 한 달 PDF 는 2000px, 1년 PDF 는 1400px — 64장을 한 번에 만들어도 메모리가 버티게
+    const photoMaxSide = month ? PDF_MONTH_PHOTO_MAX : PDF_YEAR_PHOTO_MAX;
     const months = month ? [month] : Array.from({ length: 12 }, (_, i) => i + 1);
     const order = [];
     let weekCount = 0;
     for (const m of months) {
       // 그 달의 주간 장들을 먼저 놓고, 맨 마지막 장에 그 달을 결산하는 ‘○월 메모’를 둔다
       for (const w of (weeksByMonth[m] || [])) {
-        const page = await buildYearWeekPage(year, w, days, prevMap);
+        const page = await buildYearWeekPage(year, w, days, prevMap, photoMaxSide);
         host.appendChild(page);
         syncPhotoHeights(page);          // 사진을 사진 비율에 맞춰 칸 안에 다시 앉힌다
         watchPhotoLayers(page);
@@ -6366,6 +6518,14 @@
     paintOcrState,
     buildYearPrint,
     clearYearPrint,
+    // 미리보기 검증용: PDF 사진 화질·주간 한 장 인쇄 (v1.3.9)
+    savePdf,
+    buildWeekPrintHere,
+    saveWeekPdfHere,
+    upgradeScreenPhotosForPdf,
+    restoreScreenPdfPhotos,
+    pdfPhotoBlob,
+    pdfPhotoMax: () => ({ screen: PDF_SCREEN_PHOTO_MAX, month: PDF_MONTH_PHOTO_MAX, year: PDF_YEAR_PHOTO_MAX }),
     weeksOfYear,
     printYearDiary,
     buildMonthPrint,
