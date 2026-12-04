@@ -61,6 +61,37 @@ async () => {
 """
 
 
+# v1.3.10 계좌 한 줄 3칸 미리보기용 **예시 금액** (실제 기록 아님 — 딱 떨어지는 숫자)
+SAMPLE_ACCOUNT = r"""async () => {
+  const db = await new Promise((res, rej) => {
+    const r = indexedDB.open('nurungji-diary', 3);
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  const get = k => new Promise((res, rej) => {
+    const q = db.transaction(['days']).objectStore('days').get(k);
+    q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error);
+  });
+  const put = rows => new Promise((res, rej) => {
+    const t = db.transaction(['days'], 'readwrite');
+    rows.forEach(r => t.objectStore('days').put(r));
+    t.oncomplete = res; t.onerror = () => rej(t.error);
+  });
+  const prev = await get('2026-11-26'), cur = await get('2026-11-27');
+  if (!prev || !cur) return false;
+  prev.account = Object.assign({}, prev.account, { amount: '11,930,000', pension: '9,900,000', isa: '2,030,000' });
+  cur.account = Object.assign({}, cur.account, {
+    amount: '12,000,000', pension: '10,000,000', isa: '2,000,000',
+    index: {
+      kospi: { value: 2540.12, diff: -12.34, pct: -0.48 },
+      kosdaq: { value: 708.99, diff: -3.21, pct: -0.45 },
+      at: '2026-11-27T15:30:00+09:00', source: 'manual', fetchedAt: Date.now()
+    }
+  });
+  await put([prev, cur]);
+  return true;
+}"""
+
+
 def make_cards():
     """금액 숫자 없이 그린 시연용 카드 (관리비·급여·자산)"""
     from PIL import Image, ImageDraw, ImageFont
@@ -126,6 +157,17 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch()
             page = browser.new_page(viewport={"width": 412, "height": 915}, device_scale_factor=2)
+            # 점검 날짜를 시드(11-23~29)의 ‘이번 주’로 고정한다 — 실행한 날짜가 다르면
+            # 오늘/이번 달이 달라져 ○월 메모·날짜 칸이 빈 화면으로 찍힌다 (preview.py 와 같은 방식)
+            page.add_init_script("""(() => {
+              const OFFSET = new Date('2026-11-29T10:00:00+09:00').getTime() - Date.now();
+              const Real = Date;
+              class FixedDate extends Real {
+                constructor(...a) { if (!a.length) super(Real.now() + OFFSET); else super(...a); }
+                static now() { return Real.now() + OFFSET; }
+              }
+              window.Date = FixedDate;
+            })();""")
             page.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
             page.wait_for_selector("#wdPage .wd-grid", timeout=10000)
             page.evaluate(pv.SEED)
@@ -378,6 +420,42 @@ def main():
                      print_background=True, prefer_css_page_size=True)
             print("· preview_v118_month_print.pdf 저장")
             page.evaluate("() => window.NurungjiTest.clearYearPrint()")
+
+            # ── v1.3.10 계좌 한 줄 3칸 (예시 금액 · 실제 기록 아님) ──
+            page.evaluate(SAMPLE_ACCOUNT)
+            page.reload(wait_until="load")
+            page.wait_for_selector("#wdPage .wd-grid", timeout=10000)
+            page.wait_for_timeout(700)
+            open_day("2026-11-27")
+            page.eval_on_selector("#accountCard", "el => el.scrollIntoView({block: 'start'})")
+            page.wait_for_timeout(600)
+            shot("preview_v1310_strip.png", "계좌 한 줄 3칸 (예시 금액)")
+            # 주간·PDF 날짜 칸 자금현황 — 1년 PDF의 그 주 장을 그대로 찍는다 (칸 아래 3칸 줄이 보이게)
+            page.set_viewport_size({"width": 412, "height": 915})
+            page.wait_for_timeout(400)
+            page.evaluate("() => document.body.classList.add('year-preview')")
+            page.evaluate("async () => await window.NurungjiTest.buildYearPrint(2026)")
+            page.wait_for_timeout(900)
+            wk_id = page.evaluate("""() => {
+                const p = [...document.querySelectorAll('.year-page[data-page^="week-"]')]
+                  .find(x => x.querySelector('.yw-day[data-date="2026-11-27"]'));
+                return p ? p.dataset.page : null;
+              }""")
+            wk_page = (page.locator(f".year-page[data-page='{wk_id}']").first if wk_id
+                       else page.locator(".year-page[data-page^='week-']").first)
+            wk_page.scroll_into_view_if_needed()
+            page.wait_for_timeout(500)
+            wk_page.screenshot(path=str(ROOT / "_v1310_week_full.png"))
+            # 아래 두 줄(11.25~11.28)만 잘라 — 날짜 칸 맨 아래 자금현황 3칸이 잘 보이게
+            from PIL import Image
+            im = Image.open(ROOT / "_v1310_week_full.png")
+            W, H = im.size
+            im.crop((0, int(H * 0.55), W, int(H * 0.995))).save(ROOT / "preview_v1310_week.png")
+            (ROOT / "_v1310_week_full.png").unlink()
+            print("· preview_v1310_week.png 저장 (날짜 칸 자금현황 3칸)")
+            page.evaluate("() => { window.NurungjiTest.clearYearPrint(); document.body.classList.remove('year-preview'); }")
+            page.set_viewport_size({"width": 412, "height": 915})
+            page.wait_for_timeout(500)
 
             # ── 🔍 내용 검색 (v1.3.1) ──────────────────────
             page.set_viewport_size({"width": 390, "height": 844})

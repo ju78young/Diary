@@ -419,6 +419,16 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   line-height:var(--wk-body-lh);border:0;background:none;
   white-space:normal;word-break:keep-all;border-radius:0;
 }
+/* v1.3.10 — 자금현황도 일간과 같은 ‘한 줄 3칸’(총 | 퇴직 | ISA). 좁은 칸에서도 두 줄로 밀리지 않는다 */
+.wd-acc-line.acc3,.yw-acc-line.acc3{
+  display:flex;align-items:baseline;justify-content:space-between;gap:1mm;
+  white-space:nowrap;word-break:normal;min-width:0;
+}
+.acc3.one{justify-content:flex-start}
+.acc3-c{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9em;flex:0 1 auto}
+.acc3-c.empty{opacity:.5}
+.acc3-c.tot.up{color:#C8362B}
+.acc3-c.tot.down{color:#2F63A8}
 .wd-fill{background:#FCFAF4}
 .wd-memo-head{
   font-size:5.8pt;letter-spacing:.24em;color:#A79A82;padding:.7mm 1.3mm;text-align:center;
@@ -793,6 +803,52 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 
 /* ── 계좌 현황 ─────────────────────────────── */
 .account-card{background:linear-gradient(180deg,#FFFDF8,#FBF7EF)}
+/* 한 줄 3칸 — 코스피 | 🏦 퇴직연금 | 💼 ISA (v1.3.10)
+   사진처럼 대표 수치를 크게, 아래에 전일 대비·수익률을 작게. 칸은 절대 두 줄로 밀리지 않는다. */
+.acc-strip{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  margin:0 0 10px;border:1px solid var(--line);border-radius:13px;overflow:hidden;
+  background:var(--line);gap:0;
+}
+.acc-cell{
+  min-width:0;display:flex;flex-direction:column;justify-content:center;gap:2px;
+  padding:9px 9px 8px;background:#fff;
+}
+.acc-cell + .acc-cell{border-left:1px solid var(--line)}
+.acc-k{
+  font-size:10px;font-weight:850;color:var(--ink-3);letter-spacing:-.01em;
+  line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.acc-v{
+  font-size:19px;font-weight:850;color:var(--ink);letter-spacing:-.04em;line-height:1.16;
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;
+}
+.acc-v .u{font-size:.6em;font-weight:800;letter-spacing:0;color:var(--ink-2);margin-left:.5px}
+.acc-v .ph{font-size:.72em;font-weight:800;color:var(--ink-3);opacity:.8}
+.acc-cell.dark .acc-v .ph{color:#8FA3BC;opacity:1}
+/* 값이 아직 없는 칸은 수치줄을 비우고 안내만 — 빈 ‘—’ 만 떠 있지 않게 */
+.acc-cell.empty .acc-v{display:none}
+.acc-cell.empty .acc-s{color:var(--ink-3);font-weight:750}
+.acc-s{
+  font-size:11px;font-weight:800;line-height:1.2;color:var(--ink-3);
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;
+}
+.acc-s.up{color:#C8362B}
+.acc-s.down{color:#2F63A8}
+.acc-s.flat{color:var(--ink-3)}
+/* 좁은 폰(360px 이하)에서는 좌우 여백을 줄여 수치 자리를 조금이라도 더 준다 */
+@media (max-width:380px){
+  .acc-cell{padding:9px 7px 8px}
+}
+/* 세 번째 칸(ISA)은 사진처럼 짙은 남색 판 — 수치는 흰색 */
+.acc-cell.dark{background:linear-gradient(160deg,#1E304A 0%,#0E1B2C 100%)}
+.acc-cell.dark .acc-k{color:#9DB0C8}
+.acc-cell.dark .acc-v{color:#FFF}
+.acc-cell.dark .acc-v .u{color:#C9D7E9}
+.acc-cell.dark .acc-s{color:#8FA3BC}
+.acc-cell.dark .acc-s.up{color:#FF8C7C}
+.acc-cell.dark .acc-s.down{color:#82B4FF}
+
 .acc-fields{display:flex;flex-direction:column;gap:7px;margin-bottom:9px}
 .acc-row{display:flex;align-items:center;gap:8px}
 .acc-row > span{
@@ -1275,6 +1331,15 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   .month-grid{gap:1mm}
   .m-cell{min-height:22mm;border:1px solid #D9CEB6 !important;background:#fff !important}
   .card{border:1px solid #D9CEB6 !important;border-radius:8px;background:#fff !important}
+  /* 계좌 한 줄 3칸 — 인쇄에서는 짙은 판을 밝게 바꿔 글자가 묻히지 않게 (배경 인쇄가 빠지는 인쇄기에서도 읽힘) */
+  .acc-strip{border:1px solid #CBBFA6 !important;background:#fff !important}
+  .acc-cell,.acc-cell.dark{background:#fff !important}
+  .acc-cell.dark .acc-k{color:#8A7F6A !important}
+  .acc-cell.dark .acc-v{color:#2E3835 !important}
+  .acc-cell.dark .acc-v .u{color:#6B6153 !important}
+  .acc-cell.dark .acc-s{color:#8A7F6A !important}
+  .acc-cell.dark .acc-s.up{color:#C8362B !important}
+  .acc-cell.dark .acc-s.down{color:#2F63A8 !important}
   .memo-input{
     border:none !important;background:#fff !important;box-shadow:none !important;
     min-height:0 !important;height:auto !important;overflow:visible !important;

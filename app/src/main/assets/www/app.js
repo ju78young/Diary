@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.3.9';
-    } catch (e) { return '1.3.9'; }
+      return v || '1.3.10';
+    } catch (e) { return '1.3.10'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -2946,6 +2946,7 @@
     setVal('#accIsa', day.account.isa || '');
     paintAccAuto(day);
     paintSumHint(day);
+    await paintAccStrip(day);
     await renderAccDelta(day);
   }
   async function prevAccountRecord(date) {
@@ -2963,14 +2964,15 @@
     const host = $('#idxTable');
     const note = $('#idxNote');
     const idx = acc && acc.index;
-    if (!idx || (!idx.kospi && !idx.kosdaq)) {
-      host.innerHTML = '<div class="idx-empty">아직 불러온 지수가 없습니다. <b>지수 불러오기</b>를 누르거나 <b>직접 입력</b>으로 채워 주세요.</div>';
+    // v1.3.10 — 코스피는 위 ‘한 줄 3칸’ 첫 칸에 크게 나오므로, 여기 표에는 코스닥만 적는다
+    if (!idx || !idx.kosdaq) {
+      host.innerHTML = '<div class="idx-empty">코스닥 지수를 아직 불러오지 않았습니다. <b>지수 불러오기</b>를 누르거나 <b>직접 입력</b>으로 채워 주세요.</div>';
       note.textContent = hasBridge
         ? '네이버 금융 시세를 앱 안에서 바로 가져옵니다 · 휴장일에는 직전 거래일 마감 지수'
         : '브라우저 미리보기에서는 직접 입력으로 채웁니다';
       return;
     }
-    host.innerHTML = [['kospi', '코스피'], ['kosdaq', '코스닥']].map(([k, label]) => {
+    host.innerHTML = [['kosdaq', '코스닥']].map(([k, label]) => {
       const it = idx[k];
       if (!it) return '';
       const diff = Number(it.diff) || 0;
@@ -2988,6 +2990,101 @@
     const src = idx.source === 'drive' ? '드라이브 패치' : (idx.source === 'manual' ? '직접 입력' : (idx.source === 'naver-daily' ? '네이버 일별시세' : '네이버 금융'));
     note.textContent = [when ? when + ' 기준' : '', src, idx.fetchedAt ? timeAgo(idx.fetchedAt) : '']
       .filter(Boolean).join(' · ');
+  }
+  /* ---------------- 한 줄 3칸 — 코스피 | 🏦 퇴직연금 | 💼 ISA (v1.3.10) ----------------
+     사진처럼 대표 수치를 크게, 그 아래 전일 대비·수익률을 작게 한 줄에 나란히 둔다.
+     좁은 폰 폭·큰 금액에서도 두 줄로 밀리지 않도록 글자 크기를 칸 폭에 맞춰 줄인다. */
+  const ACC_STRIP_MAX = 24, ACC_STRIP_MIN = 9.5;
+  const ACC_SUB_MAX = 11, ACC_SUB_MIN = 7;
+  /** 한 줄짜리 글자가 칸 폭에 들어가는 가장 큰 글자 크기 */
+  function fitSizeOf(el, maxPx, minPx) {
+    const w = el.clientWidth;
+    if (!w) return maxPx;
+    let lo = minPx, hi = maxPx, best = minPx;
+    while (hi - lo > 0.15) {
+      const mid = (lo + hi) / 2;
+      el.style.fontSize = mid + 'px';
+      if (el.scrollWidth <= w) { best = mid; lo = mid; } else { hi = mid; }
+    }
+    return best;
+  }
+  /** 세 칸이 같은 글자 크기를 쓰도록 가장 좁게 맞는 크기를 한 번에 정한다 */
+  function fitAccStrip() {
+    const group = (sel, maxPx, minPx) => {
+      const els = $$('#accStrip ' + sel);
+      if (!els.length) return;
+      let size = maxPx;
+      els.forEach(el => { el.style.fontSize = maxPx + 'px'; });
+      els.forEach(el => { size = Math.min(size, fitSizeOf(el, maxPx, minPx)); });
+      size = Math.max(minPx, Math.floor(size * 10) / 10);
+      // 칸 폭은 정수로 반올림되므로, 막 끝에 걸린 칸이 1px 넘칠 수 있다 — 넘치지 않을 때까지 조금씩 줄인다
+      for (let guard = 0; guard < 40; guard++) {
+        els.forEach(el => { el.style.fontSize = size + 'px'; });
+        if (els.every(el => el.scrollWidth <= el.clientWidth)) break;
+        if (size <= minPx) break;
+        size = Math.max(minPx, +(size - 0.2).toFixed(1));
+      }
+    };
+    group('.acc-v', ACC_STRIP_MAX, ACC_STRIP_MIN);
+    group('.acc-s', ACC_SUB_MAX, ACC_SUB_MIN);
+  }
+  /** 전일 대비·수익률 문구 — 상승 빨강 · 하락 파랑 (값이 없으면 안내)
+      opts.compact 면 큰 금액을 ‘781만’처럼 짧게 — 좁은 칸에서도 한 줄에 들어가게 */
+  function accSubOf(cur, prev, emptyMsg, opts) {
+    const compact = !!(opts && opts.compact);
+    if (cur === null) return { cls: 'flat', text: emptyMsg || '금액을 적으면 표시' };
+    if (prev === null || prev === undefined) return { cls: 'flat', text: '첫 기록' };
+    const diff = cur - prev;
+    if (!diff) return { cls: 'flat', text: '전일과 같음' };
+    const pct = prev ? Math.abs(diff) / prev * 100 : null;
+    const pctTxt = (pct !== null && isFinite(pct)) ? ` (${fmtNum(pct, 2)}%)` : '';
+    const abs = Math.abs(diff);
+    const amount = (compact || abs >= 1000000)
+      ? compactWon(abs)
+      : fmtThousands(String(Math.round(abs)));
+    return { cls: diff > 0 ? 'up' : 'down', text: `${diff > 0 ? '▲ +' : '▼ -'}${amount}${pctTxt}` };
+  }
+  /** 칸의 수치·아래줄을 그린다 (value 가 null 이면 안내만 — 칸 높이도 줄어든다) */
+  function paintStripCell(vSel, sSel, value, unit, sub) {
+    const v = $(vSel), s = $(sSel);
+    if (!v || !s) return;
+    v.innerHTML = value === null ? '<span class="ph">—</span>' : `${fmtThousands(String(Math.round(value)))}${unit ? '<span class="u">원</span>' : ''}`;
+    if (v.parentElement) v.parentElement.classList.toggle('empty', value === null);
+    s.className = 'acc-s ' + sub.cls;
+    s.textContent = sub.text;
+  }
+  async function paintAccStrip(day) {
+    if (!day) return;
+    const acc = day.account || {};
+    const cur = accountTotal(day);
+    const prev = cur === null ? null : await prevAccountRecord(day.date);
+    // 1) 코스피 — 지수는 ‘지수’ 그대로, 등락률까지 (상승 빨강 · 하락 파랑)
+    const kp = acc.index && acc.index.kospi;
+    if (kp && Number(kp.value)) {
+      const diff = Number(kp.diff) || 0, pct = Number(kp.pct) || 0;
+      const v = $('#stripKospi'), s = $('#stripKospiS');
+      v.textContent = fmtNum(kp.value, 2);
+      if (v.parentElement) v.parentElement.classList.remove('empty');
+      s.className = 'acc-s ' + (diff > 0 ? 'up' : (diff < 0 ? 'down' : 'flat'));
+      s.textContent = `${diff > 0 ? '▲ +' : (diff < 0 ? '▼ -' : '')}${fmtNum(Math.abs(diff), 2)}` +
+        ` (${pct > 0 ? '+' : (pct < 0 ? '-' : '')}${fmtNum(Math.abs(pct), 2)}%)`;
+    } else {
+      paintStripCell('#stripKospi', '#stripKospiS', null, false, { cls: 'flat', text: '지수 없음' });
+    }
+    // 2) 두 계좌 — 전날 기록의 같은 칸과 견줘 전일 대비·수익률
+    const prevAcc = (prev && prev.account) || null;
+    const pv = amountNum(acc.pension), iv = amountNum(acc.isa);
+    const pp = prevAcc ? amountNum(prevAcc.pension) : null;
+    const pi = prevAcc ? amountNum(prevAcc.isa) : null;
+    // 한 칸만 ‘781만’처럼 줄이면 나란한 두 칸이 달라 보인다 — 둘 다 같은 방식으로
+    const dp = (pv !== null && pp !== null) ? Math.abs(pv - pp) : 0;
+    const di = (iv !== null && pi !== null) ? Math.abs(iv - pi) : 0;
+    const compact = Math.max(dp, di) >= 1000000;
+    paintStripCell('#stripPension', '#stripPensionS', pv, true,
+      accSubOf(pv, pp, null, { compact }));
+    paintStripCell('#stripIsa', '#stripIsaS', iv, true,
+      accSubOf(iv, pi, null, { compact }));
+    fitAccStrip();
   }
   async function renderAccDelta(day) {
     const el = $('#accDelta');
@@ -3050,6 +3147,7 @@
     paintAccAuto(day);
     paintSumHint(day);
     renderIndex(acc);
+    await paintAccStrip(day);
     await renderAccDelta(day);
     $('#accHint').textContent = mode === 'always'
       ? '항상 표시 중 · 설정에서 “개장일만”으로 바꿀 수 있어요'
@@ -3129,6 +3227,7 @@
     await putDay(day);
     if (state.dayData === day) {
       renderIndex(acc);
+      await paintAccStrip(day);
       if (note) note.textContent = `${dateKey} 마감 지수를 넣었습니다`;
     }
     return { ok: true, dateKey, at: idx.at };
@@ -3192,6 +3291,7 @@
           await putDay(day);
           if (state.dayData === day) {
             renderIndex(acc);
+            await paintAccStrip(day);
             note.textContent = `${dateKey} 마감 지수를 넣었습니다 · 휴장일은 직전 거래일이 아니라 그 날짜만 봅니다`;
           }
           done = { ok: true, dateKey };
@@ -3241,6 +3341,7 @@
     await putDay(day);
     $('#idxEdit').classList.add('hidden');
     renderIndex(day.account);
+    await paintAccStrip(day);
     toast('지수를 저장했습니다');
   }
 
@@ -4656,21 +4757,22 @@
     if (eok) return `${eok}억`;
     return `${fmtNum(man)}만`;
   }
-  /** 계좌는 한 줄로 — 💰 총 5,695만 · 퇴직 4,830만 · ISA 865만 (+25만) */
+  /** 계좌는 한 줄 3칸 — 💰 총 5,695만 | 퇴직 4,830만 | ISA 865만 (v1.3.10)
+      날짜 칸은 좁아서 전일 대비 숫자까지는 넣지 않고, 총액 글자색으로 오름/내림을 보인다. */
   function accountOneLine(day, prevTotal, cls) {
     const total = accountTotal(day);
     if (total === null) return '';
-    const bits = ['총 ' + compactWon(total)];
     const p = amountNum(day.account.pension);
     const i = amountNum(day.account.isa);
-    if (p !== null) bits.push('퇴직 ' + compactWon(p));
-    if (i !== null) bits.push('ISA ' + compactWon(i));
-    let delta = '';
-    if (prevTotal !== null && prevTotal !== undefined && prevTotal !== total) {
-      const d = total - prevTotal;
-      delta = ` (${d > 0 ? '+' : '-'}${compactWon(d)})`;
-    }
-    return `<div class="${cls || 'yw-acc-line'}">💰 ${bits.join(' · ')}${delta}</div>`;
+    const went = (prevTotal === null || prevTotal === undefined) ? 'flat'
+      : (total > prevTotal ? 'up' : (total < prevTotal ? 'down' : 'flat'));
+    // 두 계좌가 모두 비어 있는 옛 기록은 총액 한 칸으로 넓게
+    const one = p === null && i === null;
+    const cells = `<span class="acc3-c tot ${went}">💰 총 ${compactWon(total)}</span>` +
+      (one ? '' :
+        `<span class="acc3-c${p === null ? ' empty' : ''}">퇴직 ${p === null ? '—' : compactWon(p)}</span>` +
+        `<span class="acc3-c${i === null ? ' empty' : ''}">ISA ${i === null ? '—' : compactWon(i)}</span>`);
+    return `<div class="${cls || 'yw-acc-line'} acc3${one ? ' one' : ''}">${cells}</div>`;
   }
   /** 날짜칸 안쪽 — 입력한 것만, 짧게. (전날 대비를 위해 prevTotal 을 받는다)
       opts.prefix 로 클래스 앞머리를 바꿔 PDF(yw-)와 앱 안 다이어리(wd-)에 같이 쓴다. */
@@ -5922,6 +6024,17 @@
       const el = $('#lightbox');
       if (el && !el.classList.contains('hidden')) { lbMeasure(); lbReset(); }
     });
+    // 계좌 한 줄 3칸 — 폭이 바뀌면 글자 크기를 다시 맞춘다 (v1.3.10)
+    const stripEl = $('#accStrip');
+    if (stripEl && window.ResizeObserver) {
+      let lastW = 0;
+      new ResizeObserver(() => {
+        const w = stripEl.clientWidth;
+        if (!w || w === lastW) return;
+        lastW = w;
+        fitAccStrip();
+      }).observe(stripEl);
+    }
     $$('#cropRatios .mini-btn[data-ratio]').forEach(b => b.addEventListener('click', () => cropSetRatio(b.dataset.ratio)));
     $('#cropReset').addEventListener('click', () => cropResetBox());
     $('#cropApply').addEventListener('click', () => { applyCrop(); });

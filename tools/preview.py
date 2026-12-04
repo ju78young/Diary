@@ -634,7 +634,10 @@ def main():
                 ok("퇴직연금·ISA 입력칸", page.input_value("#accPension") == "48,500,000" and page.input_value("#accIsa") == "8,750,000",
                    page.input_value("#accPension") + " / " + page.input_value("#accIsa"))
                 idx_text = (page.text_content("#idxTable") or "").replace("\n", " ")
-                ok("지수 현황표(코스피·코스닥)", "4,915.68" in idx_text and "708.99" in idx_text and "204.47" in idx_text, idx_text[:140])
+                strip_text = (page.text_content("#accStrip") or "").replace("\n", " ")
+                # v1.3.10 — 코스피는 한 줄 3칸 첫 칸, 코스닥은 그 아래 표
+                ok("지수 현황(코스피 3칸 · 코스닥 표)", "4,915.68" in strip_text and "204.47" in strip_text
+                   and "708.99" in idx_text, strip_text[:80] + " | " + idx_text[:80])
                 delta = page.text_content("#accDelta") or ""
                 ok("전날 대비 자동 계산", "▲ +550,000원" in delta, delta)
                 ok("상승은 빨강 클래스", "up" in (page.get_attribute("#accDelta", "class") or ""), page.get_attribute("#accDelta", "class"))
@@ -643,6 +646,38 @@ def main():
                 ok("금액 콤마 자동 포맷", page.input_value("#accPension") == "50,000,000", page.input_value("#accPension"))
                 delta2 = page.text_content("#accDelta") or ""
                 ok("수정 후 재계산", "▲ +2,050,000원" in delta2, delta2)
+
+                # 6-1f) v1.3.10 — 계좌 한 줄 3칸 (코스피 | 🏦 퇴직연금 | 💼 ISA)
+                strip = page.evaluate("""() => {
+                    const s = document.querySelector('#accStrip');
+                    const cells = Array.from(s.querySelectorAll('.acc-cell')).map(c => {
+                      const v = c.querySelector('.acc-v'), b = c.querySelector('.acc-s');
+                      const cs = getComputedStyle(v);
+                      return { k: c.querySelector('.acc-k').textContent, v: v.textContent, s: b.textContent,
+                               sCls: b.className, dark: c.classList.contains('dark'),
+                               vOver: v.scrollWidth - v.clientWidth, sOver: b.scrollWidth - b.clientWidth,
+                               vFs: parseFloat(cs.fontSize), h: Math.round(c.getBoundingClientRect().height) };
+                    });
+                    const r = s.getBoundingClientRect();
+                    return { cells, w: Math.round(r.width), h: Math.round(r.height) };
+                  }""")
+                sc = strip["cells"]
+                ok("계좌 3칸이 한 줄 (코스피·퇴직연금·ISA)",
+                   len(sc) == 3 and sc[0]["k"] == "코스피" and "퇴직연금" in sc[1]["k"] and "ISA" in sc[2]["k"],
+                   " / ".join(c["k"] for c in sc))
+                ok("3칸 수치 — 코스피 지수 · 퇴직연금 · ISA",
+                   sc[0]["v"] == "4,915.68" and sc[1]["v"] == "50,000,000원" and sc[2]["v"] == "8,750,000원",
+                   " / ".join(c["v"] for c in sc))
+                ok("칸마다 한 줄 — 넘침 없음",
+                   all(c["vOver"] <= 0 and c["sOver"] <= 0 for c in sc)
+                   and len(set(c["h"] for c in sc)) == 1 and strip["h"] < 90,
+                   json.dumps([[c["vOver"], c["sOver"], c["h"]] for c in sc]))
+                ok("아래줄 설명 — 코스피 등락 · 전일 대비 수익률",
+                   "%" in sc[0]["s"] and "%" in sc[1]["s"] and "%" in sc[2]["s"],
+                   " / ".join(c["s"] for c in sc))
+                ok("상승은 빨강(up)", all("up" in c["sCls"] for c in sc), " / ".join(c["sCls"] for c in sc))
+                ok("셋째 칸(ISA)은 짙은 남색 판", sc[2]["dark"] is True and not sc[0]["dark"],
+                   str([c["dark"] for c in sc]))
 
                 # 6-1b) 이전 기록이 없으면 ‘첫 기록’
                 page.click("#settingsBtn")
@@ -670,7 +705,7 @@ def main():
                 page.wait_for_timeout(900)
                 ok("패치 올라온 날 자동 표시", page.is_visible("#accountCard") and page.input_value("#accPension") == "49,000,000",
                    page.input_value("#accPension"))
-                ok("패치 지수 표시", "4,930.50" in (page.text_content("#idxTable") or ""), (page.text_content("#idxTable") or "")[:80])
+                ok("패치 지수 표시", "4,930.50" in (page.text_content("#accStrip") or ""), (page.text_content("#accStrip") or "")[:80])
                 ok("하락은 파랑 + ▼", "▼ -" in (page.text_content("#accDelta") or "") and "down" in (page.get_attribute("#accDelta", "class") or ""),
                    (page.text_content("#accDelta") or ""))
 
@@ -683,8 +718,9 @@ def main():
                   })""")
                 page.evaluate("async (d) => await window.NurungjiTest.goDay(d)", "2026-11-25")
                 page.wait_for_timeout(700)
-                ok("패치 날짜 불일치 지수는 무시", "아직 불러온 지수가 없습니다" in (page.text_content("#idxTable") or ""),
-                   (page.text_content("#idxTable") or "")[:70])
+                ok("패치 날짜 불일치 지수는 무시", "불러오지 않았습니다" in (page.text_content("#idxTable") or "")
+                   and "지수 없음" in (page.text_content("#accStrip") or ""),
+                   (page.text_content("#idxTable") or "")[:70] + " | " + (page.text_content("#accStrip") or "")[:40])
 
                 # 6-1e) 지수 불러오기: 보고 있는 날짜와 다른 시세는 거부하고 안내만
                 page.evaluate("async (d) => await window.NurungjiTest.goDay(d)", "2026-11-20")
@@ -701,12 +737,13 @@ def main():
                 ok("다른 날짜 지수 입력 거부", r.get("ok") is False, json.dumps(r, ensure_ascii=False))
                 ok("거부 안내(YYYY-MM-DD 기준)", "2026-11-20 기준 마감 지수가 아직 없습니다" in (page.text_content("#idxNote") or ""),
                    (page.text_content("#idxNote") or "")[:90])
-                ok("거부 뒤에도 지수 표 비어 있음", "아직 불러온 지수가 없습니다" in (page.text_content("#idxTable") or ""),
+                ok("거부 뒤에도 지수 표 비어 있음", "불러오지 않았습니다" in (page.text_content("#idxTable") or "")
+                   and "지수 없음" in (page.text_content("#accStrip") or ""),
                    (page.text_content("#idxTable") or "")[:60])
                 payload_ok = json.loads(json.dumps(payload_wrong).replace("2026-11-27T15:30", "2026-11-20T15:30"))
                 r = page.evaluate("async (p) => await window.NurungjiTest.applyIndexToDay('2026-11-20', p)", payload_ok)
-                ok("같은 날짜 지수는 입력", r.get("ok") is True and "4,915.68" in (page.text_content("#idxTable") or ""),
-                   json.dumps(r, ensure_ascii=False) + " | " + (page.text_content("#idxTable") or "")[:60])
+                ok("같은 날짜 지수는 입력", r.get("ok") is True and "4,915.68" in (page.text_content("#accStrip") or ""),
+                   json.dumps(r, ensure_ascii=False) + " | " + (page.text_content("#accStrip") or "")[:60])
                 # 이어지는 점검은 다시 11-29 화면에서 한다
                 page.evaluate("async (d) => await window.NurungjiTest.goDay(d)", "2026-11-29")
                 page.wait_for_timeout(700)
@@ -719,8 +756,8 @@ def main():
                 page.fill("#idxKospiDiff", "9.60")
                 page.click("#idxSave")
                 page.wait_for_timeout(700)
-                ok("수동 지수 저장", "4,940.10" in (page.text_content("#idxTable") or "") and page.is_hidden("#idxEdit"),
-                   (page.text_content("#idxTable") or "")[:80])
+                ok("수동 지수 저장", "4,940.10" in (page.text_content("#accStrip") or "") and page.is_hidden("#idxEdit"),
+                   (page.text_content("#accStrip") or "")[:80])
                 week_list()
                 page.click('.day-card[data-date="2026-11-27"]')
                 page.wait_for_timeout(700)
@@ -1614,6 +1651,17 @@ def main():
                 ok("날짜 칸 마지막 줄이 💰 자금현황", "wd-acc-line" in (tail["dayLast"] or ""), tail["dayLast"])
                 acc_line = page.text_content('#wdPage .wd-day[data-date="2026-11-27"] .wd-acc-line') or ""
                 ok("칸 안 💰 총·퇴직·ISA 한 줄", "총" in acc_line and "퇴직" in acc_line and "ISA" in acc_line, acc_line)
+                acc3 = page.evaluate("""() => {
+                    const el = document.querySelector('#wdPage .wd-day[data-date="2026-11-27"] .wd-acc-line');
+                    const r = el.getBoundingClientRect();
+                    return { disp: getComputedStyle(el).display, n: el.children.length, h: Math.round(r.height),
+                             lh: parseFloat(getComputedStyle(el).lineHeight),
+                             over: Array.from(el.children).map(k => k.scrollWidth - k.clientWidth),
+                             cells: Array.from(el.children).map(k => k.textContent) };
+                  }""")
+                ok("주간 칸 자금현황도 3칸 한 줄 (v1.3.10)",
+                   acc3["disp"] == "grid" and acc3["n"] == 3 and acc3["h"] <= acc3["lh"] * 1.6
+                   and max(acc3["over"]) <= 0, json.dumps(acc3, ensure_ascii=False))
                 ok("다이어리 아래 다른 섹션 없음", page.is_hidden("#weekFoot"))
 
                 # 12-1b) v1.1.7 — 세로 화면도 가로 종이 폭(900px)으로 그리고 좌우로 밀어 본다

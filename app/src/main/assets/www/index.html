@@ -236,10 +236,29 @@
             <span class="card-hint" id="accountState">장 열리는 날</span>
           </div>
 
-          <!-- 종합주가지수 -->
+          <!-- 한 줄 3칸 요약 — 코스피 | 🏦 퇴직연금 | 💼 ISA (v1.3.10) -->
+          <div class="acc-strip" id="accStrip" aria-label="코스피 · 퇴직연금 · ISA 한 줄 요약">
+            <div class="acc-cell">
+              <div class="acc-k">코스피</div>
+              <div class="acc-v" id="stripKospi">—</div>
+              <div class="acc-s" id="stripKospiS">지수 없음</div>
+            </div>
+            <div class="acc-cell">
+              <div class="acc-k">🏦 퇴직연금</div>
+              <div class="acc-v" id="stripPension">—</div>
+              <div class="acc-s" id="stripPensionS">금액을 적으면 표시</div>
+            </div>
+            <div class="acc-cell dark">
+              <div class="acc-k">💼 ISA</div>
+              <div class="acc-v" id="stripIsa">—</div>
+              <div class="acc-s" id="stripIsaS">금액을 적으면 표시</div>
+            </div>
+          </div>
+
+          <!-- 코스닥 지수 (코스피는 위 칸에) -->
           <div class="idx-block">
             <div class="idx-head">
-              <span class="idx-title">📈 종합주가지수</span>
+              <span class="idx-title">📈 코스닥 지수</span>
               <span class="idx-btns">
                 <button class="mini-btn" id="idxFetch">지수 불러오기</button>
                 <button class="mini-btn" id="idxManual">직접 입력</button>
