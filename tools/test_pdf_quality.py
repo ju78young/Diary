@@ -326,13 +326,14 @@ def main():
                f'pb {after.get("pb")}')
             ok("작은 사진은 그대로", longside(after.get("pc")) == 800 or "pc" not in after,
                f'pc {after.get("pc")}')
-            # 숨은 주간 화면 사진까지 올리지 않는다 (메모리)
+            # 주간 종이 사진은 v1.3.12 부터 화면에서도 선명한 사본을 쓴다 (240px 썸네일이 아니다).
+            # 인쇄용 승격(upgradeScreenPhotosForPdf)과는 별개로 주간 장은 늘 원본/2000px 이다.
             week_img = page.evaluate("""() => {
               const im = document.querySelector('#wdPage .wd-ph img');
               return im ? im.naturalWidth : 0;
             }""")
-            ok("숨은 주간 화면 사진은 그대로(썸네일) — 지금 보는 화면만 올림", week_img in (0, 240),
-               f'주간 사진 폭 {week_img}px')
+            ok("숨은 주간 화면 사진도 선명한 사본 — 썸네일 240px 아님 (v1.3.12)",
+               week_img == 0 or week_img > 240, f'주간 사진 폭 {week_img}px')
             # 인쇄할 때 숨은 월 메모 화면이 같이 찍히지 않는다
             page.emulate_media(media="print")
             disp = page.evaluate("""() => ({

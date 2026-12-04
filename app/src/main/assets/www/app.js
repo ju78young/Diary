@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.3.11';
-    } catch (e) { return '1.3.11'; }
+      return v || '1.3.12';
+    } catch (e) { return '1.3.12'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -740,12 +740,67 @@
   }
   const urlCache = new Map();
   function revokeAll() { urlCache.forEach(u => URL.revokeObjectURL(u)); urlCache.clear(); }
-  async function photoUrl(id, thumb) {
-    const key = id + (thumb ? ':t' : '');
+
+  /* 주간 종이·큰 그림에 쓰는 ‘선명한’ 사본 (v1.3.12)
+     v1.3.9 까지 주간 화면은 목록용 썸네일(긴 변 240px)을 그대로 그렸다. 날짜 칸 폭이 200px 을
+     넘고 확대하면 더 커지므로 240px 을 늘려 그리면 문서 사진의 글자가 뭉개졌다(사용자 제보).
+     이제 원본을 그대로 쓴다. 원본이 아주 큰 사진(긴 변 2400px 초과 — 폰 카메라 12MP 급)만
+     2000px 로 한 번 줄인 사본을 만들어 두고 그 사본을 쓴다. 종이 위에서는 2000px 이면
+     가장 크게(300%) 확대해도 원본 픽셀이 남고, 그 주 사진을 한꺼번에 펼쳐도 폰 메모리가 버틴다. */
+  const SCREEN_PHOTO_KEEP = 2400;      // 원본이 이 이하면 다시 담지 않고 원본 그대로 쓴다
+  const SCREEN_PHOTO_MAX = 2000;       // 이보다 긴 원본만 이 크기로 줄인 사본을 만든다
+  const screenPhotoCache = new Map();  // id → { src, blob } — 같은 원본이면 다시 만들지 않는다
+  const screenPhotoJobs = new Map();   // id → Promise (만드는 중 — 같은 사진을 두 번 만들지 않는다)
+  async function screenPhotoBlob(rec) {
+    if (!rec) return null;
+    const src = rec.blob || rec.thumb;
+    if (!src) return null;
+    const long = Math.max(Number(rec.w) || 0, Number(rec.h) || 0);
+    if (long && long <= SCREEN_PHOTO_KEEP) return src;        // 원본이 이미 충분히 선명하다
+    const hit = screenPhotoCache.get(rec.id);
+    if (hit && hit.src === src && hit.blob) return hit.blob;
+    if (rec.screen) {                                          // 지난번에 만들어 둔 사본
+      screenPhotoCache.set(rec.id, { src, blob: rec.screen });
+      return rec.screen;
+    }
+    if (screenPhotoJobs.has(rec.id)) return screenPhotoJobs.get(rec.id);
+    const job = (async () => {
+      let out = null;
+      try {
+        const { img, url } = await loadImage(src);
+        const nw = img.naturalWidth || rec.w || 0, nh = img.naturalHeight || rec.h || 0;
+        if (nw && nh && Math.max(nw, nh) > SCREEN_PHOTO_MAX) {
+          const c = document.createElement('canvas');
+          drawTo(c, img, SCREEN_PHOTO_MAX);
+          out = await canvasBlob(c, PHOTO_QUALITY);
+          c.width = 0; c.height = 0;
+        }
+        try { img.src = ''; } catch (e) { /* 무시 */ }
+        URL.revokeObjectURL(url);
+      } catch (e) { out = null; }
+      if (!out) out = rec.thumb || src;                        // 못 줄였으면 지금 있는 것으로
+      screenPhotoCache.set(rec.id, { src, blob: out });
+      if (out !== src) {
+        // 다음에 열 때 다시 만들지 않게 사본을 사진 기록에 함께 담아 둔다 (원본이 그대로일 때만)
+        getPhoto(rec.id).then(fresh => {
+          if (fresh && fresh.blob === rec.blob) { fresh.screen = out; return putPhoto(fresh); }
+        }).catch(() => { /* 저장 실패해도 화면은 선명하다 */ });
+      }
+      return out;
+    })().finally(() => { screenPhotoJobs.delete(rec.id); });
+    screenPhotoJobs.set(rec.id, job);
+    return job;
+  }
+  /** 사진 주소 — true(또는 'thumb') 목록용 240px · 'screen' 종이·큰 그림용 선명한 사본 · 그 밖엔 원본 */
+  async function photoUrl(id, kind) {
+    const thumb = kind === true || kind === 'thumb';
+    const screen = kind === 'screen';
+    const key = id + (thumb ? ':t' : (screen ? ':s' : ''));
     if (urlCache.has(key)) return urlCache.get(key);
     const rec = await getPhoto(id);
     if (!rec) return '';
-    const b = thumb ? (rec.thumb || rec.blob) : rec.blob;
+    const b = thumb ? (rec.thumb || rec.blob) : (screen ? await screenPhotoBlob(rec) : rec.blob);
+    if (!b) return '';
     const u = URL.createObjectURL(b);
     urlCache.set(key, u);
     return u;
@@ -944,6 +999,8 @@
     rec.w = cw;
     rec.h = ch;
     rec.ts = Date.now();
+    delete rec.screen;                       // 원본이 바뀌었으니 예전 선명한 사본은 버린다 (v1.3.12)
+    screenPhotoCache.delete(c.pid);
     await putPhoto(rec);
     await syncPhotoDims(c.pid, cw, ch);
     closeCropModal();
@@ -1253,6 +1310,7 @@
       const day = days[ds] || emptyDay(ds);
       const wd = d.getDay();
       // 사진은 날짜 칸 본문(계좌 줄 위)에 백분율 좌표로 놓는다 — PDF와 같은 좌표계
+      // 처음엔 썸네일로 곧바로 그리고, 원본(또는 2000px 사본)이 준비되는 대로 갈아 끼운다 (v1.3.12)
       const photos = await photoLayerHtml(day, 'wd', id => photoUrl(id, true));
       // 말일 칸에는 그 달 ⚡ 전기차 충전 합계를 머리줄에 함께 보여 준다
       const evSum = isMonthEnd(ds) ? await evMonthSum(d.getFullYear(), d.getMonth() + 1) : null;
@@ -1314,6 +1372,8 @@
     applyWeekZoom();                       // 칸 폭을 먼저 확정한 뒤에 사진을 앉힌다
     syncPhotoHeights(host);
     watchPhotoLayers(host);
+    // 칸에 앉힌 사진을 원본 화질로 올린다 — 준비되는 대로 같은 자리에서 갈아 끼운다 (v1.3.12)
+    upgradeWeekPhotoQuality(host).catch(() => { /* 썸네일로 남아도 화면은 된다 */ });
     $$('#wdPage .wd-tab').forEach(b => b.addEventListener('click', () => { goDiaryMonth(b.dataset.m); }));
     paintPhotoMode();
     updateHeader();
@@ -1583,7 +1643,9 @@
       const ar = photoAr(p).toFixed(3);
       const L = photoLayoutOf(p);
       const common = `data-date="${day.date}" data-pid="${p.id}" data-ar="${ar}"`;
-      const img = `<img src="${u}" alt="" draggable="false">`;
+      // 앱 화면(주간 종이)은 화면 밖 사진을 미루어 받고, 원본으로 갈아 끼울 때 쓸 사진 id 를 남긴다
+      const extra = prefix === 'wd' ? ` data-pid="${p.id}" loading="lazy" decoding="async"` : '';
+      const img = `<img src="${u}" alt="" draggable="false"${extra}>`;
       const handle = `<i class="${prefix}-ph-handle" aria-hidden="true"></i>`;
       if (L) {
         // 자리는 data 속성에 담아 두고, 칸에 붙은 뒤 paintFreePhoto 가 실제 크기로 앉힌다
@@ -1669,6 +1731,31 @@
       });
     });
   }
+  /** 주간 종이의 사진을 선명한 사본으로 갈아 끼운다 (v1.3.12)
+      그릴 때는 목록용 썸네일로 빠르게 칸을 채우고, 원본(긴 변 2400 초과면 2000px 사본)이
+      준비되는 대로 같은 자리의 그림만 바꾼다 — 칸·사진 크기는 백분율이라 화면이 흔들리지 않는다. */
+  async function upgradeWeekPhotoQuality(host) {
+    if (!host) return;
+    const imgs = Array.from(host.querySelectorAll('img[data-pid]'));
+    if (!imgs.length) { host.dataset.pq = 'screen'; return; }
+    host.dataset.pq = 'busy';
+    // 폰이 한꺼번에 큰 사진을 여러 장 디코드하지 않게 세 장씩 차례로 (v1.3.12)
+    const queue = imgs.slice();
+    const worker = async () => {
+      while (queue.length) {
+        const img = queue.shift();
+        try {
+          const u = await photoUrl(img.dataset.pid, 'screen');
+          if (!u || !img.isConnected) continue;
+          if (img.getAttribute('src') !== u) img.src = u;
+          img.dataset.q = 'screen';
+        } catch (e) { /* 그 사진은 썸네일 그대로 둔다 */ }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    if (host.isConnected) host.dataset.pq = 'screen';
+  }
+
   /** 사진을 칸 안에 다시 앉힌다 — 그리기 직후·회전·확대·글꼴 로딩 뒤에 부른다 */
   function syncPhotoHeights(root) {
     if (!root || !root.querySelectorAll) return;
@@ -2124,13 +2211,41 @@
     paintWeekHint();
   }
 
+  /** 주간 종이 배율을 바꾸되, 초점(화면 좌표) 아래의 종이 지점이 그 자리에 머물게 스크롤을 보정한다.
+      v1.3.12 — 예전에는 배율만 바꾸어 종이 왼쪽 위를 기준으로 커졌다. 그래서 두 손가락으로
+      벌리면 내가 짚은 곳이 아니라 사이드(왼쪽)에서 커지며 화면이 옆으로 밀려 들어왔다(사용자 제보).
+      이제 종이 위의 ‘손가락 아래 그 지점’이 그대로 손가락 아래에 남도록 스크롤을 함께 옮긴다.
+      초점을 주지 않으면(＋/－ 버튼) 지금 보이는 화면의 가운데를 기준으로 한다. */
+  function zoomWeekTo(z, focalClient) {
+    const page = $('#wdPage');
+    const scroll = $('#wdScroll');
+    const zNext = clampNum(z, 1, 3);
+    if (!page || !scroll) { state.weekZoom = zNext; applyWeekZoom(); return; }
+    const r0 = page.getBoundingClientRect();
+    let focal = focalClient;
+    if (!focal) {
+      const sr = scroll.getBoundingClientRect();
+      focal = { x: sr.left + sr.width / 2, y: sr.top + sr.height / 2 };
+    }
+    const fx = focal.x - r0.left, fy = focal.y - r0.top;   // 초점 아래 종이 위 자리(지금 화면 px)
+    const sl0 = scroll.scrollLeft, st0 = scroll.scrollTop;
+    state.weekZoom = zNext;
+    applyWeekZoom();
+    const r1 = page.getBoundingClientRect();
+    if (!(r0.width > 0) || !(r0.height > 0)) return;
+    const kx = r1.width / r0.width, ky = r1.height / r0.height;   // 배율이 바뀐 만큼
+    // 같은 종이 지점이 초점 아래 그대로 오도록 스크롤을 옮긴다 (종이 왼쪽·위 여백은 그대로).
+    // 배율 변경 전 좌표 = 스크롤 + fx 이므로, 바뀐 뒤에는 그 값에 kx 를 곱한 자리에서 fx 를 뺀다.
+    scroll.scrollLeft = Math.max(0, sl0 + fx * (kx - 1));
+    scroll.scrollTop = Math.max(0, st0 + fy * (ky - 1));
+  }
+
   function stepWeekZoom(dir) {
     const zs = WEEK_ZOOMS;
     let idx = zs.findIndex(z => z >= (state.weekZoom || 1) - 0.01);
     if (idx < 0) idx = 0;
     const next = Math.max(0, Math.min(zs.length - 1, idx + dir));
-    state.weekZoom = zs[next];
-    applyWeekZoom();
+    zoomWeekTo(zs[next], null);          // 지금 보이는 화면 가운데를 기준으로 (v1.3.12)
   }
 
   /** 화면을 돌리거나 창 크기가 바뀌면 종이 폭·메모 글자 크기를 다시 맞춘다.
@@ -2172,27 +2287,53 @@
       else if (mq.addListener) mq.addListener(scheduleRelayout);
     } catch (e) { /* 무시 */ }
   }
-  /** 두 손가락으로 벌려 확대 (모바일) */
+  /** 두 손가락으로 벌려 확대 (모바일) — 손가락 사이 중간점이 제자리에 머물게 (v1.3.12)
+      · 배율은 두 손가락 사이 거리 비율로 바꾸고, 그 순간의 중간점 아래 종이 지점을 고정한다
+      · 두 손가락이 함께 움직이면(핀치 중 팬) 종이가 손가락을 따라 움직인다
+      · 확대 끝에서 배율을 1~3 사이로 자르고, 손을 땐 뒤 흔들림 없이 두 자리로 반올림한다 */
   function bindWeekPinch() {
     const el = $('#wdScroll');
     if (!el || el.dataset.pinch === '1') return;
     el.dataset.pinch = '1';
-    let base = 1, dist0 = 0, active = false;
+    let active = false, base = 1, dist0 = 0, lastMid = null, moved = false;
     const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const midOf = t => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
     el.addEventListener('touchstart', e => {
-      if (e.touches.length === 2) { active = true; dist0 = dist(e.touches); base = state.weekZoom || 1; }
+      if (e.touches.length === 2) {
+        active = true; moved = false;
+        dist0 = dist(e.touches); base = state.weekZoom || 1;
+        lastMid = midOf(e.touches);
+      }
     }, { passive: true });
     el.addEventListener('touchmove', e => {
       if (!active || e.touches.length !== 2 || !dist0) return;
       e.preventDefault();
-      state.weekZoom = Math.max(1, Math.min(3, base * dist(e.touches) / dist0));
-      applyWeekZoom();
+      const m = midOf(e.touches);
+      // 1) 두 손가락이 함께 움직인 만큼 종이도 따라 옮긴다 (확대 중 팬)
+      const dx = m.x - lastMid.x, dy = m.y - lastMid.y;
+      if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) {
+        const maxX = Math.max(0, el.scrollWidth - el.clientWidth);
+        const maxY = Math.max(0, el.scrollHeight - el.clientHeight);
+        el.scrollLeft = clampNum(el.scrollLeft - dx, 0, maxX);
+        el.scrollTop = clampNum(el.scrollTop - dy, 0, maxY);
+        lastMid = m;
+        moved = true;
+      }
+      // 2) 손가락 중간점 아래의 종이 지점을 고정한 채 배율을 바꾼다
+      const z = clampNum(base * dist(e.touches) / dist0, 1, 3);
+      if (Math.abs(z - (state.weekZoom || 1)) > 0.002) {
+        zoomWeekTo(z, m);
+        moved = true;
+      }
     }, { passive: false });
-    el.addEventListener('touchend', () => {
+    el.addEventListener('touchend', e => {
       if (!active) return;
-      active = false; dist0 = 0;
-      state.weekZoom = Math.round((state.weekZoom || 1) * 100) / 100;
-      applyWeekZoom();
+      if (e.touches && e.touches.length >= 2) return;    // 한 손가락을 떼고 다시 짚은 경우
+      active = false; dist0 = 0; lastMid = null;
+      if (!moved) return;
+      const z = Math.round((state.weekZoom || 1) * 100) / 100;
+      if (Math.abs(z - (state.weekZoom || 1)) > 0.0001) { state.weekZoom = z; applyWeekZoom(); }
+      moved = false;
     });
   }
   /** 주간 보기 방식(다이어리/목록) 단추 상태 */
@@ -4547,8 +4688,9 @@
       try {
         if (!item.img || !item.img.isConnected) continue;      // 화면이 다시 그려졌으면 그만
         // 예전 주소는 그 사이 화면이 다시 그려질 때 revoke 됐을 수 있다 — 그때는 새로 받아 온다
+        // (v1.3.12 — 인쇄 뒤에는 주간 종이와 같이 선명한 사본으로 돌린다. 썸네일로 되돌리지 않는다)
         if (item.pid) {
-          photoUrl(item.pid, true).then(u => { if (u && item.img.isConnected) item.img.src = u; })
+          photoUrl(item.pid, item.kind || 'screen').then(u => { if (u && item.img.isConnected) item.img.src = u; })
             .catch(() => { try { item.img.src = item.prevSrc; } catch (e) { /* 무시 */ } });
         } else {
           item.img.src = item.prevSrc;
@@ -4589,7 +4731,8 @@
       if (!blob) return;
       const u = URL.createObjectURL(blob);
       screenPdfUrls.push(u);
-      screenPdfRestore.push({ img, prevSrc: img.src, pid });
+      screenPdfRestore.push({ img, prevSrc: img.src, pid,
+        kind: (img.closest && img.closest('#wdPage')) ? 'screen' : 'thumb' });
       img.src = u;
       if (typeof img.decode === 'function') {
         try { await img.decode(); } catch (e) { /* 무시 */ }
@@ -6753,6 +6896,28 @@
     setPhotoMode,
     setMemoPhotoMode,
     syncPhotoHeights,
+    // 미리보기·점검용: 주간 종이 사진 화질·핀치 확대 초점 (v1.3.12)
+    photoUrl: async (pid, kind) => await photoUrl(pid, kind),
+    screenPhoto: async pid => {
+      const rec = await getPhoto(pid);
+      const b = await screenPhotoBlob(rec);
+      return b ? { size: b.size, type: b.type || '', src: rec.blob ? 'blob' : 'thumb' } : null;
+    },
+    weekPhotoDebug: () => ({
+      state: ($('#wdPage') || {}).dataset ? $('#wdPage').dataset.pq || '' : '',
+      imgs: Array.from($$('#wdPage img[data-pid]')).map(im => ({
+        pid: im.dataset.pid, q: im.dataset.q || 'thumb',
+        nw: im.naturalWidth, nh: im.naturalHeight,
+        w: Math.round(im.getBoundingClientRect().width * 10) / 10,
+        h: Math.round(im.getBoundingClientRect().height * 10) / 10
+      }))
+    }),
+    weekZoomTo: (z, x, y) => {
+      const focal = (typeof x === 'number' && typeof y === 'number') ? { x, y } : null;
+      zoomWeekTo(z, focal);
+      return { zoom: state.weekZoom, scrollLeft: $('#wdScroll') ? $('#wdScroll').scrollLeft : 0,
+               scrollTop: $('#wdScroll') ? $('#wdScroll').scrollTop : 0 };
+    },
     memoSelect: id => selectMemoItem(id || null),
     // 미리보기·점검용: 크게 보기(라이트박스) 상태 — 열림·배율·사진 원본 크기 (v1.3.3)
     lightboxDebug: () => ({

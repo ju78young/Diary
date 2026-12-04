@@ -13,7 +13,7 @@
            지운 날짜는 '지움 표시'를 남겨 양쪽에서 함께 지운다.
    ============================================================ */
 (function () {
-  const VERSION = '1.3.11';
+  const VERSION = '1.3.12';
   const IS_PC = !window.NurungjiBridge;
   const KEY = 'nurungji.sync.v1';
   const SYNC_NAME = 'nurungji_diary_sync.json';
