@@ -112,9 +112,10 @@ SEED = r"""async (opt) => {
     evCharge: '', updatedAt: Date.now() }, s || {});
   // 사용자가 찍은 사진 — 칸 오른쪽에 크게 놓아 글자가 읽히는지 보기 좋게
   const pid = 'doc-17240';
-  const rec = { id: pid, day: '2026-12-04', cat: 'day', blob, thumb, w: opt.w, h: opt.h, ts: Date.now() };
+  const date = opt.date || '2026-12-04';
+  const rec = { id: pid, day: date, cat: 'day', blob, thumb, w: opt.w, h: opt.h, ts: Date.now() };
   const rows = [
-    mk('2026-12-04', {
+    mk(date, {
       shift: 'morning', weather: 'cloud',
       memo: '성과급 퇴직연금 적립 의사확인서 제출.',
       schedules: [
@@ -122,7 +123,8 @@ SEED = r"""async (opt) => {
         { id: 's2', time: '14:00', title: '퇴직연금 서류 제출', done: true }
       ],
       meals: { lunch: '김치찌개', dinner: '집밥', breakfast: '', snack: '' },
-      photos: [{ id: pid, w: opt.w, h: opt.h, ts: Date.now(), layout: opt.layout }]
+      photos: [{ id: pid, w: opt.w, h: opt.h, ts: Date.now(),
+                 ...(opt.layout ? { layout: opt.layout } : {}) }]
     })
   ];
   await new Promise(r => { const t = db.transaction(['days', 'photos'], 'readwrite');
@@ -155,6 +157,8 @@ def main():
     from playwright.sync_api import sync_playwright
     from PIL import Image
 
+    # --phone: 사용자가 보낸 화면과 같은 조건(360×780 · 3배 · 사진은 기본 자리)으로 찍는다
+    phone = "--phone" in sys.argv
     public = "--public" in sys.argv
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if public:
@@ -180,14 +184,16 @@ def main():
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            ctx = browser.new_context(viewport={"width": 412, "height": 915}, device_scale_factor=2,
-                                      is_mobile=True, has_touch=True)
+            ctx = browser.new_context(
+                viewport={"width": 360, "height": 780} if phone else {"width": 412, "height": 915},
+                device_scale_factor=3 if phone else 2, is_mobile=True, has_touch=True)
             page = ctx.new_page()
             page.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
             page.wait_for_selector("#wdPage .wd-grid", timeout=15000)
             # 칸 폭의 46%를 차지하게 놓는다 (문서가 읽히는 크기)
             page.evaluate(SEED, {"b64": b64, "w": w, "h": h,
-                                 "layout": {"x": 50, "y": 6, "w": 46, "u": "w"}})
+                                 "date": "2026-12-03" if phone else "2026-12-04",
+                                 "layout": None if phone else {"x": 50, "y": 6, "w": 46, "u": "w"}})
             page.reload(wait_until="load")
             page.wait_for_selector("#wdPage .wd-grid", timeout=15000)
             page.wait_for_timeout(400)
@@ -197,7 +203,8 @@ def main():
                 return p && p.dataset.pq === 'screen'; }""", timeout=20000)
             page.wait_for_timeout(600)
 
-            cell = page.locator('#wdPage .wd-day[data-date="2026-12-04"]')
+            day = "2026-12-03" if phone else "2026-12-04"
+            cell = page.locator(f'#wdPage .wd-day[data-date="{day}"]')
             print("사진 크기:", page.evaluate("""() => {
                 const im = document.querySelector('#wdPage img[data-pid="doc-17240"]');
                 const r = im.getBoundingClientRect();
@@ -231,6 +238,25 @@ def main():
             page.wait_for_timeout(700)
             print("배율:", page.evaluate("() => window.NurungjiTest.weekDebug().zoom"),
                   "· scrollLeft:", page.evaluate("() => document.querySelector('#wdScroll').scrollLeft"))
+            if phone:
+                cell.scroll_into_view_if_needed()
+                page.wait_for_timeout(500)
+                page.screenshot(path=str(SHOT / "preview_v1312_phone_149_real.png"))
+                page.locator('#wdPage img[data-pid="doc-17240"]').screenshot(
+                    path=str(SHOT / "preview_v1312_photo_149_only_real.png"))
+                # 같은 화면·같은 149% 에서 예전(썸네일 240px)은 어떻게 보였는지
+                page.evaluate("""async () => {
+                    const im = document.querySelector('#wdPage img[data-pid="doc-17240"]');
+                    im.src = await window.NurungjiTest.photoUrl('doc-17240', 'thumb'); im.dataset.q = 'thumb';
+                }""")
+                page.wait_for_timeout(500)
+                page.screenshot(path=str(SHOT / "preview_v1312_phone_149_before_real.png"))
+                page.locator('#wdPage img[data-pid="doc-17240"]').screenshot(
+                    path=str(SHOT / "preview_v1312_photo_149_before_only_real.png"))
+                page.evaluate("""async () => {
+                    const im = document.querySelector('#wdPage img[data-pid="doc-17240"]');
+                    im.src = await window.NurungjiTest.photoUrl('doc-17240', 'screen'); im.dataset.q = 'screen';
+                }""")
             cell.screenshot(path=str(out_dir / f"preview_v1312_week_photo_149{tag}.png"))
             page.screenshot(path=str(SHOT / f"preview_v1312_week_photo_149_page{tag}.png"))
             # 사진만 크게 — 글자 획을 눈으로 보려고
