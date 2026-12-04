@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.3.10';
-    } catch (e) { return '1.3.10'; }
+      return v || '1.3.11';
+    } catch (e) { return '1.3.11'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1213,14 +1213,15 @@
     no = Math.max(1, Math.min(52, no));
     return { year, no, start: new Date(start.getTime()), end: addDays(start, 6) };
   }
-  /** 날짜마다 ‘그 전에 마지막으로 남긴 계좌 합계’ — 전날 대비 증감을 칸 안에 같이 적는다 */
+  /** 날짜마다 ‘그 전에 마지막으로 남긴 계좌 기록’ — 전일 대비 증감을 칸 안에 같이 적는다
+      (v1.3.11 — 합계만이 아니라 그날의 퇴직연금·ISA 금액도 비교하려고 기록을 그대로 넘긴다) */
   async function prevTotalsFor(dates) {
     const rows = (await getAllDays()).filter(d => accountTotal(d) !== null)
       .sort((a, b) => a.date.localeCompare(b.date));
     const out = {};
     let i = 0, last = null;
     for (const ds of dates) {
-      while (i < rows.length && rows[i].date < ds) { last = accountTotal(rows[i]); i++; }
+      while (i < rows.length && rows[i].date < ds) { last = rows[i]; i++; }
       out[ds] = last;
     }
     return out;
@@ -1304,6 +1305,7 @@
     unwatchPhotoLayers();                // 다시 그리기 전에 예전 칸 관찰을 놓는다
     host.dataset.week = ymd(wk.start);
     host.innerHTML = await weekDiaryHtml(wk.year, wk, days, prevMap);
+    fitAccCards(host);                     // 칸 폭이 정해진 뒤 3칸 카드 글자를 맞춘다 (v1.3.11)
     state.weekDays = days;
     $$('#wdPage .wd-day').forEach(b => b.addEventListener('click', () => {
       if (state.photoMode) return;          // 사진 배치 중에는 일간으로 넘어가지 않는다
@@ -1510,6 +1512,8 @@
     if (label) label.textContent = z <= 1.001 ? (wide ? '맞춤' : '100%') : Math.round(z * 100) + '%';
     const out = $('#wzOut');
     if (out) out.disabled = z <= 1.001;
+    // 종이 배율이 바뀌면(px 반올림) 3칸 카드 글자를 다시 맞춘다 (v1.3.11)
+    if (page && state.view === 'week' && state.diaryPage === 'week') scheduleAccFit(page);
     paintWeekHint();
   }
   /** 지금 화면 폭이 넓은가 — 힌트 문구를 고른다 */
@@ -4642,6 +4646,7 @@
     const prevMap = await prevTotalsFor(dates);
     const page = await buildYearWeekPage(wk.year, wk, days, prevMap, PDF_SCREEN_PHOTO_MAX);
     host.appendChild(page);
+    fitAccCards(page);                    // 칸 폭에 맞춰 3칸 카드 글자를 줄인다 (v1.3.11)
     syncPhotoHeights(page);
     watchPhotoLayers(page);
     const rule = $('#pageRule');
@@ -4757,22 +4762,93 @@
     if (eok) return `${eok}억`;
     return `${fmtNum(man)}만`;
   }
-  /** 계좌는 한 줄 3칸 — 💰 총 5,695만 | 퇴직 4,830만 | ISA 865만 (v1.3.10)
-      날짜 칸은 좁아서 전일 대비 숫자까지는 넣지 않고, 총액 글자색으로 오름/내림을 보인다. */
-  function accountOneLine(day, prevTotal, cls) {
+  /** 계좌는 3칸 카드 — 코스피 | 🏦 퇴직연금 | 💼 ISA (v1.3.11)
+      일간 화면의 카드와 같은 모양(위 큰 수치 · 아래 전일 대비·수익률, 셋째 칸 짙은 남색)을
+      주간 날짜 칸과 주간·한 달·1년 PDF 에도 그린다. 칸이 좁아 글자 크기는 그린 뒤
+      fitAccCards() 가 칸 폭에 맞춰 줄인다. */
+  function accountOneLine(day, prev, cls) {
     const total = accountTotal(day);
     if (total === null) return '';
-    const p = amountNum(day.account.pension);
-    const i = amountNum(day.account.isa);
-    const went = (prevTotal === null || prevTotal === undefined) ? 'flat'
-      : (total > prevTotal ? 'up' : (total < prevTotal ? 'down' : 'flat'));
-    // 두 계좌가 모두 비어 있는 옛 기록은 총액 한 칸으로 넓게
-    const one = p === null && i === null;
-    const cells = `<span class="acc3-c tot ${went}">💰 총 ${compactWon(total)}</span>` +
-      (one ? '' :
-        `<span class="acc3-c${p === null ? ' empty' : ''}">퇴직 ${p === null ? '—' : compactWon(p)}</span>` +
-        `<span class="acc3-c${i === null ? ' empty' : ''}">ISA ${i === null ? '—' : compactWon(i)}</span>`);
-    return `<div class="${cls || 'yw-acc-line'} acc3${one ? ' one' : ''}">${cells}</div>`;
+    const acc = day.account || {};
+    const p = amountNum(acc.pension);
+    const i = amountNum(acc.isa);
+    const prevDay = (prev && typeof prev === 'object') ? prev : null;
+    const prevTotal = prevDay ? accountTotal(prevDay) : prev;
+    const prevAcc = (prevDay && prevDay.account) || null;
+    const kp = acc.index && acc.index.kospi;
+    const hasIdx = !!(kp && Number(kp.value));
+    // 옛 기록 — 두 계좌 칸도 지수도 없이 총액만 있으면 예전처럼 한 칸으로 넓게 (호환)
+    if (p === null && i === null && !hasIdx) {
+      const went = (prevTotal === null || prevTotal === undefined) ? 'flat'
+        : (total > prevTotal ? 'up' : (total < prevTotal ? 'down' : 'flat'));
+      return `<div class="${cls || 'yw-acc-line'} acc3 one">` +
+        `<span class="acc3-c tot ${went}">💰 총 ${compactWon(total)}</span></div>`;
+    }
+    // 코스피 — 지수는 ‘지수’ 그대로, 등락률까지 (상승 빨강 · 하락 파랑)
+    const idxSub = hasIdx
+      ? (() => {
+          const diff = Number(kp.diff) || 0, pct = Number(kp.pct) || 0;
+          return {
+            cls: diff > 0 ? 'up' : (diff < 0 ? 'down' : 'flat'),
+            text: `${diff > 0 ? '▲ +' : (diff < 0 ? '▼ -' : '')}${fmtNum(Math.abs(diff), 2)}` +
+              ` (${pct > 0 ? '+' : (pct < 0 ? '-' : '')}${fmtNum(Math.abs(pct), 2)}%)`
+          };
+        })()
+      : { cls: 'flat', text: '지수 없음' };
+    const pp = prevAcc ? amountNum(prevAcc.pension) : null;
+    const pi = prevAcc ? amountNum(prevAcc.isa) : null;
+    const cell = (k, vTxt, unit, sub, dark, empty) =>
+      `<div class="accq-c${dark ? ' dark' : ''}${empty ? ' empty' : ''}">` +
+      `<div class="accq-k">${k}</div>` +
+      `<div class="accq-v">${vTxt}${(unit && !empty) ? '<span class="u">원</span>' : ''}</div>` +
+      `<div class="accq-s ${sub.cls}">${esc(sub.text)}</div></div>`;
+    return `<div class="${cls || 'yw-acc-line'} accq" aria-label="코스피 · 퇴직연금 · ISA">` +
+      cell('코스피', hasIdx ? fmtNum(kp.value, 2) : '—', false, idxSub, false, !hasIdx) +
+      cell('🏦 퇴직연금', p === null ? '—' : fmtThousands(String(Math.round(p))), true,
+        accSubOf(p, pp, '기록 없음', { compact: true }), false, p === null) +
+      cell('💼 ISA', i === null ? '—' : fmtThousands(String(Math.round(i))), true,
+        accSubOf(i, pi, '기록 없음', { compact: true }), true, i === null) +
+      `</div>`;
+  }
+  /* 좁은 날짜 칸의 3칸 카드 — 세 칸이 같은 글자 크기를 쓰도록 가장 좁게 맞는 크기를 정한다.
+     주간 종이 보기와 PDF(1년·한 달·주간)가 같은 함수를 써서 결과가 1px 안에서 같다. */
+  const ACCQ_V_MAX = 10.8, ACCQ_V_MIN = 5.4;
+  const ACCQ_S_MAX = 6.9, ACCQ_S_MIN = 4.4;
+  /** 두 손가락으로 벌리는 동안 매 프레임 재지 않게 — 손을 떼고 잠시 뒤 한 번만 맞춘다 */
+  let accFitTimer = 0;
+  function scheduleAccFit(root) {
+    if (accFitTimer) clearTimeout(accFitTimer);
+    accFitTimer = setTimeout(() => { accFitTimer = 0; fitAccCards(root); }, 90);
+  }
+  function fitAccCards(root) {
+    const groups = Array.from((root || document).querySelectorAll('.accq'))
+      .filter(g => g.clientWidth > 0);          // 아직 화면에 안 놓인 장은 건너뛴다
+    groups.forEach(g => {
+      const cells = Array.from(g.querySelectorAll('.accq-c'));
+      if (!cells.length) return;
+      const fit = (sel, maxPx, minPx) => {
+        const els = cells.map(c => c.querySelector(sel)).filter(Boolean);
+        if (!els.length) return;
+        const over = () => els.some(el => el.scrollWidth > el.clientWidth);
+        els.forEach(el => { el.style.fontSize = maxPx + 'px'; });
+        let lo = minPx, hi = maxPx;
+        for (let n = 0; n < 12 && hi - lo > 0.1; n++) {
+          const mid = (lo + hi) / 2;
+          els.forEach(el => { el.style.fontSize = mid + 'px'; });
+          if (over()) hi = mid; else lo = mid;
+        }
+        let size = Math.max(minPx, Math.floor(lo * 10) / 10);
+        // 칸 폭은 소수점에서 반올림되므로, 막 끝에 걸린 칸이 1px 넘칠 수 있다 — 넘치지 않을 때까지 조금씩 줄인다
+        for (let guard = 0; guard < 40; guard++) {
+          els.forEach(el => { el.style.fontSize = size + 'px'; });
+          if (!over() || size <= minPx) break;
+          size = Math.max(minPx, +(size - 0.2).toFixed(1));
+        }
+        els.forEach(el => { el.style.fontSize = size + 'px'; });
+      };
+      fit('.accq-v', ACCQ_V_MAX, ACCQ_V_MIN);
+      fit('.accq-s', ACCQ_S_MAX, ACCQ_S_MIN);
+    });
   }
   /** 날짜칸 안쪽 — 입력한 것만, 짧게. (전날 대비를 위해 prevTotal 을 받는다)
       opts.prefix 로 클래스 앞머리를 바꿔 PDF(yw-)와 앱 안 다이어리(wd-)에 같이 쓴다. */
@@ -4914,7 +4990,7 @@
     {
       const keys = Object.keys(days).filter(k => accountTotal(days[k]) !== null).sort();
       let last = null;
-      for (const k of keys) { prevMap[k] = last; last = accountTotal(days[k]); }
+      for (const k of keys) { prevMap[k] = last; last = days[k]; }
     }
     const weeks = weeksOfYear(year);
     const weeksByMonth = {};
@@ -4932,6 +5008,7 @@
       for (const w of (weeksByMonth[m] || [])) {
         const page = await buildYearWeekPage(year, w, days, prevMap, photoMaxSide);
         host.appendChild(page);
+        fitAccCards(page);               // 칸 폭에 맞춰 3칸 카드 글자를 줄인다 (v1.3.11)
         syncPhotoHeights(page);          // 사진을 사진 비율에 맞춰 칸 안에 다시 앉힌다
         watchPhotoLayers(page);
         order.push(`week-${pad(w.no)}`);

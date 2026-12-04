@@ -1650,18 +1650,25 @@ def main():
                 ok("다이어리 맨 아래가 계좌 격자", tail["last"] == "wd-grid", json.dumps(tail, ensure_ascii=False))
                 ok("날짜 칸 마지막 줄이 💰 자금현황", "wd-acc-line" in (tail["dayLast"] or ""), tail["dayLast"])
                 acc_line = page.text_content('#wdPage .wd-day[data-date="2026-11-27"] .wd-acc-line') or ""
-                ok("칸 안 💰 총·퇴직·ISA 한 줄", "총" in acc_line and "퇴직" in acc_line and "ISA" in acc_line, acc_line)
+                ok("칸 안 코스피·퇴직연금·ISA 3칸 카드",
+                   "코스피" in acc_line and "퇴직연금" in acc_line and "ISA" in acc_line, acc_line)
                 acc3 = page.evaluate("""() => {
                     const el = document.querySelector('#wdPage .wd-day[data-date="2026-11-27"] .wd-acc-line');
                     const r = el.getBoundingClientRect();
-                    return { disp: getComputedStyle(el).display, n: el.children.length, h: Math.round(r.height),
-                             lh: parseFloat(getComputedStyle(el).lineHeight),
-                             over: Array.from(el.children).map(k => k.scrollWidth - k.clientWidth),
-                             cells: Array.from(el.children).map(k => k.textContent) };
+                    const cards = Array.from(el.querySelectorAll('.accq-c'));
+                    return { disp: getComputedStyle(el).display, n: cards.length, h: Math.round(r.height),
+                             over: cards.map(c => Math.max(...['.accq-k', '.accq-v', '.accq-s'].map(s => {
+                               const e = c.querySelector(s);
+                               return e ? e.scrollWidth - e.clientWidth : 0; }))),
+                             dark: cards.length === 3 && cards[2].classList.contains('dark'),
+                             vfs: cards.map(c => c.querySelector('.accq-v') ? parseFloat(getComputedStyle(c.querySelector('.accq-v')).fontSize) : 0),
+                             cells: cards.map(k => k.textContent) };
                   }""")
-                ok("주간 칸 자금현황도 3칸 한 줄 (v1.3.10)",
-                   acc3["disp"] == "grid" and acc3["n"] == 3 and acc3["h"] <= acc3["lh"] * 1.6
-                   and max(acc3["over"]) <= 0, json.dumps(acc3, ensure_ascii=False))
+                # v1.3.11 — 주간 칸도 일간과 같은 3칸 박스 카드(이름·큰 수치·전일 대비). 글자 크기는 칸 폭에 맞춰 줄인다
+                ok("주간 칸 자금현황도 3칸 카드 (v1.3.11)",
+                   acc3["disp"] == "grid" and acc3["n"] == 3 and 20 <= acc3["h"] <= 60
+                   and len(set(acc3["vfs"])) == 1 and acc3["dark"] and max(acc3["over"]) <= 0,
+                   json.dumps(acc3, ensure_ascii=False))
                 ok("다이어리 아래 다른 섹션 없음", page.is_hidden("#weekFoot"))
 
                 # 12-1b) v1.1.7 — 세로 화면도 가로 종이 폭(900px)으로 그리고 좌우로 밀어 본다
@@ -1797,7 +1804,9 @@ def main():
                 page.click("#navPrev")
                 page.wait_for_timeout(900)
                 cell_sum = page.text_content('#wdPage .wd-day[data-date="2026-11-20"] .wd-acc-line') or ""
-                ok("다이어리 칸에 합산 금액", "총 1,300만" in cell_sum, cell_sum)
+                # v1.3.11 — 칸 자금현황이 3칸 카드라 퇴직연금·ISA 금액이 그대로 보인다
+                ok("다이어리 칸에 합산 금액",
+                   "11,000,000원" in cell_sum and "2,000,000원" in cell_sum, cell_sum)
                 page.click("#todayBtn")
                 page.wait_for_timeout(700)
 

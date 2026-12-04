@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-📊 계좌내역 ‘한 줄 3칸’ 점검 (Playwright · v1.3.10)
+📊 계좌내역 카드 점검 (Playwright · v1.3.11)
 
     python3 tools/test_account_strip.py            # 점검 + 스크린샷·PDF
 
-사용자 요청: "다이어리 어플은 계좌내역란을 사진처럼은안될까 / 한줄로"
- — 코스피 | 계좌1 | 계좌2 가 사진처럼 한 줄 3칸으로, 위에는 큰 수치, 아래에는
-   전일 대비·수익률(상승 빨강 · 하락 파랑)이 들어가야 한다.
+사용자 요청: "다이어리 어플은 계좌내역란을 사진처럼은안될까 / 한줄로"(v1.3.10),
+그리고 v1.3.11 — "내가 말한건 주간 다이어리나 pdf내보내기할때도 이렇게 되는걸 바라는건데.
+일일에만 적용이됐네".
 
 확인하는 것
   A. 일간 화면 — 폭 412·360·320 에서 3칸이 한 줄, 넘침 없음, 세 칸 글자 크기 같음
   B. 하락은 파랑 / 상승은 빨강, 셋째 칸(ISA)은 짙은 남색 판
   C. 값이 없을 때 — ‘—’ · ‘지수 없음’ 으로 자리를 지키고 두 줄로 밀리지 않음
   D. 큰 금액(3억 2,727만 등)에서도 한 줄 — 글자만 줄고 칸은 그대로
-  E. 주간 종이 보기 — 날짜 칸 자금현황도 3칸(grid) 한 줄, 칸 안에 다 들어감
-  F. 주간 `현재 화면 PDF` — 3칸 한 줄 + A4 가로 한 장 (렌더 PNG)
-  G. 1년 PDF — 그 주 날짜 칸 자금현황 3칸 한 줄
+  E. 주간 종이 보기 — 날짜 칸 자금현황도 일간과 같은 3칸 ‘박스 카드’(큰 수치+전일 대비),
+     원 단위 전체 금액이 잘리거나 접히지 않음
+  F. 주간 `현재 화면 PDF` — 같은 3칸 카드 + A4 가로 한 장 (렌더 PNG)
+  G. 1년 PDF — 그 주 날짜 칸도 같은 3칸 카드
   H. 옛 기록(총액만 있는 날)은 총액 한 칸으로 넓게, 데이터 호환 유지
+  I. 일간 화면 PDF — 셋째 칸(ISA)의 짙은 남색 판·흰 글씨가 인쇄에도 그대로
 """
 import functools
 import http.server
@@ -55,7 +57,7 @@ SEED = r"""async () => {
     mk('2026-11-26', {
       shift: 'off',
       account: {
-        amount: '318,725,000', pension: '236,500,000', isa: '82,225,000', note: '', photos: [],
+        amount: '418,178,078', pension: '327,107,968', isa: '91,070,110', note: '', photos: [],
         index: { kospi: { value: 5518.27, diff: 61.2, pct: 1.12 }, kosdaq: { value: 700.4, diff: 4.1, pct: 0.59 },
                  at: '2026-11-26T15:30:00+09:00', source: 'naver', fetchedAt: Date.now() }
       }
@@ -65,7 +67,7 @@ SEED = r"""async () => {
       shift: 'morning', memo: '장 마감 후 잔고 확인.',
       schedules: [{ id: 'a1', time: '09:00', title: '사무실 장비 점검', done: true }],
       account: {
-        amount: '327,277,968', pension: '237,247,858', isa: '90,030,110', note: '', photos: [],
+        amount: '417,308,078', pension: '327,277,968', isa: '90,030,110', note: '', photos: [],
         index: { kospi: { value: 5241.55, diff: -276.72, pct: -5.01 }, kosdaq: { value: 690.12, diff: -10.28, pct: -1.47 },
                  at: '2026-11-27T15:30:00+09:00', source: 'naver', fetchedAt: Date.now() }
       }
@@ -119,6 +121,29 @@ MEASURE_CELL_LINE = r"""(sel) => {
   return { disp: getComputedStyle(el).display, h: Math.round(r.height), w: Math.round(r.width),
            lh: parseFloat(getComputedStyle(el).lineHeight), fs: parseFloat(getComputedStyle(el).fontSize),
            kids, cls: el.className };
+}"""
+
+# v1.3.11 — 날짜 칸의 3칸 카드: 칸마다 이름·큰 수치·아래 전일 대비가 다 들어가는지
+MEASURE_CARDS = r"""(sel) => {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  const cards = Array.from(el.querySelectorAll('.accq-c')).map(c => {
+    const k = c.querySelector('.accq-k'), v = c.querySelector('.accq-v'), s = c.querySelector('.accq-s');
+    const cs = getComputedStyle(c);
+    return { k: k ? k.textContent : '', v: v ? v.textContent : '', s: s ? s.textContent : '',
+             sCls: s ? s.className : '', dark: c.classList.contains('dark'),
+             bg: cs.backgroundColor, bgImg: cs.backgroundImage.slice(0, 40),
+             vColor: v ? getComputedStyle(v).color : '',
+             h: Math.round(c.getBoundingClientRect().height),
+             vFs: v ? parseFloat(getComputedStyle(v).fontSize) : 0,
+             sFs: s ? parseFloat(getComputedStyle(s).fontSize) : 0,
+             overV: v ? v.scrollWidth - v.clientWidth : 0,
+             overS: s ? s.scrollWidth - s.clientWidth : 0,
+             overK: k ? k.scrollWidth - k.clientWidth : 0 };
+  });
+  const r = el.getBoundingClientRect();
+  return { disp: getComputedStyle(el).display, cls: el.className, n: cards.length,
+           w: Math.round(r.width), h: Math.round(r.height), cards };
 }"""
 
 
@@ -185,13 +210,13 @@ def main():
                    len(sc) == 3 and sc[0]["k"] == "코스피" and "퇴직연금" in sc[1]["k"] and "ISA" in sc[2]["k"],
                    " / ".join(c["k"] for c in sc))
                 ok(f"{width}px — 큰 수치가 칸 위, 전일 대비가 아래",
-                   sc[1]["v"] == "237,247,858원" and sc[2]["v"] == "90,030,110원"
-                   and "▲ +" in sc[1]["s"] and "%" in sc[1]["s"] and "▲ +" in sc[2]["s"],
+                   sc[1]["v"] == "327,277,968원" and sc[2]["v"] == "90,030,110원"
+                   and "▲ +17만" in sc[1]["s"] and "%" in sc[1]["s"] and "▼ -104만" in sc[2]["s"],
                    json.dumps([(c["v"], c["s"]) for c in sc], ensure_ascii=False))
                 ok(f"{width}px — 한 줄 유지 (넘침 0 · 세 칸 같은 크기)",
                    one_line(strip), json.dumps([[c["vOver"], c["sOver"], c["h"], c["vFs"]] for c in sc]))
                 ok(f"{width}px — 내린 지수는 파랑 · 오른 계좌는 빨강 · 셋째 칸은 남색 판",
-                   "down" in sc[0]["sCls"] and "up" in sc[1]["sCls"] and "up" in sc[2]["sCls"]
+                   "down" in sc[0]["sCls"] and "up" in sc[1]["sCls"] and "down" in sc[2]["sCls"]
                    and sc[2]["dark"] is True, " / ".join(c["sCls"] for c in sc))
                 ok(f"{width}px — 코스피 지수·등락률", sc[0]["v"] == "5,241.55" and "-276.72" in sc[0]["s"],
                    sc[0]["v"] + " | " + sc[0]["s"])
@@ -243,7 +268,7 @@ def main():
             page.close()
 
             # ── E·F·G. 주간 종이 보기 · 주간 PDF · 1년 PDF ──
-            print("\n[E] 주간 종이 보기 자금현황 3칸")
+            print("\n[E] 주간 종이 보기 — 날짜 칸 3칸 카드")
             page = browser.new_page(viewport={"width": 1400, "height": 1000}, device_scale_factor=2)
             page.on("pageerror", lambda e: errs.append(str(e)))
             page.add_init_script(FIXED_DATE)
@@ -259,42 +284,63 @@ def main():
                 page.click('#weekModeSeg [data-weekmode="diary"]')
             page.wait_for_selector("#wdPage .wd-grid", timeout=8000)
             page.wait_for_timeout(800)
-            cell = page.evaluate(MEASURE_CELL_LINE, '#wdPage .wd-day[data-date="2026-11-27"] .wd-acc-line')
-            ok("주간 칸 자금현황 — 3칸 한 줄", cell and cell["disp"] in ("grid", "flex") and len(cell["kids"]) == 3,
-               json.dumps(cell["kids"], ensure_ascii=False) if cell else "없음")
-            ok("주간 칸 자금현황 — 한 줄 (칸 높이 = 줄 높이)", cell and cell["h"] <= cell["lh"] * 1.6,
-               f'{cell["h"]} vs {cell["lh"]}' if cell else "")
-            ok("주간 칸 자금현황 — 잘리지 않음", cell and max(k["over"] for k in cell["kids"]) <= 0,
-               str([k["over"] for k in cell["kids"]]) if cell else "")
-            ok("주간 칸 자금현황 — 총·퇴직·ISA", cell and all(t in cell["kids"][0]["t"] for t in ("총",))
-               and "퇴직" in cell["kids"][1]["t"] and "ISA" in cell["kids"][2]["t"],
-               " | ".join(k["t"] for k in cell["kids"]) if cell else "")
-            page.evaluate("() => document.querySelector('#wdPage .wd-day[data-date=\"2026-11-27\"]').scrollIntoView({block:'center'})")
-            page.wait_for_timeout(300)
-            page.screenshot(path=str(SHOT / "v1310_week_paper.png"))
-            print(f"   · 미리보기 {SHOT}/v1310_week_paper.png")
+            cell = page.evaluate(MEASURE_CARDS, '#wdPage .wd-day[data-date="2026-11-27"] .wd-acc-line')
+            ok("주간 칸 — 3칸 박스 카드", cell and cell["disp"] == "grid" and cell["n"] == 3,
+               json.dumps(cell, ensure_ascii=False) if cell else "없음")
+            ok("주간 칸 — 이름 / 큰 수치 / 전일 대비 세 줄",
+               cell and cell["cards"][0]["k"] == "코스피" and "퇴직연금" in cell["cards"][1]["k"]
+               and "ISA" in cell["cards"][2]["k"]
+               and cell["cards"][1]["v"] == "327,277,968원" and cell["cards"][2]["v"] == "90,030,110원"
+               and "▲ +" in cell["cards"][1]["s"] and "▼ -104만" in cell["cards"][2]["s"]
+               and "%" in cell["cards"][1]["s"],
+               json.dumps([(c["k"], c["v"], c["s"]) for c in cell["cards"]], ensure_ascii=False) if cell else "")
+            ok("주간 칸 — 원 단위 전체 금액이 잘리지 않음 (넘침 0)",
+               cell and max(max(c["overV"], c["overS"], c["overK"]) for c in cell["cards"]) <= 0,
+               str([[c["overK"], c["overV"], c["overS"]] for c in cell["cards"]]) if cell else "")
+            ok("주간 칸 — 세 칸 높이·글자 크기 같음",
+               cell and len({c["h"] for c in cell["cards"]}) == 1
+               and len({c["vFs"] for c in cell["cards"]}) == 1
+               and len({c["sFs"] for c in cell["cards"]}) == 1,
+               str([[c["h"], c["vFs"], c["sFs"]] for c in cell["cards"]]) if cell else "")
+            ok("주간 칸 — 셋째 칸(ISA)은 짙은 남색 판 · 흰 글씨",
+               cell and cell["cards"][2]["dark"] is True
+               and "rgb(255, 255, 255)" in cell["cards"][2]["vColor"]
+               and "gradient" in cell["cards"][2]["bgImg"],
+               json.dumps({k: cell["cards"][2][k] for k in ("dark", "vColor", "bgImg")}, ensure_ascii=False) if cell else "")
+            ok("주간 칸 — 내림은 파랑 · 오름은 빨강",
+               cell and "down" in cell["cards"][0]["sCls"] and "up" in cell["cards"][1]["sCls"]
+               and "down" in cell["cards"][2]["sCls"],
+               " / ".join(c["sCls"] for c in cell["cards"]) if cell else "")
+            page.locator('#wdPage .wd-day[data-date="2026-11-27"]').screenshot(
+                path=str(SHOT / "v1311_week_paper.png"))
+            print(f"   · 미리보기 {SHOT}/v1311_week_paper.png")
 
             print("\n[F] 주간 `현재 화면 PDF`")
             page.evaluate("async () => await window.NurungjiTest.buildWeekPrintHere()")
             page.wait_for_timeout(700)
             page.evaluate("() => document.body.classList.add('year-preview')")
             page.wait_for_timeout(700)
-            pc = page.evaluate(MEASURE_CELL_LINE, '#yearPrint .yw-day[data-date="2026-11-27"] .yw-acc-line')
-            ok("PDF 주간 장 — 3칸", pc and pc["disp"] in ("grid", "flex") and len(pc["kids"]) == 3,
-               json.dumps(pc["kids"], ensure_ascii=False) if pc else "없음")
-            ok("PDF 주간 장 — 한 줄 (넘침 없음)", pc and max(k["over"] for k in pc["kids"]) <= 0
-               and pc["h"] <= pc["lh"] * 1.6, f'h {pc["h"]} / lh {pc["lh"]}' if pc else "")
-            page.screenshot(path=str(SHOT / "v1310_week_pdf_preview.png"))
-            week_pdf = SHOT / "v1310_week.pdf"
+            pc = page.evaluate(MEASURE_CARDS, '#yearPrint .yw-day[data-date="2026-11-27"] .yw-acc-line')
+            ok("PDF 주간 장 — 3칸 카드", pc and pc["disp"] == "grid" and pc["n"] == 3,
+               json.dumps(pc, ensure_ascii=False) if pc else "없음")
+            ok("PDF 주간 장 — 원 단위 전체 금액, 넘침 없음",
+               pc and max(max(c["overV"], c["overS"], c["overK"]) for c in pc["cards"]) <= 0
+               and pc["cards"][1]["v"] == "327,277,968원",
+               str([[c["v"], c["overV"], c["overS"]] for c in pc["cards"]]) if pc else "")
+            ok("PDF 주간 장 — 셋째 칸 짙은 남색 판·흰 글씨",
+               pc and pc["cards"][2]["dark"] is True
+               and "rgb(255, 255, 255)" in pc["cards"][2]["vColor"], "")
+            page.locator('#yearPrint .year-page').first.screenshot(path=str(SHOT / "v1311_week_pdf_preview.png"))
+            week_pdf = SHOT / "v1311_week.pdf"
             page.evaluate("() => document.body.classList.remove('year-preview')")
             page.wait_for_timeout(300)
-            page.pdf(path=str(week_pdf), prefer_css_page_size=True, print_background=True)
+            page.pdf(path=str(week_pdf), prefer_css_page_size=True, print_background=False)
             import fitz
             doc = fitz.open(str(week_pdf))
             ok("PDF 파일 — 1쪽 가로 A4", doc.page_count == 1 and doc[0].rect.width > doc[0].rect.height,
                f'{doc.page_count}쪽 {round(doc[0].rect.width)}×{round(doc[0].rect.height)}')
             doc.close()
-            pngs = render_pdf_png(week_pdf, str(SHOT / "v1310_week_pdf"))
+            pngs = render_pdf_png(week_pdf, str(SHOT / "v1311_week_pdf"))
             print(f"   · PDF 렌더 {pngs}")
             page.evaluate("() => window.NurungjiTest.clearYearPrint()")
             page.wait_for_timeout(400)
@@ -304,17 +350,14 @@ def main():
             page.wait_for_timeout(900)
             page.evaluate("() => document.body.classList.add('year-preview')")
             page.wait_for_timeout(700)
-            yc = page.evaluate(MEASURE_CELL_LINE, '#yearPrint .yw-day[data-date="2026-11-27"] .yw-acc-line')
-            ok("1년 PDF — 3칸 한 줄", yc and yc["disp"] in ("grid", "flex") and len(yc["kids"]) == 3
-               and yc["w"] > 0 and max(k["over"] for k in yc["kids"]) <= 0
-               and yc["h"] <= yc["lh"] * 1.6,
+            yc = page.evaluate(MEASURE_CARDS, '#yearPrint .yw-day[data-date="2026-11-27"] .yw-acc-line')
+            ok("1년 PDF — 3칸 카드, 넘침 없음",
+               yc and yc["disp"] == "grid" and yc["n"] == 3 and yc["w"] > 0
+               and max(max(c["overV"], c["overS"], c["overK"]) for c in yc["cards"]) <= 0
+               and yc["cards"][0]["v"] == "5,241.55" and yc["cards"][2]["v"] == "90,030,110원",
                json.dumps(yc, ensure_ascii=False) if yc else "없음")
-            page.evaluate("""() => {
-                const el = document.querySelector('#yearPrint .yw-day[data-date="2026-11-27"]');
-                if (el) el.scrollIntoView({block: 'center'});
-              }""")
-            page.wait_for_timeout(300)
-            page.screenshot(path=str(SHOT / "v1310_year_cell.png"))
+            page.locator('#yearPrint .yw-day[data-date="2026-11-27"]').screenshot(
+                path=str(SHOT / "v1311_year_cell.png"))
             page.evaluate("() => { document.body.classList.remove('year-preview'); window.NurungjiTest.clearYearPrint(); }")
 
             print("\n[H] 옛 기록(총액만) — 한 칸으로 넓게")
@@ -329,7 +372,7 @@ def main():
                and oc["w"] > 0, json.dumps(oc, ensure_ascii=False) if oc else "없음")
             page.evaluate("() => window.NurungjiTest.clearYearPrint()")
 
-            print("\n[I] 일간 화면 PDF — 인쇄에서도 글자가 보이는지")
+            print("\n[I] 일간 화면 PDF — 남색 판·흰 글씨가 인쇄에도 그대로")
             page2 = browser.new_page(viewport={"width": 412, "height": 900}, device_scale_factor=2)
             page2.on("pageerror", lambda e: errs.append(str(e)))
             page2.add_init_script(FIXED_DATE)
@@ -345,16 +388,20 @@ def main():
             page2.emulate_media(media="print")
             page2.wait_for_timeout(300)
             pr = page2.evaluate("""() => {
-                const v = document.querySelector('#accStrip .acc-cell.dark .acc-v');
-                const cs = getComputedStyle(v);
-                return { color: cs.color, bg: getComputedStyle(v.parentElement).backgroundColor, t: v.textContent };
+                const c = document.querySelector('#accStrip .acc-cell.dark');
+                const v = c.querySelector('.acc-v');
+                const cs = getComputedStyle(c), vs = getComputedStyle(v);
+                return { color: vs.color, bg: cs.backgroundColor, img: cs.backgroundImage.slice(0, 40),
+                         adj: cs.webkitPrintColorAdjust || cs.printColorAdjust, t: v.textContent };
               }""")
-            ok("인쇄 — ISA 칸 수치가 밝은 바탕에 짙은 글자", pr["color"] in ("rgb(46, 56, 53)",)
+            ok("인쇄 — ISA 칸이 짙은 남색 판 그대로 · 흰 글씨",
+               pr["color"] == "rgb(255, 255, 255)" and "gradient" in pr["img"] and pr["adj"] == "exact"
                and pr["t"] == "90,030,110원", json.dumps(pr, ensure_ascii=False))
-            day_pdf = SHOT / "v1310_day_screen.pdf"
+            page2.locator("#accStrip").screenshot(path=str(SHOT / "v1311_day_pdf_card.png"))
+            day_pdf = SHOT / "v1311_day_screen.pdf"
             page2.pdf(path=str(day_pdf), format="A4", print_background=False)
             page2.emulate_media(media=None)
-            pngs = render_pdf_png(day_pdf, str(SHOT / "v1310_day_pdf"))
+            pngs = render_pdf_png(day_pdf, str(SHOT / "v1311_day_pdf"))
             print(f"   · 일간 PDF 렌더 {pngs[0]}")
             page2.close()
 

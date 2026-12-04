@@ -429,6 +429,47 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .acc3-c.empty{opacity:.5}
 .acc3-c.tot.up{color:#C8362B}
 .acc3-c.tot.down{color:#2F63A8}
+/* v1.3.11 — 주간 날짜 칸·PDF 자금현황도 일간과 같은 3칸 카드.
+   위에 칸 이름, 가운데 큰 수치, 아래 전일 대비·수익률. 셋째 칸(ISA)은 짙은 남색 판.
+   칸이 좁아 글자 크기는 app.js 의 fitAccCards() 가 칸 폭에 맞춰 줄인다. */
+.accq{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.55mm;align-items:stretch;
+  margin-top:auto;padding:0;border:0;background:none;border-radius:0;
+  color:inherit;font-weight:400;line-height:1.15;white-space:normal;word-break:normal;min-width:0;
+}
+.accq-c{
+  min-width:0;display:flex;flex-direction:column;justify-content:center;gap:.15mm;
+  padding:.45mm .55mm .5mm;border:.2mm solid #D8CEBB;border-radius:.7mm;background:#FFF;
+  overflow:hidden;
+}
+.accq-k{
+  font-size:4.9px;font-weight:700;color:#8A7F6A;letter-spacing:-.01em;line-height:1.1;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.accq-v{
+  font-size:10px;font-weight:800;color:#2E3835;letter-spacing:-.04em;line-height:1.12;
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;max-width:100%;
+}
+.accq-v .u{font-size:.62em;font-weight:700;color:#6B6153;margin-left:.3px}
+.accq-s{
+  font-size:6.4px;font-weight:700;line-height:1.15;color:#8A7F6A;
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;
+}
+.accq-s.up{color:#C8362B}
+.accq-s.down{color:#2F63A8}
+.accq-c.empty .accq-v{color:#A79A82;font-weight:700}
+/* 셋째 칸(ISA)은 짙은 남색 판 — 수치는 흰색 (PDF·인쇄에도 그대로) */
+.accq-c.dark{
+  background:linear-gradient(160deg,#1E304A 0%,#0E1B2C 100%);border-color:#0E1B2C;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact;
+}
+.accq-c.dark .accq-k{color:#9DB0C8}
+.accq-c.dark .accq-v{color:#FFF}
+.accq-c.dark .accq-v .u{color:#C9D7E9}
+.accq-c.dark .accq-s{color:#8FA3BC}
+.accq-c.dark .accq-s.up{color:#FF8C7C}
+.accq-c.dark .accq-s.down{color:#82B4FF}
+.accq-c.dark.empty .accq-v{color:#8FA3BC}
 .wd-fill{background:#FCFAF4}
 .wd-memo-head{
   font-size:5.8pt;letter-spacing:.24em;color:#A79A82;padding:.7mm 1.3mm;text-align:center;
@@ -809,6 +850,7 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
   margin:0 0 10px;border:1px solid var(--line);border-radius:13px;overflow:hidden;
   background:var(--line);gap:0;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact;
 }
 .acc-cell{
   min-width:0;display:flex;flex-direction:column;justify-content:center;gap:2px;
@@ -840,8 +882,11 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 @media (max-width:380px){
   .acc-cell{padding:9px 7px 8px}
 }
-/* 세 번째 칸(ISA)은 사진처럼 짙은 남색 판 — 수치는 흰색 */
-.acc-cell.dark{background:linear-gradient(160deg,#1E304A 0%,#0E1B2C 100%)}
+/* 세 번째 칸(ISA)은 사진처럼 짙은 남색 판 — 수치는 흰색 (PDF·인쇄에도 그대로 나오게) */
+.acc-cell.dark{
+  background:linear-gradient(160deg,#1E304A 0%,#0E1B2C 100%);
+  -webkit-print-color-adjust:exact;print-color-adjust:exact;
+}
 .acc-cell.dark .acc-k{color:#9DB0C8}
 .acc-cell.dark .acc-v{color:#FFF}
 .acc-cell.dark .acc-v .u{color:#C9D7E9}
@@ -1331,15 +1376,13 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   .month-grid{gap:1mm}
   .m-cell{min-height:22mm;border:1px solid #D9CEB6 !important;background:#fff !important}
   .card{border:1px solid #D9CEB6 !important;border-radius:8px;background:#fff !important}
-  /* 계좌 한 줄 3칸 — 인쇄에서는 짙은 판을 밝게 바꿔 글자가 묻히지 않게 (배경 인쇄가 빠지는 인쇄기에서도 읽힘) */
+  /* 계좌 한 줄 3칸 — 인쇄(PDF)에서도 일간과 같은 짙은 남색 판·흰 글씨 그대로 (v1.3.11)
+     print-color-adjust: exact 가 배경 인쇄가 꺼진 인쇄기에서도 칸 색을 지켜 준다 */
   .acc-strip{border:1px solid #CBBFA6 !important;background:#fff !important}
-  .acc-cell,.acc-cell.dark{background:#fff !important}
-  .acc-cell.dark .acc-k{color:#8A7F6A !important}
-  .acc-cell.dark .acc-v{color:#2E3835 !important}
-  .acc-cell.dark .acc-v .u{color:#6B6153 !important}
-  .acc-cell.dark .acc-s{color:#8A7F6A !important}
-  .acc-cell.dark .acc-s.up{color:#C8362B !important}
-  .acc-cell.dark .acc-s.down{color:#2F63A8 !important}
+  .acc-cell,.accq-c{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}
+  .acc-cell.dark,.accq-c.dark{
+    background:linear-gradient(160deg,#1E304A 0%,#0E1B2C 100%) !important;border-color:#0E1B2C !important;
+  }
   .memo-input{
     border:none !important;background:#fff !important;box-shadow:none !important;
     min-height:0 !important;height:auto !important;overflow:visible !important;
