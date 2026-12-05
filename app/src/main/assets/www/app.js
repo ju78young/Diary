@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.3.12';
-    } catch (e) { return '1.3.12'; }
+      return v || '1.4.0';
+    } catch (e) { return '1.4.0'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -24,10 +24,11 @@
     { k: 'snow', e: '❄️', label: '눈' },
     { k: 'wind', e: '💨', label: '바람' }
   ];
+  // v1.4.0 — 주간 종이·PDF 근무현황 배지는 4글자까지 그대로 보인다 (오전근무·오후근무·휴일근무·오후반차)
   const SHIFTS = {
-    morning: { label: '오전근무조', short: '오전', cls: 'morning' },
-    afternoon: { label: '오후근무조', short: '오후', cls: 'afternoon' },
-    holiday: { label: '휴일근무', short: '휴일', cls: 'holiday' },
+    morning: { label: '오전근무조', short: '오전근무', cls: 'morning' },
+    afternoon: { label: '오후근무조', short: '오후근무', cls: 'afternoon' },
+    holiday: { label: '휴일근무', short: '휴일근무', cls: 'holiday' },
     vacation: { label: '휴가', short: '휴가', cls: 'vacation' },
     halfpm: { label: '오후반차', short: '오후반차', cls: 'halfpm' },
     off: { label: '휴무', short: '휴무', cls: 'off' },
@@ -375,6 +376,8 @@
     if (!Array.isArray(d.shopping)) d.shopping = [];
     if (!Array.isArray(d.schedules)) d.schedules = [];
     if (!Array.isArray(d.photos)) d.photos = [];
+    // 주간 종이 MEMO 칸 (v1.4.0) — 그 주 일요일 기록에 담는다
+    if (d.weekMemo && typeof d.weekMemo === 'object') normalizeWeekMemo(d.weekMemo);
     if (!d.account || typeof d.account !== 'object') d.account = { amount: '', profit: '', pension: '', isa: '', note: '', photos: [], index: null };
     ['amount', 'profit', 'pension', 'isa', 'note'].forEach(k => { if (typeof d.account[k] !== 'string') d.account[k] = ''; });
     if (!Array.isArray(d.account.photos)) d.account.photos = [];
@@ -1038,6 +1041,11 @@
           }
         });
         ((d.account && d.account.photos) || []).forEach(p => { if (p.id === pid) { p.w = w; p.h = h; hit = true; } });
+        ((d.weekMemo && d.weekMemo.photos) || []).forEach(p => {
+          if (p.id !== pid) return;
+          p.w = w; p.h = h; hit = true;
+          if (p.layout) p.layout = Object.assign({}, p.layout, { h: Number((Number(p.layout.w) / ar).toFixed(2)), u: 'w' });
+        });
         if (hit) await putDay(d);
       }
       for (const m of await getAllMemos()) {
@@ -1248,7 +1256,10 @@
      자금현황을 모아 두고, 이어서 일~토 7칸을 한눈에 본다. 날짜 칸을 누르면
      그날 [일간] 편집으로 넘어간다. 맨 아래 자금현황(💰 …) 줄까지만 보여 주고
      그 아래에 다른 내용은 두지 않는다. */
-  const WEEK_ZOOMS = [1, 1.35, 1.7, 2.1, 2.6];
+  /* v1.4.0 — 종이는 늘 읽을 수 있는 폭(WD_PAPER_W = 900px)으로 펼쳐 두고 좌우로 밀어 본다.
+     100% 가 그 폭이고, 한눈에 보려면 － 로 70%·50% 까지 줄일 수 있다. */
+  const WEEK_ZOOMS = [0.5, 0.7, 1, 1.35, 1.7, 2.1, 2.6];
+  const WEEK_ZOOM_MIN = 0.5, WEEK_ZOOM_MAX = 3;
 
   /** 주간 다이어리 장의 머리줄 월 탭 (1~12 + memo) — 실제 다이어리 색인처럼 눌러서 넘긴다 */
   function wdMonthTabs(activeMonth, memoPage) {
@@ -1299,6 +1310,35 @@
         ${med}${evHeadBadge(day, 'wd', evSum)}
       </div>`;
   }
+  /** 주간 장 왼쪽 위 MEMO 칸 — 칸을 눌러 바로 글을 쓰고, ＋ 사진으로 사진을 붙인다 (v1.4.0)
+      화면(wd-)은 입력칸(textarea)+사진 레이어, PDF(yw-)는 같은 글·사진을 종이에 찍는다. */
+  async function weekMemoCellHtml(wk, days, prefix, urlFn) {
+    const ds = ymd(wk.start);
+    const day = days[ds] || emptyDay(ds);
+    const wm = normalizeWeekMemo((day && day.weekMemo) || { note: '', photos: [] });
+    const photos = (wm.photos && wm.photos.length)
+      ? await photoLayerHtml({ date: weekMemoKeyOf(ds), photos: wm.photos }, prefix, urlFn)
+      : '';
+    if (prefix === 'yw') {
+      return `<div class="yw-cell yw-fill yw-wm">
+          <div class="yw-memo-head">MEMO</div>
+          <div class="yw-ruled yw-memo-body yw-wm-body">
+            <div class="yw-wm-note">${esc(wm.note || '')}</div>
+            ${photos}
+          </div>
+        </div>`;
+    }
+    return `<div class="wd-cell wd-fill wd-wm" data-week="${ds}">
+        <div class="wd-memo-head"><span class="wd-wm-title">MEMO</span>
+          <button type="button" class="wd-wm-add" aria-label="이번 주 메모에 사진 추가">＋ 사진</button></div>
+        <div class="wd-memo-body wd-wm-body">
+          <textarea class="wd-wm-input" rows="1" maxlength="4000" spellcheck="false"
+            placeholder="이번 주 메모…" aria-label="이번 주 메모">${esc(wm.note || '')}</textarea>
+          ${photos}
+        </div>
+      </div>`;
+  }
+
   /** 주간 다이어리 한 장의 HTML — #wdPage 안에 그대로 그린다 */
   async function weekDiaryHtml(year, wk, days, prevMap) {
     const month = weekMonthOf(wk.start);
@@ -1337,10 +1377,7 @@
         <span class="wd-range">${mmd(wk.start)} – ${mmd(wk.end)} · ${wk.no}번째 주</span>
       </div>
       <div class="wd-grid">
-        <div class="wd-cell wd-fill">
-          <div class="wd-memo-head">MEMO</div>
-          <div class="wd-memo-body"></div>
-        </div>
+        ${await weekMemoCellHtml(wk, days, 'wd', id => photoUrl(id, true))}
         ${cells[0]}${cells[1]}${cells[2]}
         ${cells[3]}${cells[4]}${cells[5]}${cells[6]}
       </div>`;
@@ -1375,8 +1412,61 @@
     // 칸에 앉힌 사진을 원본 화질로 올린다 — 준비되는 대로 같은 자리에서 갈아 끼운다 (v1.3.12)
     upgradeWeekPhotoQuality(host).catch(() => { /* 썸네일로 남아도 화면은 된다 */ });
     $$('#wdPage .wd-tab').forEach(b => b.addEventListener('click', () => { goDiaryMonth(b.dataset.m); }));
+    bindWeekMemoCell();
     paintPhotoMode();
     updateHeader();
+  }
+
+  /** 주간 MEMO 칸 조작 — 칸을 눌러 글쓰기, ＋ 사진으로 사진 붙이기 (v1.4.0) */
+  function bindWeekMemoCell() {
+    const cell = $('#wdPage .wd-wm');
+    if (!cell) return;
+    const key = cell.dataset.week;
+    const ta = $('.wd-wm-input', cell);
+    const body = $('.wd-wm-body', cell);
+    if (ta) {
+      ta.addEventListener('input', () => scheduleWeekMemoSave(key, ta.value));
+      ta.addEventListener('blur', () => { flushWeekMemoSave(key, ta.value).catch(() => { /* 다음 입력에서 다시 */ }); });
+    }
+    if (body && ta) {
+      // 칸의 빈 종이 자리를 눌러도 그 자리에서 바로 쓴다 (사진·버튼은 제외)
+      body.addEventListener('click', ev => {
+        if (state.photoMode) return;
+        const t = ev.target;
+        if (!t || t === ta) return;
+        if (t.closest && t.closest('.wd-ph, button, textarea')) return;
+        ev.preventDefault();
+        ta.focus();
+        const n = ta.value.length;
+        try { ta.setSelectionRange(n, n); } catch (e) { /* 무시 */ }
+      });
+    }
+    const add = $('.wd-wm-add', cell);
+    if (add) add.addEventListener('click', ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      pickWeekMemoPhotos(key);
+    });
+  }
+  /** ＋ 사진 — 메모 칸에 붙일 사진 고르기 */
+  function pickWeekMemoPhotos(dateKey) {
+    const inp = $('#wmPhotoInput');
+    if (!inp) return;
+    inp.value = '';
+    inp.onchange = async () => {
+      const files = Array.from(inp.files || []);
+      inp.value = '';
+      if (!files.length) return;
+      busy(true, '메모 사진을 담는 중…');
+      try {
+        const n = await addWeekMemoPhotos(dateKey, files);
+        await renderWeekDiary();
+        toast(n ? `메모에 사진 ${n}장을 넣었습니다` : '사진을 넣지 못했습니다', 2400);
+      } catch (e) {
+        toast('사진을 넣지 못했습니다: ' + e.message, 3200);
+      } finally { busy(false); }
+    };
+    inp.click();
   }
 
   /** 지금 다이어리 장이 가리키는 달 — 주간 장은 그 주의 목요일이 속한 달 */
@@ -1554,24 +1644,32 @@
   }
   function applyWeekZoom() {
     if (state.view === 'week' && state.weekMode === 'diary' && state.diaryPage === 'memo') return applyDiaryMemoSize();
-    const z = clampNum(state.weekZoom || 1, 1, 3);
+    const z = clampNum(state.weekZoom || 1, WEEK_ZOOM_MIN, WEEK_ZOOM_MAX);
     state.weekZoom = z;
     const page = $('#wdPage');
     const scroll = $('#wdScroll');
-    const wide = isWideLayout();
     const room = Math.max(240, (scroll ? scroll.clientWidth : 392) - 12);
+    // v1.4.0 — 폰 세로 화면에서도 종이를 화면 폭에 억지로 끼워 맞추지 않는다.
+    //   종이 폭은 늘 읽을 수 있는 WD_PAPER_W(900px) 이상이고, 화면보다 넓으면 좌우로 밀어 본다.
+    //   (예전엔 가로/넓은 화면에서 room 에 맞춰 줄여 4열이 다 들어가며 숫자가 잘렸다)
+    let base = Math.max(WD_PAPER_W, room);
+    // 화면과 몇 px 차이(가로 화면 7px 등)는 종이를 줄여 맞춘다 — 그 정도로는 글자가 그대로다
+    if (room >= WD_PAPER_W - 12 && room < WD_PAPER_W) base = room;
     if (page) {
-      // 종이 폭(px)은 화면이 정하고, 안쪽 수치(mm·pt)는 PDF 와 같은 그대로 —
-      // zoom 이 종이 전체를 같은 배율로 키우므로 비율·줄바꿈이 PDF 와 같다
-      const base = wide ? room : Math.max(WD_PAPER_W, room);
       page.style.zoom = String((base / WD_PAPER_PX_W) * z);
-      document.body.classList.toggle('wd-paper', !wide);
+      // 종이가 화면보다 넓으면(밀어서 보는 화면) 좌우 스크롤을 허용한다
+      document.body.classList.toggle('wd-paper', base > room + 1);
     }
     const label = $('#wzLabel');
-    // 세로 화면은 화면에 맞추는 것이 아니라 종이 폭 그대로 100% 이므로 ‘맞첨’이라 하지 않는다
-    if (label) label.textContent = z <= 1.001 ? (wide ? '맞춤' : '100%') : Math.round(z * 100) + '%';
+    if (label) {
+      // 100% = 종이를 900px 폭 그대로 (옆으로 밀어 보는 기본 배율), 그보다 줄이면 70%·50%
+      const fits = base <= WD_PAPER_W + 0.5;
+      label.textContent = Math.abs(z - 1) <= 0.001
+        ? (fits ? '100%' : '맞춤')
+        : Math.round(z * 100) + '%';
+    }
     const out = $('#wzOut');
-    if (out) out.disabled = z <= 1.001;
+    if (out) out.disabled = z <= WEEK_ZOOM_MIN + 0.001;
     // 종이 배율이 바뀌면(px 반올림) 3칸 카드 글자를 다시 맞춘다 (v1.3.11)
     if (page && state.view === 'week' && state.diaryPage === 'week') scheduleAccFit(page);
     paintWeekHint();
@@ -1777,6 +1875,7 @@
   }
 
   function photoShortDate(date) {
+    if (isWeekMemoDate(date)) return '이번 주 메모';
     const p = String(date || '').split('-');
     return p.length === 3 ? `${Number(p[1])}.${p[2]}` : String(date || '');
   }
@@ -1839,6 +1938,7 @@
       저장은 늘 ‘칸 폭’ 기준 + 사진 비율로 맞춘 높이 — 화면을 돌려도 같은 자리다 (v1.3.2) */
   async function savePhotoLayout(date, pid, layout) {
     if (!date || !pid) return;
+    if (isWeekMemoDate(date)) return saveWeekMemoLayout(weekMemoDateOf(date), pid, layout);
     const day = await getDay(date);
     const p = (day.photos || []).find(x => x.id === pid);
     if (!p) return;
@@ -1855,6 +1955,120 @@
     }
     await putDay(day);
     if (state.weekDays) state.weekDays[date] = day;
+  }
+
+  /* ---------------- 주간 종이 MEMO 칸 (v1.4.0) ----------------
+     주간 장 왼쪽 위 MEMO 칸은 그 주 일요일 기록의 day.weekMemo 에 담는다.
+       day.weekMemo = { note: '이번 주 글 메모', photos: [{ id, w, h, ts, layout }] }
+     · 칸을 누르면 그 자리에서 바로 글을 쓰고(자동 저장) ＋ 사진으로 사진을 붙인다
+     · 🖼️ 사진 배치에서 사진을 눌러 끌거나 크기를 바꾼다 (날짜 칸 사진과 같은 ‘칸 폭 기준’ 좌표)
+     · 폰↔PC 동기화는 날 기록 그대로 실려 가고, PDF(현재 화면·한 달·1년)에도 같은 자리로 찍힌다 */
+  const WM_PREFIX = 'week:';
+  function weekMemoKeyOf(date) { return WM_PREFIX + String(date || ''); }
+  function isWeekMemoDate(date) { return String(date || '').indexOf(WM_PREFIX) === 0; }
+  function weekMemoDateOf(date) { return String(date || '').slice(WM_PREFIX.length); }
+  /** 주 기록 안의 주간 메모를 꺼내고 모양을 맞춘다 (없으면 만들지 않고 빈 값을 돌려준다) */
+  function normalizeWeekMemo(wm) {
+    if (!wm || typeof wm !== 'object') return { note: '', photos: [] };
+    if (typeof wm.note !== 'string') wm.note = '';
+    if (!Array.isArray(wm.photos)) wm.photos = [];
+    wm.photos = wm.photos.filter(p => p && p.id);
+    return wm;
+  }
+  function weekMemoOf(day) {
+    if (!day) return { note: '', photos: [] };
+    if (!day.weekMemo || typeof day.weekMemo !== 'object') day.weekMemo = { note: '', photos: [] };
+    return normalizeWeekMemo(day.weekMemo);
+  }
+  /** 지금 화면에 그려진 주간 장의 일요일 기록 (state.weekDays 에서) */
+  function weekMemoDayOf(dateKey) {
+    const key = weekMemoDateOf(dateKey);
+    return (state.weekDays && state.weekDays[key]) || null;
+  }
+  /** 주간 메모의 사진 목록 (그 주 일요일 기록 기준) */
+  function weekMemoPhotos(date) {
+    const day = weekMemoDayOf(date);
+    return day ? weekMemoOf(day).photos : [];
+  }
+  /** 칸 안 글 메모 — 타이핑을 멈추면 그 주 일요일 기록에 담는다 */
+  let wmSaveTimer = 0;
+  function scheduleWeekMemoSave(dateKey, text) {
+    clearTimeout(wmSaveTimer);
+    wmSaveTimer = setTimeout(async () => {
+      wmSaveTimer = 0;
+      try {
+        const day = await getDay(dateKey);
+        weekMemoOf(day).note = String(text == null ? '' : text);
+        await putDay(day);
+        if (state.weekDays) state.weekDays[dateKey] = day;
+      } catch (e) { /* 다음 입력에서 다시 저장된다 */ }
+    }, 350);
+  }
+  async function flushWeekMemoSave(dateKey, text) {
+    clearTimeout(wmSaveTimer);
+    wmSaveTimer = 0;
+    const day = await getDay(dateKey);
+    weekMemoOf(day).note = String(text == null ? '' : text);
+    await putDay(day);
+    if (state.weekDays) state.weekDays[dateKey] = day;
+  }
+  /** 메모 칸에 사진 붙이기 — 원본 화질 그대로 담고 그 주 일요일 기록에 단다 */
+  async function addWeekMemoPhotos(dateKey, files) {
+    const list = Array.from(files || []).filter(Boolean);
+    if (!dateKey || !list.length) return 0;
+    const day = await getDay(dateKey);
+    const wm = weekMemoOf(day);
+    let n = 0;
+    for (const f of list) {
+      try {
+        const meta = await importPhotoFile(f, dateKey, 'week');
+        wm.photos.push(meta);
+        n++;
+      } catch (e) { /* 읽지 못한 파일은 건너뛴다 */ }
+    }
+    await putDay(day);
+    if (state.weekDays) state.weekDays[dateKey] = day;
+    return n;
+  }
+  async function deleteWeekMemoPhoto(dateKey, pid) {
+    const day = await getDay(dateKey);
+    const wm = weekMemoOf(day);
+    const idx = wm.photos.findIndex(p => p.id === pid);
+    if (idx < 0) return;
+    const meta = wm.photos[idx];
+    wm.photos.splice(idx, 1);
+    if (!wm.note && !wm.photos.length) delete day.weekMemo;
+    await putDay(day);
+    if (state.weekDays) state.weekDays[dateKey] = day;
+    closeLightbox();
+    await removePhotoNow(pid, async () => {
+      const d2 = await getDay(dateKey);
+      const w2 = weekMemoOf(d2);
+      w2.photos.splice(Math.min(idx, w2.photos.length), 0, meta);
+      await putDay(d2);
+      if (state.weekDays) state.weekDays[dateKey] = d2;
+      await renderWeekDiary();
+    }, () => renderWeekDiary());
+  }
+  /** 주간 메모 사진의 자리·크기를 그 주 일요일 기록에 저장한다 (날짜 칸 사진과 같은 규칙) */
+  async function saveWeekMemoLayout(dateKey, pid, layout) {
+    const day = await getDay(dateKey);
+    const wm = weekMemoOf(day);
+    const p = wm.photos.find(x => x.id === pid);
+    if (!p) return;
+    if (layout) {
+      const ar = photoAr(p);
+      const w = Number(layout.w) || 0;
+      const h = Number(layout.h) > 0 ? Number(layout.h) : w / ar;
+      p.layout = {
+        x: Number(Number(layout.x).toFixed(2)), y: Number(Number(layout.y).toFixed(2)),
+        w: Number(w.toFixed(2)), h: Number(h.toFixed(2)), u: 'w'
+      };
+    } else {
+      delete p.layout;
+    }
+    await putDay(day);
+    if (state.weekDays) state.weekDays[dateKey] = day;
   }
 
   /* ---------------- 다이어리 보기의 ○월 메모 장 — 사진 배치 (v1.2.1) ----------------
@@ -2010,6 +2224,13 @@
     }
     const el = $(`#wdPage .wd-ph[data-date="${sel.date}"][data-pid="${sel.pid}"]`);
     if (!el) return null;
+    if (isWeekMemoDate(sel.date)) {
+      // 주간 MEMO 칸 사진 (v1.4.0)
+      const wmDay = weekMemoDayOf(sel.date);
+      const wm = wmDay ? weekMemoOf(wmDay) : { note: '', photos: [] };
+      const wphoto = (wm.photos || []).find(x => x.id === sel.pid);
+      return { kind: 'weekMemo', el, day: wmDay, photo: wphoto, date: sel.date, pid: sel.pid };
+    }
     const day = state.weekDays ? state.weekDays[sel.date] : null;
     const photo = day ? (day.photos || []).find(x => x.id === sel.pid) : null;
     return { kind: 'day', el, day, photo, date: sel.date, pid: sel.pid };
@@ -2047,6 +2268,9 @@
         const rec = diaryMemoRec();
         const n = rec ? (rec.items || []).filter(i => i.type === 'photo').length : 0;
         label.textContent = `${memoYearMonth(cur.month).month}월 메모 사진` + (n > 1 ? ` (${n}장 중)` : '');
+      } else if (cur && cur.kind === 'weekMemo') {
+        const n = weekMemoPhotos(cur.date).length;
+        label.textContent = '이번 주 메모 사진' + (n > 1 ? ` (${n}장 중)` : '');
       } else {
         const n = state.photoSel && state.photoSel.kind === 'day' && state.weekDays && state.weekDays[state.photoSel.date]
           ? (state.weekDays[state.photoSel.date].photos || []).length : 0;
@@ -2219,7 +2443,7 @@
   function zoomWeekTo(z, focalClient) {
     const page = $('#wdPage');
     const scroll = $('#wdScroll');
-    const zNext = clampNum(z, 1, 3);
+    const zNext = clampNum(z, WEEK_ZOOM_MIN, WEEK_ZOOM_MAX);
     if (!page || !scroll) { state.weekZoom = zNext; applyWeekZoom(); return; }
     const r0 = page.getBoundingClientRect();
     let focal = focalClient;
@@ -2320,7 +2544,7 @@
         moved = true;
       }
       // 2) 손가락 중간점 아래의 종이 지점을 고정한 채 배율을 바꾼다
-      const z = clampNum(base * dist(e.touches) / dist0, 1, 3);
+      const z = clampNum(base * dist(e.touches) / dist0, WEEK_ZOOM_MIN, WEEK_ZOOM_MAX);
       if (Math.abs(z - (state.weekZoom || 1)) > 0.002) {
         zoomWeekTo(z, m);
         moved = true;
@@ -3015,8 +3239,10 @@
     const end = isMonthEnd(day.date);
     if (end && monthSum && monthSum.sum > 0) {
       const word = full ? '충전 합계' : '합계';
-      return `<span class="${P}-ev total" title="${monthSum.month}월 전기차 ${word} ${evWonText(monthSum.sum)} (${monthSum.n}회)">` +
-        `⚡${monthSum.month}월 ${word} ${evWonText(monthSum.sum)}</span>`;
+      // v1.4.0 — 글자가 긴 ‘○월 합계’ 배지는 머리줄 오른쪽에서 잘리지 않도록 한 줄을 다 쓰고
+      //   오른쪽에 붙인다 (칸 폭이 좁아도 다음 줄에 온전히 들어간다)
+      return `<span class="${P}-evrow"><span class="${P}-ev total" title="${monthSum.month}월 전기차 ${word} ${evWonText(monthSum.sum)} (${monthSum.n}회)">` +
+        `⚡${monthSum.month}월 ${word} ${evWonText(monthSum.sum)}</span></span>`;
     }
     const v = evChargeOf(day);
     return v > 0 ? `<span class="${P}-ev" title="전기차 충전">⚡${evWonText(v)}</span>` : '';
@@ -3592,6 +3818,7 @@
       el.tabIndex = 0;
       el.innerHTML = u ? `<img src="${u}" data-pid="${esc(p.id)}" alt="">` : '';
       if (p.aim && AIM_LABEL[p.aim]) el.insertAdjacentHTML('beforeend', `<span class="thumb-tag">${AIM_LABEL[p.aim]}</span>`);
+      el.appendChild(makeThumbMove(() => openMovePhotoModal(p.id, day.date, 'account')));
       el.appendChild(makeThumbDelete(() => deleteAccPhoto(p.id)));
       el.addEventListener('click', () => openLightbox(list, list.findIndex(x => x.id === p.id), 'account'));
       el.addEventListener('keydown', e => {
@@ -3990,6 +4217,7 @@
       el.setAttribute('role', 'button');
       el.tabIndex = 0;
       el.innerHTML = u ? `<img src="${u}" data-pid="${esc(p.id)}" alt="">` : '';
+      el.appendChild(makeThumbMove(() => openMovePhotoModal(p.id, day.date, 'day')));
       el.appendChild(makeThumbDelete(() => deleteDayPhoto(p.id)));
       el.addEventListener('click', () => openLightbox(list, list.findIndex(x => x.id === p.id), 'day'));
       el.addEventListener('keydown', e => {
@@ -4011,6 +4239,12 @@
   async function paintLightbox() {
     const { list, idx } = state.lightbox;
     $('#lbCount').textContent = `${idx + 1} / ${list.length}`;
+    // 📅 다른 날짜로 — 일간 사진·계좌 캡처에만 (주간/월별 메모 사진은 그 자리에 그대로)
+    const mv = $('#lbMove');
+    if (mv) {
+      const cat = state.lightbox.cat || 'day';
+      mv.hidden = !(cat === 'day' || cat === 'account');
+    }
     const img = $('#lbImg');
     lb.s = 1; lb.x = 0; lb.y = 0;      // 사진을 바꾸면 늘 ’화면에 맞춤’부터
     lbTap = { t: 0, x: 0, y: 0 };
@@ -4238,6 +4472,126 @@
     });
     return b;
   }
+  /** 썸네일 좌측 위 📅 — 이 사진을 다른 날짜로 옮기거나 복사한다 (v1.4.0) */
+  function makeThumbMove(onPick) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'thumb-move';
+    b.setAttribute('aria-label', '이 사진을 다른 날짜로');
+    b.title = '다른 날짜로 이동·복사';
+    b.textContent = '📅';
+    b.addEventListener('pointerdown', e => e.stopPropagation());
+    b.addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      onPick();
+    });
+    return b;
+  }
+
+  /* ---------------- 사진을 다른 날짜로 옮기기·복사하기 (v1.4.0) ----------------
+     일간 사진 목록·계좌 캡처·사진 크게 보기에서 📅 를 누르면 날짜를 골라
+       · 이동 — 그 날짜에서 빼고 새 날짜에 넣는다 (사진 원본의 day 도 새 날짜로)
+       · 복사 — 사진을 하나 더 담아 새 날짜에 넣는다 (원래 날짜 그대로)
+     저장은 날 기록 그대로라 폰↔PC 동기화에도 바로 실려 간다. */
+  let movePhotoState = null;
+  function openMovePhotoModal(pid, fromDate, cat) {
+    const modal = $('#movePhotoModal');
+    const inp = $('#movePhotoDate');
+    if (!modal || !inp || !pid || !fromDate) return;
+    movePhotoState = { pid: String(pid), fromDate: String(fromDate), cat: cat || 'day' };
+    inp.value = String(fromDate);
+    const body = $('#movePhotoBody');
+    if (body) {
+      body.innerHTML = `${esc(searchDayLabel(fromDate))} 사진입니다.<br>날짜를 고른 뒤 <b>이동</b> 또는 <b>복사</b>를 누르세요.`;
+    }
+    modal.classList.remove('hidden');
+  }
+  function closeMovePhotoModal() {
+    const modal = $('#movePhotoModal');
+    if (modal) modal.classList.add('hidden');
+  }
+  /** 그 날 기록에서 사진 목록(일반/계좌)을 꺼낸다 */
+  function photoListOf(day, cat) {
+    if (!day) return [];
+    if (cat === 'account') {
+      if (!day.account || typeof day.account !== 'object') day.account = { amount: '', profit: '', pension: '', isa: '', note: '', photos: [], index: null };
+      if (!Array.isArray(day.account.photos)) day.account.photos = [];
+      return day.account.photos;
+    }
+    if (!Array.isArray(day.photos)) day.photos = [];
+    return day.photos;
+  }
+  async function transferPhotoToDate(mode) {
+    const st = movePhotoState;
+    const inp = $('#movePhotoDate');
+    const target = inp ? String(inp.value || '').trim() : '';
+    if (!st) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(target)) { toast('옮길 날짜를 골라 주세요', 2600); return; }
+    if (target === st.fromDate) { toast('같은 날짜입니다 — 다른 날짜를 골라 주세요', 2800); return; }
+    const copy = mode === 'copy';
+    closeMovePhotoModal();
+    busy(true, copy ? '사진을 복사하는 중…' : '사진을 옮기는 중…');
+    try {
+      const src = await getDay(st.fromDate);
+      const srcList = photoListOf(src, st.cat);
+      const idx = srcList.findIndex(p => p.id === st.pid);
+      if (idx < 0) { toast('사진을 찾지 못했습니다 — 화면을 새로 고쳐 보세요', 3200); return; }
+      const meta = Object.assign({}, srcList[idx]);
+      const rec = await getPhoto(st.pid);
+      const tgt = await getDay(target);
+      const tgtList = photoListOf(tgt, st.cat);
+      let placedId = st.pid;
+      if (copy) {
+        if (!rec || !rec.blob) throw new Error('사진 원본을 읽지 못했습니다');
+        placedId = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        await putPhoto(Object.assign({}, rec, { id: placedId, day: target, ts: Date.now() }));
+      } else {
+        srcList.splice(idx, 1);
+        if (rec) await putPhoto(Object.assign({}, rec, { day: target }));
+      }
+      const placed = { id: placedId, w: Number(meta.w) || 0, h: Number(meta.h) || 0, ts: Number(meta.ts) || Date.now() };
+      tgtList.push(placed);
+      if (mode === 'move') await putDay(src);
+      await putDay(tgt);
+      // 화면에 들고 있는 기록도 함께 맞춘다
+      if (state.weekDays) { delete state.weekDays[st.fromDate]; delete state.weekDays[target]; }
+      if (state.dayData && state.dayData.date === st.fromDate) state.dayData = src;
+      if (state.dayData && state.dayData.date === target) state.dayData = tgt;
+      if (state.view === 'day' && state.dayData) {
+        await renderPhotoGrid(state.dayData);
+        await renderAccPhotos(state.dayData);
+      }
+      revokeAll();
+      const label = searchDayLabel(target);
+      toast(`${label}로 ${copy ? '복사' : '이동'}했습니다`, 3200);
+      if (!copy) {
+        // [되돌리기] — 원래 날짜로 되돌린다
+        setTimeout(() => {
+          toastUndo(`${label}로 옮겼습니다`, async () => {
+            const s2 = await getDay(st.fromDate);
+            const t2 = await getDay(target);
+            const tl = photoListOf(t2, st.cat);
+            const i2 = tl.findIndex(p => p.id === placedId);
+            if (i2 >= 0) tl.splice(i2, 1);
+            photoListOf(s2, st.cat).splice(Math.min(idx, photoListOf(s2, st.cat).length), 0, meta);
+            const r2 = await getPhoto(placedId);
+            if (r2) await putPhoto(Object.assign({}, r2, { day: st.fromDate }));
+            await putDay(s2); await putDay(t2);
+            if (state.weekDays) { delete state.weekDays[st.fromDate]; delete state.weekDays[target]; }
+            if (state.dayData && (state.dayData.date === st.fromDate || state.dayData.date === target)) {
+              state.dayData = await getDay(state.dayData.date);
+              await renderPhotoGrid(state.dayData);
+              await renderAccPhotos(state.dayData);
+            }
+          }, 8000);
+        }, 60);
+      }
+    } catch (e) {
+      toast((copy ? '복사' : '이동') + '하지 못했습니다: ' + e.message, 4000);
+    } finally { busy(false); }
+  }
+
   function toastUndo(msg, onUndo, ms) {
     const el = $('#toast');
     el.innerHTML = `<span>${esc(msg)}</span><button type="button" class="toast-undo">되돌리기</button>`;
@@ -4882,7 +5236,7 @@
   function yearHead(day, evSum) {
     if (!day) return '';
     const sh = day.shift && SHIFTS[day.shift]
-      ? `<span class="yw-sh ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].label}</span>` : '';
+      ? `<span class="yw-sh ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].short}</span>` : '';
     const we = WEATHERS.find(w => w.k === day.weather);
     const mo = moodEmojis(day, 3);
     const med = day.meds && day.meds.done ? `<span class="yw-med" title="약 복용">💊</span>` : '';
@@ -4955,8 +5309,8 @@
   }
   /* 좁은 날짜 칸의 3칸 카드 — 세 칸이 같은 글자 크기를 쓰도록 가장 좁게 맞는 크기를 정한다.
      주간 종이 보기와 PDF(1년·한 달·주간)가 같은 함수를 써서 결과가 1px 안에서 같다. */
-  const ACCQ_V_MAX = 10.8, ACCQ_V_MIN = 5.4;
-  const ACCQ_S_MAX = 6.9, ACCQ_S_MIN = 4.4;
+  const ACCQ_V_MAX = 10.8, ACCQ_V_MIN = 3.8;
+  const ACCQ_S_MAX = 6.9, ACCQ_S_MIN = 3.2;
   /** 두 손가락으로 벌리는 동안 매 프레임 재지 않게 — 손을 떼고 잠시 뒤 한 번만 맞춘다 */
   let accFitTimer = 0;
   function scheduleAccFit(root) {
@@ -5095,10 +5449,7 @@
         <span class="yw-range">${mmd(week.start)} – ${mmd(week.end)} · ${week.no}번째 주</span>
       </div>
       <div class="yw-grid">
-        <div class="yw-cell yw-fill">
-          <div class="yw-memo-head">MEMO</div>
-          <div class="yw-ruled yw-memo-body"></div>
-        </div>
+        ${await weekMemoCellHtml(week, days, 'yw', id => yearPhotoUrl(id, photoMaxSide))}
         ${cells[0]}${cells[1]}${cells[2]}
         ${cells[3]}${cells[4]}${cells[5]}${cells[6]}
       </div>`;
@@ -5125,7 +5476,7 @@
     const days = month
       ? await getDaysRange(ymd(addDays(new Date(year, month - 1, 1), -7)),
                            ymd(addDays(new Date(year, month, 0), 7)))
-      : await getDaysRange(`${year}-01-01`, `${year}-12-31`);
+      : await getDaysRange(ymd(addDays(new Date(year, 0, 1), -7)), `${year}-12-31`);
     const legacyRecs = {};
     (await getAllMonths()).forEach(m => { legacyRecs[m.month] = m; });
     // 전날 대비를 한 줄에 넣기 위해 날짜별 직전 계좌 합계를 미리 계산해 둔다
@@ -5264,6 +5615,7 @@
         meds: d.meds || { done: false, time: '', note: '', morning: false, lunch: false, evening: false },
         shopping: d.shopping || [],
         account: await exportAccount(d),
+        weekMemo: await exportWeekMemo(d),
         updatedAt: d.updatedAt || 0
       });
     }
@@ -5272,6 +5624,23 @@
       exportedAt: new Date().toISOString(), days: out, months: await exportMonths(), memos: await exportMemos()
     };
   }
+  /** 주간 종이 MEMO 칸 — 글과 사진을 백업에 함께 담는다 (v1.4.0) */
+  async function exportWeekMemo(d) {
+    const wm = d && d.weekMemo;
+    if (!wm || typeof wm !== 'object') return null;
+    const photos = [];
+    for (const p of (wm.photos || [])) {
+      const rec = await getPhoto(p.id);
+      if (!rec) continue;
+      photos.push({
+        id: rec.id, w: rec.w, h: rec.h, ts: rec.ts, dataUrl: await blobToDataUrlSafe(rec.blob),
+        layout: photoLayoutOf(p)
+      });
+    }
+    if (!String(wm.note || '').trim() && !photos.length) return null;
+    return { note: String(wm.note || ''), photos };
+  }
+
   async function exportMonths() {
     const out = [];
     for (const m of await getAllMonths()) {
@@ -5434,6 +5803,30 @@
         merged.photos.push(row);
         haveIds.add(rec.id);
         photoCount++;
+      }
+      // 주간 MEMO 칸 (v1.4.0) — 글이 있으면 담고, 사진은 원본을 다시 담는다
+      if (d.weekMemo && typeof d.weekMemo === 'object') {
+        const wm = weekMemoOf(merged);
+        if (typeof d.weekMemo.note === 'string' && d.weekMemo.note) wm.note = d.weekMemo.note;
+        const have = new Set(wm.photos.map(p => p.id));
+        for (const p of (d.weekMemo.photos || [])) {
+          const L = photoLayoutOf(p);
+          const exist = wm.photos.find(x => x.id === p.id);
+          if (exist) { if (L && !exist.layout) exist.layout = L; continue; }
+          if (!p.dataUrl || have.has(p.id)) continue;
+          const blob = dataUrlToBlob(p.dataUrl);
+          const rec = {
+            id: p.id || newId(), day: d.date, cat: 'week', blob, thumb: await makeThumb(blob),
+            w: p.w || 0, h: p.h || 0, ts: p.ts || Date.now()
+          };
+          await putPhoto(rec);
+          const row = { id: rec.id, w: rec.w, h: rec.h, ts: rec.ts };
+          if (L) row.layout = L;
+          wm.photos.push(row);
+          have.add(rec.id);
+          photoCount++;
+        }
+        if (!wm.note && !wm.photos.length) delete merged.weekMemo;
       }
       await putDay(merged);
       n++;
@@ -6290,6 +6683,13 @@
         const ph = t.closest('.wd-ph');
         if (!ph) return;
         ev.preventDefault(); ev.stopPropagation();
+        if (isWeekMemoDate(ph.dataset.date)) {
+          const list = weekMemoPhotos(ph.dataset.date);
+          if (!list.length) return;
+          openLightbox(list, Math.max(0, list.findIndex(x => x.id === ph.dataset.pid)), 'week',
+            { date: weekMemoDateOf(ph.dataset.date) });
+          return;
+        }
         const day = state.weekDays ? state.weekDays[ph.dataset.date] : null;
         const list = (day && day.photos) || [];
         if (!list.length) return;
@@ -6683,6 +7083,16 @@
       state.lightbox.idx = (state.lightbox.idx + 1) % state.lightbox.list.length;
       await paintLightbox();
     });
+    // 📅 다른 날짜로 — 사진을 옮기거나 복사한다 (v1.4.0)
+    $('#lbMove').addEventListener('click', e => {
+      if (e) { e.preventDefault(); e.stopPropagation(); }
+      const p = state.lightbox.list[state.lightbox.idx];
+      const cat = state.lightbox.cat || 'day';
+      if (!p || (cat !== 'day' && cat !== 'account')) return;
+      const from = (state.dayData && state.dayData.date) || state.day || todayStr();
+      closeLightbox();
+      openMovePhotoModal(p.id, from, cat);
+    });
     // 🗑 휴지통 — 한 번 누르면 바로 지우고 전체화면을 닫은 뒤 그 화면을 즉시 다시 그린다
     $('#lbDelete').addEventListener('click', async e => {
       if (e) { e.preventDefault(); e.stopPropagation(); }
@@ -6703,8 +7113,18 @@
         return;
       }
       if (cat === 'account') { await deleteAccPhoto(p.id); return; }
+      if (cat === 'week') {
+        const ctx = state.lightbox.ctx || {};
+        await deleteWeekMemoPhoto(ctx.date || ymd(addDays(state.weekStart, -1)), p.id);
+        return;
+      }
       await deleteDayPhoto(p.id);
     });
+
+    $('#movePhotoCancel').addEventListener('click', () => closeMovePhotoModal());
+    $('#movePhotoMove').addEventListener('click', () => transferPhotoToDate('move'));
+    $('#movePhotoCopy').addEventListener('click', () => transferPhotoToDate('copy'));
+    $$('[data-close="movePhotoModal"]').forEach(b => b.addEventListener('click', () => closeMovePhotoModal()));
 
     $('#dayDelete').addEventListener('click', async () => {
       const ok = await confirmDialog('이 날 기록 지우기', '메모·일정·사진을 포함해 이 날의 기록을 모두 지웁니다.');
@@ -6912,6 +7332,36 @@
         h: Math.round(im.getBoundingClientRect().height * 10) / 10
       }))
     }),
+    // 미리보기·점검용: 주간 MEMO 칸 · 사진 다른 날짜로 (v1.4.0)
+    weekMemoDebug: async dateKey => {
+      const d = await getDay(dateKey);
+      const wm = normalizeWeekMemo((d && d.weekMemo) || { note: '', photos: [] });
+      return { note: wm.note || '', photos: (wm.photos || []).map(p => ({ id: p.id, w: p.w, h: p.h, layout: p.layout || null })) };
+    },
+    weekMemoAdd: async (dateKey, files) => await addWeekMemoPhotos(dateKey, files),
+    dayPhotoLists: async date => {
+      const d = await getDay(date);
+      const wm = normalizeWeekMemo((d && d.weekMemo) || { note: '', photos: [] });
+      return { day: (d.photos || []).map(p => p.id), account: ((d.account && d.account.photos) || []).map(p => p.id),
+               week: (wm.photos || []).map(p => p.id) };
+    },
+    photoExists: async pid => { const r = await getPhoto(pid); return !!r; },
+    photoInfo: async pid => { const r = await getPhoto(pid); return r ? { day: r.day, cat: r.cat, w: r.w, h: r.h } : null; },
+    movePhoto: async (pid, from, cat, target, mode) => {
+      movePhotoState = { pid: String(pid), fromDate: String(from), cat: cat || 'day' };
+      const inp = $('#movePhotoDate');
+      if (inp) inp.value = String(target || '');
+      await transferPhotoToDate(mode === 'copy' ? 'copy' : 'move');
+      return true;
+    },
+    weekMemoPdf: async () => {
+      await buildWeekPrintHere();
+      const host = $('#yearPrint');
+      const cell = host ? host.querySelector('.yw-wm') : null;
+      const note = cell ? (cell.querySelector('.yw-wm-note') || {}).textContent || '' : '';
+      const imgs = cell ? Array.from(cell.querySelectorAll('.yw-ph')).map(el => el.dataset.pid) : [];
+      return { note: note, imgs: imgs, cellW: cell ? Math.round(cell.getBoundingClientRect().width) : 0 };
+    },
     weekZoomTo: (z, x, y) => {
       const focal = (typeof x === 'number' && typeof y === 'number') ? { x, y } : null;
       zoomWeekTo(z, focal);

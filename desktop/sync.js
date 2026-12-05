@@ -13,7 +13,7 @@
            지운 날짜는 '지움 표시'를 남겨 양쪽에서 함께 지운다.
    ============================================================ */
 (function () {
-  const VERSION = '1.3.11';
+  const VERSION = '1.4.0';
   const IS_PC = !window.NurungjiBridge;
   const KEY = 'nurungji.sync.v1';
   const SYNC_NAME = 'nurungji_diary_sync.json';
@@ -206,8 +206,17 @@
       meds: Object.assign({ done: false, time: '', note: '', morning: false, lunch: false, evening: false }, d.meds || {}),
       shopping: d.shopping || [],
       account: acctRecord(d.account),
+      weekMemo: weekMemoRecord(d.weekMemo),
       updatedAt: d.updatedAt || 0
     };
+  }
+  /** 주간 종이 MEMO 칸 (v1.4.0) — 그 주 일요일 기록에 담긴 글·사진 */
+  function weekMemoRecord(wm) {
+    if (!wm || typeof wm !== 'object') return null;
+    const photos = (wm.photos || []).map(photoMeta);
+    const note = String(wm.note || '');
+    if (!note && !photos.length) return null;
+    return { note: note, photos: photos };
   }
   function monthRecord(m) {
     return {
@@ -248,6 +257,7 @@
     (recs.days || []).forEach(d => {
       (d.photos || []).forEach(p => p && p.id && ids.add(p.id));
       ((d.account && d.account.photos) || []).forEach(p => p && p.id && ids.add(p.id));
+      ((d.weekMemo && d.weekMemo.photos) || []).forEach(p => p && p.id && ids.add(p.id));
     });
     (recs.months || []).forEach(m => (m.items || []).forEach(it => (it.photos || []).forEach(p => p && p.id && ids.add(p.id))));
     (recs.memos || []).forEach(m => (m.items || []).forEach(it => { if (it && it.photoId) ids.add(it.photoId); }));
@@ -504,6 +514,16 @@
         have.add(p.id);
       }
     });
+    if (base.weekMemo && other.weekMemo) {
+      const h3 = new Set((base.weekMemo.photos || []).map(p => p && p.id).filter(Boolean));
+      (other.weekMemo.photos || []).forEach(p => {
+        if (p && p.id && !h3.has(p.id) && Number(p.ts || 0) > (Number(baseTs) || 0)) {
+          base.weekMemo.photos = base.weekMemo.photos || [];
+          base.weekMemo.photos.push(p);
+          h3.add(p.id);
+        }
+      });
+    }
     if (base.account && other.account) {
       const h2 = new Set((base.account.photos || []).map(p => p && p.id).filter(Boolean));
       (other.account.photos || []).forEach(p => {
@@ -556,6 +576,14 @@
       rec.photos = (d.photos || []).map(p => ({ id: p.id, w: p.w || 0, h: p.h || 0, ts: p.ts || 0, layout: p.layout || null }));
       if (rec.photos.every(p => !p.layout)) rec.photos.forEach(p => delete p.layout);
       if (rec.account) rec.account.photos = ((d.account && d.account.photos) || []).map(p => ({ id: p.id, w: p.w || 0, h: p.h || 0, ts: p.ts || 0 }));
+      if (rec.weekMemo && typeof rec.weekMemo === 'object') {
+        rec.weekMemo = {
+          note: String(rec.weekMemo.note || ''),
+          photos: (rec.weekMemo.photos || []).map(p => ({ id: p.id, w: p.w || 0, h: p.h || 0, ts: p.ts || 0, layout: p.layout || null }))
+        };
+        if (!rec.weekMemo.note && !rec.weekMemo.photos.length) delete rec.weekMemo;
+        else if (rec.weekMemo.photos.every(p => !p.layout)) rec.weekMemo.photos.forEach(p => delete p.layout);
+      }
       await storePut('days', rec);
       nDays++;
     }
@@ -607,6 +635,7 @@
     (merged.days || []).forEach(d => {
       (d.photos || []).forEach(p => addNeed(p && p.id, d.date, 'day'));
       ((d.account && d.account.photos) || []).forEach(p => addNeed(p && p.id, d.date, 'account'));
+      ((d.weekMemo && d.weekMemo.photos) || []).forEach(p => addNeed(p && p.id, d.date, 'week'));
     });
     (merged.months || []).forEach(m => (m.items || []).forEach(it => (it.photos || []).forEach(p => addNeed(p && p.id, m.month, 'archive'))));
     (merged.memos || []).forEach(m => (m.items || []).forEach(it => addNeed(it && it.photoId, m.month, 'memo')));

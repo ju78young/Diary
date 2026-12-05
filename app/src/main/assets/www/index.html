@@ -71,6 +71,8 @@
         <button class="mini-btn" id="wpbReset">초기화</button>
         <button class="mini-btn solid" id="wpbDone">완료</button>
       </div>
+      <!-- 주간 MEMO 칸 ＋ 사진 — 고른 사진은 그 주 일요일 기록에 원본 화질로 담긴다 -->
+      <input type="file" id="wmPhotoInput" accept="image/*" multiple hidden>
       <div class="wd-scroll" id="wdScroll">
         <div class="wd-page" id="wdPage"></div>
       </div>
@@ -503,6 +505,7 @@
     <div class="lb-bar">
       <span id="lbCount">1 / 3</span>
       <span class="lb-tools">
+        <button class="icon-btn small" id="lbMove" title="다른 날짜로 이동·복사" aria-label="다른 날짜로">📅</button>
         <button class="icon-btn small" id="lbCrop" title="자르기" aria-label="사진 자르기">✂️</button>
         <button class="icon-btn small" id="lbDelete" title="삭제">🗑</button>
         <button class="icon-btn small" data-close="lightbox" aria-label="닫기">✕</button>
@@ -521,6 +524,23 @@
       <button type="button" class="mini-btn lb-zbtn" id="lbZoomIn" aria-label="확대">＋</button>
       <button type="button" class="mini-btn lb-zbtn" id="lbZoomOne" aria-label="원본 1:1">1:1</button>
       <button type="button" class="mini-btn lb-zbtn" id="lbZoomFit" aria-label="화면에 맞춤">맞춤</button>
+    </div>
+  </div>
+
+  <!-- ============ 사진을 다른 날짜로 (이동·복사 · v1.4.0) ============ -->
+  <div class="modal-backdrop hidden" id="movePhotoModal">
+    <div class="sheet small" role="dialog" aria-modal="true" aria-labelledby="movePhotoTitle">
+      <div class="sheet-head"><h3 id="movePhotoTitle">사진을 다른 날짜로</h3></div>
+      <div class="sheet-body">
+        <p class="sect-desc" id="movePhotoBody">날짜를 고른 뒤 <b>이동</b> 또는 <b>복사</b>를 누르세요.</p>
+        <label class="move-date-label" for="movePhotoDate">옮길 날짜</label>
+        <input type="date" id="movePhotoDate" class="text-input">
+        <div class="btn-row end">
+          <button class="btn" id="movePhotoCancel">취소</button>
+          <button class="btn" id="movePhotoCopy">복사</button>
+          <button class="btn solid" id="movePhotoMove">이동</button>
+        </div>
+      </div>
     </div>
   </div>
 

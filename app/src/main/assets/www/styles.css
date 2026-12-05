@@ -368,7 +368,10 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .wd-dwd{font-size:7.2pt;letter-spacing:.08em;color:#8A7F6A;font-weight:700}
 .wd-dwd.sun{color:#B4482F}
 .wd-dwd.sat{color:#3F6E9A}
-.wd-sh{font-size:6.6pt;padding:0 1.1mm;border-radius:.8mm;background:#E8F0E2;color:#3F5533;white-space:nowrap;font-weight:700}
+/* v1.4.0 — 근무현황 배지도 4글자(오전근무·휴일근무·오후반차)까지 그대로 보인다.
+   칸 머리줄이 좁아도 배지가 잘리지 않도록 글자·여백을 조금 줄이고, 넘칠 때는
+   배지가 다음 줄로 내려가 칸 폭 안에 들어간다. */
+.wd-sh{font-size:6.2pt;padding:0 .9mm;border-radius:.8mm;background:#E8F0E2;color:#3F5533;white-space:nowrap;font-weight:700;max-width:100%;overflow:hidden;flex:0 0 auto}
 .wd-sh.afternoon{background:#FBEFD9;color:#8A6A20}
 .wd-sh.night{background:#E7E4F3;color:#4B4276}
 .wd-sh.off,.wd-sh.vacation{background:#F0EDE6;color:#7A6E58}
@@ -387,9 +390,11 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 /* 줄어든 칸에서도 줄끼리 겹치지 않게 — 넘치는 줄은 아래에서 잘린다 */
 .wd-dbody > *{flex:0 0 auto}
 /* 칸 안 내용은 필요한 만큼만 쓰고, 맨 아래 자금현황 줄은 칸 바닥에 붙여 둔다 */
-.wd-dinner{flex:0 0 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:var(--wk-gap-in)}
+/* v1.4.0 — 본문이 길어도 계좌 카드와 절대 겹치지 않게: 본문 영역(.wd-darea) 안에서만
+   자라고, 넘치는 줄은 본문 안에서 잘린다(예전엔 본문이 계좌 줄 위로 흘러나와 글자가 겹쳤다) */
+.wd-dinner{flex:0 1 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:var(--wk-gap-in)}
 /* 사진 자리 좌표 공간 — 계좌 줄을 뺀 본문 전체 (사진은 0~100%로 이 안에 놓인다) */
-.wd-darea{flex:1 1 auto;min-height:0;position:relative;display:flex;flex-direction:column}
+.wd-darea{flex:1 1 auto;min-height:0;position:relative;display:flex;flex-direction:column;overflow:hidden}
 .wd-dinner > *{flex:0 0 auto}
 .wd-dbody.ruled{background-image:repeating-linear-gradient(#fff 0 var(--wk-rule-1),#EDE6D6 var(--wk-rule-1) var(--wk-rule-2))}
 .wd-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -476,6 +481,36 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   border-bottom:.25mm solid #DED3BD;flex:none;font-weight:700;
 }
 .wd-memo-body{flex:1;min-height:0;background-image:repeating-linear-gradient(#FCFAF4 0 var(--wk-rule-1),#EDE6D6 var(--wk-rule-1) var(--wk-rule-2))}
+/* ── 주간 MEMO 칸에 바로 쓰기 (v1.4.0) ──────────────────────────
+   칸을 누르면 그 자리에서 글을 쓰고(자동 저장) ＋ 사진으로 사진을 붙인다.
+   사진은 날짜 칸 사진과 같은 ‘칸 폭 기준’ 좌표로 놓여 PDF 에도 같은 자리로 찍힌다. */
+.wd-wm .wd-memo-head{display:flex;align-items:center;justify-content:space-between;letter-spacing:.24em;padding:.5mm .9mm .5mm 1.3mm}
+.wd-wm-title{flex:0 0 auto}
+.wd-wm-add{
+  flex:0 0 auto;font-family:inherit;font-size:4.8pt;letter-spacing:0;line-height:1.2;
+  padding:.3mm .8mm;border:.2mm solid #D8CEBB;border-radius:.8mm;background:#FFFDF9;color:#6B6153;
+  font-weight:700;cursor:pointer;
+}
+.wd-wm-add:active{background:#F1E9D8}
+.wd-wm-body{position:relative;overflow:hidden}
+.wd-wm-input{
+  position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;
+  margin:0;border:0;background:transparent;resize:none;display:block;
+  font-family:inherit;font-size:var(--wk-body-size);line-height:var(--wk-rule-1);
+  color:#4A5450;padding:0 1.4mm;letter-spacing:-.01em;
+  white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;overflow:hidden;outline:none;
+}
+.wd-wm-input::placeholder{color:#C2B7A2}
+/* 사진 배치 중에는 글쓰기 대신 사진을 끌 수 있게 */
+.week-diary.photo-mode .wd-wm-input{pointer-events:none}
+.wd-wm .wd-phlayer{pointer-events:none}
+.wd-wm .wd-ph{pointer-events:auto}
+.wd-wm .wd-ph.sel{outline:2px solid #B96B45;outline-offset:1px;border-radius:3px}
+.yw-wm-body{position:relative;overflow:hidden}
+.yw-wm-note{
+  font-size:var(--wk-body-size);line-height:var(--wk-rule-1);color:#4A5450;
+  padding:0 1.4mm;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;
+}
 .wd-hint{font-size:11px;color:var(--ink-3);text-align:center;line-height:1.5}
 .wd-acc-line.empty{color:#A79A82;font-weight:600;border-top:none}
 
@@ -824,6 +859,19 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   border:1.5px solid rgba(255,255,255,.75);box-shadow:0 1px 4px rgba(0,0,0,.3);
 }
 .thumb-del:active{transform:scale(.9);background:rgba(150,40,30,.92)}
+/* 썸네일 좌측 위 📅 — 이 사진을 다른 날짜로 옮기거나 복사한다 (v1.4.0) */
+.thumb-move{
+  position:absolute;left:2px;top:2px;z-index:3;
+  width:26px;height:26px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  background:rgba(28,22,15,.72);color:#FFF;font-size:12px;line-height:1;
+  border:1.5px solid rgba(255,255,255,.75);box-shadow:0 1px 4px rgba(0,0,0,.3);padding:0;
+}
+.thumb-move:active{transform:scale(.9);background:rgba(60,90,60,.95)}
+/* 사진 다른 날짜로 — 날짜 고르기 창 */
+.move-date-label{display:block;font-size:12px;font-weight:750;color:var(--ink-2);margin:10px 0 5px}
+#movePhotoDate{width:100%;font-size:15px;padding:9px 10px}
+#movePhotoBody b{color:var(--ink)}
 /* 월별 메모 캔버스 사진의 ✕ */
 .mm-del{
   position:absolute;top:-9px;right:-9px;z-index:4;
@@ -1268,7 +1316,7 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .yw-dwd{font-size:7.2pt;letter-spacing:.08em;color:#8A7F6A}
 .yw-dwd.sun{color:#B4482F}
 .yw-dwd.sat{color:#3F6E9A}
-.yw-sh{font-size:6.6pt;padding:0 1.1mm;border-radius:0.8mm;background:#E8F0E2;color:#3F5533;white-space:nowrap}
+.yw-sh{font-size:6.2pt;padding:0 .9mm;border-radius:0.8mm;background:#E8F0E2;color:#3F5533;white-space:nowrap;max-width:100%;overflow:hidden}
 .yw-sh.afternoon{background:#FBEFD9;color:#8A6A20}
 .yw-sh.night{background:#E7E4F3;color:#4B4276}
 .yw-sh.off,.yw-sh.vacation{background:#F0EDE6;color:#7A6E58}
@@ -1280,7 +1328,7 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .yw-mood .mood-more{font-size:6pt;font-weight:800;color:#8A6A20;letter-spacing:0;margin-left:.8mm}
 .yw-temp{font-size:7pt;color:#8A7F6A}
 .yw-dbody{flex:1;min-height:0;padding:var(--wk-body-pad);font-size:var(--wk-body-size);line-height:var(--wk-body-lh);color:#3A4744;overflow:hidden;position:relative;display:flex;flex-direction:column}
-.yw-darea{flex:1 1 auto;min-height:0;position:relative;display:flex;flex-direction:column}
+.yw-darea{flex:1 1 auto;min-height:0;position:relative;display:flex;flex-direction:column;overflow:hidden}
 .yw-ruled{background-image:repeating-linear-gradient(#fff 0 var(--wk-rule-1),#EDE6D6 var(--wk-rule-1) var(--wk-rule-2))}
 .yw-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .yw-line b{color:#7A6E58;font-weight:600}
@@ -1350,7 +1398,7 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   .schedule-editor,.weather-row,.shift-row,.med-btn,.med-once,.med-time,.photo-hint,
   .schedule-hint,.week-foot,.month-legend,.month-foot,.toast,.busy,
   .modal-backdrop,.lightbox,input[type="file"],.day-foot,
-  .thumb-del,
+  .thumb-del,.thumb-move,
   .card-hint,#addSchedule,#addPhoto,#addShop,.type-input,
   .ma-del,.ma-addphoto,#maAdd,.ma-foot,.acc-foot,.acct-hint,
   .memo-months,.memo-topbar,.memo-tools,.memo-hint,.memo-line,.memo-legacy{display:none !important}
@@ -1414,6 +1462,11 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .dc-ev.total{background:#FBF0DC;border-color:#E8D2A6;color:#8A6A20}
 /* 머리줄이 넘칠 때는 기온 글자가 먼저 줄고 ⚡ 배지는 한 줄로 남는다 */
 .wd-dhead .wd-temp,.yw-dhead .yw-temp{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* v1.4.0 — 글자가 긴 ‘⚡○월 합계 …’ 배지는 머리줄의 한 줄을 통째로 써서 오른쪽에 붙는다.
+   좁은 칸에서도 오른쪽 끝에서 잘리지 않는다. */
+.wd-evrow,.yw-evrow{flex:0 0 100%;display:flex;justify-content:flex-end;min-width:0}
+.wd-evrow .wd-ev,.yw-evrow .yw-ev{margin-left:0;max-width:100%}
+.wd-ev,.yw-ev{min-width:0;overflow:hidden}
 
 /* ── 일간: ⚡ 전기차 충전 카드 ── */
 .ev-card .card-hint{font-weight:800;color:#8A6A20}
@@ -1461,7 +1514,7 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .yw-dhead .yw-med{font-size:7.6pt;line-height:1;color:#3F5533}
 
 /* PDF 날짜 칸도 화면과 같은 구조 — 본문(.yw-darea)이 자리를 채우고 계좌 줄은 칸 바닥에 */
-.yw-dinner{flex:0 0 auto;min-height:0;display:flex;flex-direction:column;gap:var(--wk-gap-in)}
+.yw-dinner{flex:0 1 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:var(--wk-gap-in)}
 
 /* ────────────────────────────────────────────────────────────────────────────
    🔍 내용 검색 (v1.3.1)

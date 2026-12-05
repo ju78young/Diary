@@ -3276,7 +3276,7 @@ def main():
 
                 go_diary_week("2026-11-30")      # 일~토 장이라 11.29 는 이 주 페이지에 있다
                 s29 = wd_shift("2026-11-29")
-                ok("주간 종이 칸에 휴일 배지", bool(s29) and s29["text"] == "휴일" and "holiday" in s29["cls"],
+                ok("주간 종이 칸에 휴일 배지", bool(s29) and s29["text"] == "휴일근무" and "holiday" in s29["cls"],
                    json.dumps(s29, ensure_ascii=False))
                 page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-23')")   # 목록은 월~일 7장
                 week_list()
