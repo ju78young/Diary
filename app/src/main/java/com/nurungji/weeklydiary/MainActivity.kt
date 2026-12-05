@@ -199,10 +199,12 @@ class MainActivity : ComponentActivity() {
         s.setSupportZoom(false)
         s.builtInZoomControls = false
         s.displayZoomControls = false
-        s.cacheMode = WebSettings.LOAD_DEFAULT
+        s.cacheMode = WebSettings.LOAD_NO_CACHE     // 덮어 설치 뒤 예전 app.js·styles.css 가 캐시에 남지 않게 (v1.4.1)
         s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
 
         webView.setBackgroundColor(Color.parseColor("#FBF6EC"))
+        // 업데이트 직후 한 번 비운다 — 앱 안 자산(file:///android_asset)은 다시 읽으면 그만이라 손해가 없다
+        webView.clearCache(true)
         webView.isVerticalScrollBarEnabled = true
 
         webView.webViewClient = object : WebViewClient() {

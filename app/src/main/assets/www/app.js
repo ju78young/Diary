@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.4.0';
-    } catch (e) { return '1.4.0'; }
+      return v || '1.4.1';
+    } catch (e) { return '1.4.1'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -162,6 +162,11 @@
   const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
   const addDays = (d, n) => { const x = new Date(d.getTime()); x.setDate(x.getDate() + n); return x; };
   const startOfWeek = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const w = x.getDay(); return addDays(x, w === 0 ? -6 : 1 - w); };
+  /** v1.4.1 — 다이어리 보기·목록 보기가 함께 쓰는 ‘일~토’ 주의 첫날(일요일).
+      state.weekStart 는 월요일이라 하루 물러나 쓴다. 두 화면의 날짜 범위가 어깨나지 않게 한 곳에서만 정한다. */
+  const weekFirstDay = weekStart => addDays(weekStart, -1);
+  /** 어떤 날짜가 속한 일~토 주의 월요일 — 일요일은 그 주의 첫날이라 다음 월요일이 기준이다 */
+  const weekStartOfDate = d => startOfWeek(addDays(d, 1));
   const firstOfMonth = d => new Date(d.getFullYear(), d.getMonth(), 1);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const todayStr = () => ymd(new Date());
@@ -811,7 +816,7 @@
 
   /* ---------------- 상태 ---------------- */
   const state = {
-    weekStart: startOfWeek(new Date()),
+    weekStart: weekStartOfDate(new Date()),
     weekMode: 'diary',          // 'diary' | 'list' — 주간 탭은 다이어리 보기가 기본
     weekZoom: 1,                // 다이어리 보기 확대 배율 (1 = 화면 폭 맞춤)
     photoMode: false,           // 사진 배치 모드 (v1.1.8) — 날짜 칸 사진을 끌어 옮긴다
@@ -1084,7 +1089,10 @@
   /* ---------------- 화면 전환 ---------------- */
   function updateHeader() {
     const t = $('#viewTitle'), r = $('#viewRange');
-    $$('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
+    // v1.4.1 — 화면과 탭을 하나로: ○월 메모 장이면 상단도 ‘월별 메모’가 켜진다
+    const tabView = (state.view === 'week' && state.weekMode === 'diary' && state.diaryPage === 'memo')
+      ? 'memo' : state.view;
+    $$('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === tabView));
     if (state.view === 'week' && state.weekMode === 'diary' && state.diaryPage === 'memo') {
       const ym = memoYearMonth(state.diaryMonth || memoMonthKey(new Date()));
       t.textContent = `${ym.year}년 ${ym.month}월 메모`;
@@ -1094,10 +1102,8 @@
     }
     if (state.view === 'week') {
       t.textContent = weekTitleOf(state.weekStart);
-      // 다이어리 보기는 굿노트 주간 장처럼 일~토로 보여 주므로 범위도 일~토로 적는다
-      r.textContent = state.weekMode === 'diary'
-        ? rangeLabel(addDays(state.weekStart, -1)) + ' (일~토)'
-        : rangeLabel(state.weekStart);
+      // v1.4.1 — 목록 보기도 다이어리 보기와 같은 일~토 주로 보여 준다 (두 화면의 날짜가 어긋나지 않게)
+      r.textContent = rangeLabel(weekFirstDay(state.weekStart)) + ' (일~토)';
     } else if (state.view === 'memo') {
       const ym = memoYearMonth(state.memoMonth);
       t.textContent = `${ym.year}년 ${ym.month}월 메모`;
@@ -1105,7 +1111,7 @@
     } else {
       const d = parseYmd(state.day);
       t.textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 ${WEEKDAYS[d.getDay()]}요일`;
-      r.textContent = weekTitleOf(startOfWeek(d)) + (state.day === todayStr() ? ' · 오늘' : '');
+      r.textContent = weekTitleOf(weekStartOfDate(d)) + (state.day === todayStr() ? ' · 오늘' : '');
     }
     document.title = '누룽지 다이어리 · ' + t.textContent;
   }
@@ -1114,12 +1120,14 @@
     if (state.view !== view && !opts.silent) state.prevView = state.view;
     state.view = view;
     const diary = view === 'week' && state.weekMode === 'diary';
+    // v1.4.1 — ○월 메모 장에서는 주간 도구(다이어리/목록·확대·사진 배치)를 보이지 않는다
+    const onMemoSheet = diary && state.diaryPage === 'memo';
     if (!diary && state.photoMode) setPhotoMode(false);
     if (view !== 'memo' && state.memo.photoMode) setMemoPhotoMode(false);   // 월별 메모를 떠나면 종이 보기로 돌아간다 (v1.2.2)
-    $('#weekBar').classList.toggle('hidden', view !== 'week');
+    $('#weekBar').classList.toggle('hidden', view !== 'week' || onMemoSheet);
     $('#weekView').classList.toggle('hidden', view !== 'week' || diary);
     $('#weekDiary').classList.toggle('hidden', !diary);
-    $('#weekZoom').classList.toggle('hidden', !diary);
+    $('#weekZoom').classList.toggle('hidden', !diary || onMemoSheet);
     $('#weekFoot').classList.toggle('hidden', view !== 'week' || diary);
     $('#memoView').classList.toggle('hidden', view !== 'memo');
     $('#dayView').classList.toggle('hidden', view !== 'day');
@@ -1136,16 +1144,18 @@
   async function renderWeek() {
     if (state.weekMode === 'diary') return renderWeekDiary();
     revokeAll();
-    const mon = state.weekStart;
-    const sun = addDays(mon, 6);
-    const days = await getDaysRange(ymd(mon), ymd(sun));
+    // v1.4.1 — 다이어리 보기(일~토)와 같은 7일을 같은 순서로 보여 준다.
+    //   예전엔 목록만 월~일이라 위 날짜 범위(11.30 – 12.6)가 다이어리 보기(11.29 – 12.5)와 어긋났다.
+    const start = weekFirstDay(state.weekStart);
+    const sun = addDays(start, 6);
+    const days = await getDaysRange(ymd(start), ymd(sun));
     const host = $('#weekView');
     host.innerHTML = '';
     const tstr = todayStr();
     let recorded = 0, photos = 0, scheds = 0, medsDone = 0;
 
     for (let i = 0; i < 7; i++) {
-      const date = addDays(mon, i);
+      const date = addDays(start, i);
       const ds = ymd(date);
       const day = days[ds] || emptyDay(ds);
       const hasData = dayHasData(day);
@@ -1229,13 +1239,15 @@
     if (!hasData) body += `<div class="dc-nodata">${isToday ? '오늘의 기록을 남겨 보세요' : '기록 없음'}</div>`;
 
     btn.innerHTML = `
-      <div class="dc-date">
-        <div class="dc-wd${wcls}">${WEEKDAYS[wd]}</div>
-        <div class="dc-num">${date.getDate()}</div>
-        ${isToday ? '<div class="dc-today-dot"></div>' : ''}
+      <div class="dc-head">
+        <div class="dc-date">
+          <span class="dc-md">${date.getMonth() + 1}.${pad(date.getDate())}</span>
+          <span class="dc-wd${wcls}">(${WEEKDAYS[wd]})</span>
+          ${isToday ? '<span class="dc-today-dot"></span>' : ''}
+        </div>
+        <div class="dc-badges">${badge}${wIco}${moodBadge}${medBadge}${evBadge}${temp}</div>
       </div>
       <div class="dc-main">
-        <div class="dc-badges">${badge}${wIco}${moodBadge}${medBadge}${evBadge}${temp}</div>
         ${body}
       </div>`;
     btn.addEventListener('click', () => openDay(day.date));
@@ -1269,7 +1281,7 @@
         ` aria-label="${m}월 주간으로">${m}</button>`;
     }
     s += `<button type="button" class="wd-tab memo${memoPage ? ' on' : ''}" data-m="memo"` +
-      ` aria-label="${activeMonth}월 메모로">memo</button></div>`;
+      ` aria-label="${activeMonth}월 월별 메모로">memo</button></div>`;
     return s;
   }
   /** 일~토 주 — 앱의 주(월요일 시작)에서 일요일로 물러나 굿노트 주간 장과 맞춘다 */
@@ -1324,7 +1336,7 @@
           <div class="yw-memo-head">MEMO</div>
           <div class="yw-ruled yw-memo-body yw-wm-body">
             <div class="yw-wm-note">${esc(wm.note || '')}</div>
-            ${photos}
+            ${photos ? `<div class="yw-pharea yw-wm-pharea">${photos}</div>` : ''}
           </div>
         </div>`;
     }
@@ -1334,7 +1346,7 @@
         <div class="wd-memo-body wd-wm-body">
           <textarea class="wd-wm-input" rows="1" maxlength="4000" spellcheck="false"
             placeholder="이번 주 메모…" aria-label="이번 주 메모">${esc(wm.note || '')}</textarea>
-          ${photos}
+          ${photos ? `<div class="wd-pharea wd-wm-pharea">${photos}</div>` : ''}
         </div>
       </div>`;
   }
@@ -1362,7 +1374,7 @@
               <div class="wd-dinner">
                 ${dayCellInner(day, prevMap[ds], { skipAccount: true, prefix: 'wd' })}
               </div>
-              ${photos}
+              ${photos ? `<div class="wd-pharea">${photos}</div>` : ''}
             </div>
             ${accountOneLine(day, prevMap[ds], 'wd-acc-line')}
           </div>
@@ -1388,8 +1400,9 @@
     if (!host) return;
     if (state.diaryPage === 'memo') return renderDiaryMemo();
     if (state.photoSel && state.photoSel.kind === 'diaryMemo') state.photoSel = null;   // ○월 메모 사진 선택은 메모 장에서만
+    host.style.removeProperty('width');   // 월 메모 장에서 맞춘 폭이 남아 있으면 지운다 (v1.4.1)
     const mon = state.weekStart;
-    const start = addDays(mon, -1);            // 일요일
+    const start = weekFirstDay(mon);           // 일요일 — 목록 보기와 같은 함수
     const end = addDays(start, 6);             // 토요일
     const days = await getDaysRange(ymd(start), ymd(end));
     const dates = [];
@@ -1471,7 +1484,7 @@
 
   /** 지금 다이어리 장이 가리키는 달 — 주간 장은 그 주의 목요일이 속한 달 */
   function diaryWeekInfo() {
-    return diaryWeekOf(addDays(state.weekStart, -1));
+    return diaryWeekOf(weekFirstDay(state.weekStart));
   }
   function weeksOfMonth(year, month) {
     return weeksOfYear(year).filter(w => weekMonthOf(w.start) === month);
@@ -1496,10 +1509,19 @@
   /** 머리줄 월 탭(1~12·memo)을 눌렀을 때 */
   async function goDiaryMonth(m) {
     const wk = diaryWeekInfo();
-    if (m === 'memo') return goDiaryMemo(wk.year, weekMonthOf(wk.start));
+    // v1.4.1 — 주간 장의 'memo' 색인은 상단 ‘월별 메모’ 화면으로 넘긴다.
+    //   주간 탭 안에서 월 메모 장이 뜨면 상단 탭은 ‘주간’인데 화면은 ○월 메모가 되어 헷갈렸다(사용자 제보).
+    if (m === 'memo') return openMonthMemo(wk.year, weekMonthOf(wk.start));
     return goDiaryMonthWeeks(wk.year, Number(m) || 1);
   }
-  /** 실제 다이어리처럼 — 그 달 마지막 주 다음은 그 달 메모 장, 그 다음은 다음 달 첫 주 */
+  /** 그 달 월별 메모(상단 ‘월별 메모’ 화면)를 바로 연는다 */
+  async function openMonthMemo(year, month) {
+    state.diaryPage = 'week';
+    state.memoMonth = `${year}-${pad(month)}`;
+    if (state.photoMode) setPhotoMode(false);
+    await setView('memo');
+  }
+  /** 실제 다이어리처럼 — 그 달 마지막 주 다음은 다음 달 첫 주 (v1.4.1: 월 메모 장으로 넘기지 않는다) */
   async function diaryGoNext() {
     if (state.diaryPage === 'memo') {
       const ym = memoYearMonth(state.diaryMonth);
@@ -1510,7 +1532,10 @@
     const month = weekMonthOf(wk.start);
     const weeks = weeksOfMonth(wk.year, month);
     const idx = weeks.findIndex(w => ymd(w.start) === ymd(wk.start));
-    if (idx >= 0 && idx === weeks.length - 1) return goDiaryMemo(wk.year, month);
+    if (idx >= 0 && idx === weeks.length - 1) {
+      const d = new Date(wk.year, month, 1);         // month 는 1~12 → 다음 달의 1일
+      return goDiaryMonthWeeks(d.getFullYear(), d.getMonth() + 1);
+    }
     state.weekStart = addDays(state.weekStart, 7);
     await renderWeekDiary();
   }
@@ -1529,7 +1554,11 @@
     const idx = weeks.findIndex(w => ymd(w.start) === ymd(wk.start));
     if (idx === 0) {
       const prev = new Date(wk.year, month - 2, 1);
-      return goDiaryMemo(prev.getFullYear(), prev.getMonth() + 1);
+      const prevWeeks = weeksOfMonth(prev.getFullYear(), prev.getMonth() + 1);
+      if (prevWeeks.length) {
+        state.weekStart = addDays(prevWeeks[prevWeeks.length - 1].start, 1);
+        return renderWeekDiary();
+      }
     }
     state.weekStart = addDays(state.weekStart, -7);
     await renderWeekDiary();
@@ -1656,6 +1685,9 @@
     // 화면과 몇 px 차이(가로 화면 7px 등)는 종이를 줄여 맞춘다 — 그 정도로는 글자가 그대로다
     if (room >= WD_PAPER_W - 12 && room < WD_PAPER_W) base = room;
     if (page) {
+      // v1.4.1 — ○월 메모 장(applyDiaryMemoSize)이 종이에 직접 넣어 둔 width 를 지운다.
+      //   그 값이 남으면 주간 장이 폰 폭(약 330px)으로 줄어 4열이 다시 찌그러진다(사용자 제보).
+      page.style.removeProperty('width');
       page.style.zoom = String((base / WD_PAPER_PX_W) * z);
       // 종이가 화면보다 넓으면(밀어서 보는 화면) 좌우 스크롤을 허용한다
       document.body.classList.toggle('wd-paper', base > room + 1);
@@ -1812,13 +1844,14 @@
     if (!box.width || !box.height) return;
     // 자르기로 사진 자유 배치 상자의 높이를 다시 계산할 때 쓰는 기준 비율 (앱 종이 칸만)
     if (layer.classList.contains('wd-phlayer')) state.wdLayerRatio = box.width / box.height;
-    // 기본 배치 — 칸 아래에 나란히. 사진 비율 그대로, 칸 높이의 46% 를 넘지 않게
+    // 기본 배치 — 칸 아래에 나란히. 사진 비율 그대로, 사진 영역이면 영역 높이의 90% 까지
+    const inArea = layer.parentElement && /(^|\s)(wd|yw)-pharea(\s|$)/.test(layer.parentElement.className || '');
     layer.querySelectorAll('.wd-phstrip, .yw-phstrip').forEach(strip => {
       const items = Array.from(strip.children);
       if (!items.length) return;
       const gap = 0.02 * box.width;
       const availW = box.width * 0.96 - gap * (items.length - 1);
-      const maxH = box.height * 0.46;
+      const maxH = box.height * (inArea ? 0.9 : 0.46);
       let w = availW / items.length;
       const arMin = Math.min.apply(null, items.map(el => Number(el.dataset.ar) || 0.75));
       if (arMin > 0 && w / arMin > maxH) w = maxH * arMin;
@@ -1854,9 +1887,47 @@
     if (host.isConnected) host.dataset.pq = 'screen';
   }
 
+  /** 사진 영역(.wd-pharea/.yw-pharea) 높이를 사진에 맞춰 정한다 (v1.4.1)
+      사진은 본문 글자 아래 전용 영역에만 놓이므로 일기·일정 글씨를 가릴 수 없다.
+      영역 높이는 지금 칸에서 사진이 들어갈 만큼만(본문 높이의 절반까지) 차지한다. */
+  function layoutPhotoAreas(root) {
+    // 사진 배치 중에는 영역을 넓게 잡아 끌 자리를 주고, 평소에는 본문 절반까지만 (v1.4.1)
+    const editing = !!(state.photoMode && !(root && root.closest && root.closest('#yearPrint')));
+    const areas = Array.from(((root || document).querySelectorAll('.wd-pharea, .yw-pharea')));
+    areas.forEach(area => {
+      const layer = area.querySelector('.wd-phlayer, .yw-phlayer');
+      const inner = area.closest('.wd-darea, .yw-darea') || area.parentElement;
+      if (!layer || !inner) { area.style.height = '0px'; return; }
+      const W = inner.clientWidth || area.clientWidth || 0;
+      if (!(W > 0)) return;                       // 아직 화면에 안 놓인 장은 건너뛴다
+      const full = inner.clientHeight || 0;       // 계좌 카드를 뺀 본문 높이 (flex:1 이라 사진과 무관하게 같다)
+      const cap = Math.max(18, full * (editing ? 0.85 : 0.5));   // 사진 영역이 본문을 다 먹지 않게
+      const arOf = el => { const v = Number(el.dataset.ar); return v > 0 ? v : 0.75; };
+      const free = Array.from(layer.querySelectorAll('.ph-free'));
+      const strip = Array.from(layer.querySelectorAll('.wd-phstrip > *, .yw-phstrip > *'));
+      const gap = Math.max(1, W * 0.02);
+      let need = 0;
+      free.forEach(el => {
+        const wPct = Math.min(100, Math.max(PH_MIN_W, Number(el.dataset.lw) || 30));
+        need = Math.max(need, (W * wPct / 100) / arOf(el));
+      });
+      if (strip.length) {
+        const each = Math.max(1, (W * 0.96 - gap * (strip.length - 1)) / strip.length);
+        need = Math.max(need, Math.max.apply(null, strip.map(el => each / arOf(el))) + gap);
+      }
+      // 사진 높이에만 맞춰 영역을 잡는다 — 사진의 y 로 높이를 정하면 다시 그릴 때마다
+      // 영역이 늘었다 줄었다 해 사진이 튀었다(끌어 옮기기가 저장값과 어긋나던 원인).
+      // 위아래로 조금 더 끌 수 있게 25% 여유를 둔다 (사진 아래 빈 줄).
+      const grow = editing ? 2 : 1.25;          // 사진 배치 중에는 끌 자리를 넉넉히
+      const h = Math.min(Math.max(need * grow, need + 10), cap);
+      area.style.height = (h > 1 ? Math.round(h) : 0) + 'px';
+    });
+  }
+
   /** 사진을 칸 안에 다시 앉힌다 — 그리기 직후·회전·확대·글꼴 로딩 뒤에 부른다 */
   function syncPhotoHeights(root) {
     if (!root || !root.querySelectorAll) return;
+    layoutPhotoAreas(root);
     root.querySelectorAll('.wd-phlayer, .yw-phlayer').forEach(repaintPhotoLayer);
   }
   /* 칸(레이어) 크기가 바뀌면 그때마다 사진을 다시 앉힌다 — 회전·확대·창 크기·PDF 판이
@@ -2285,6 +2356,9 @@
     state.photoMode = next;
     if (!next) state.photoSel = null;
     paintPhotoMode();            // 클래스·단추·플로팅 바를 한 곳에서 맞춘다
+    // 사진 배치를 켜고 끌 때 사진 영역 높이(끌 자리)가 달라진다 (v1.4.1)
+    const host = $('#wdPage');
+    if (host && state.weekMode === 'diary' && state.diaryPage === 'week') syncPhotoHeights(host);
     if (next) toast('사진을 눌러 선택한 뒤 끌어 옮기고, 모서리를 끌거나 아래 버튼으로 크기를 바꾸세요', 3800);
   }
   /** 다시 그린 뒤 모드 표시만 되살린다 */
@@ -4701,7 +4775,7 @@
   }
   function goToday() {
     const now = new Date();
-    state.weekStart = startOfWeek(now);
+    state.weekStart = weekStartOfDate(now);
     state.memoMonth = memoMonthKey(now);
     state.diaryPage = 'week';
     state.diaryMonth = '';
@@ -5128,7 +5202,7 @@
   async function buildWeekPrintHere() {
     const host = $('#yearPrint');
     if (!host) throw new Error('인쇄 영역을 찾지 못했습니다');
-    const start = addDays(state.weekStart, -1);            // 일요일
+    const start = weekFirstDay(state.weekStart);           // 일요일
     const wk = diaryWeekOf(start);
     clearYearPrint();
     document.body.classList.add('year-mode');
@@ -5434,7 +5508,7 @@
               <div class="yw-dinner">
                 ${dayCellInner(day, prevMap[ds], { skipAccount: true })}
               </div>
-              ${photos}
+              ${photos ? `<div class="yw-pharea">${photos}</div>` : ''}
             </div>
             ${accountOneLine(day, prevMap[ds], 'yw-acc-line')}
           </div>
@@ -6728,7 +6802,12 @@
     $$('.tab').forEach(b => b.addEventListener('click', () => {
       const v = b.dataset.view;
       if (v === 'day') openDay(state.day || todayStr());
-      else setView(v);
+      else {
+        // v1.4.1 — 주간 탭을 누르면 ○월 메모 장에 있던 것도 주간 장으로 돌아온다
+        //   (예전엔 메모 장이 그대로 다시 그려져 주간 탭을 눌러도 메모 장에 머물렀다)
+        if (v === 'week') state.diaryPage = 'week';
+        setView(v);
+      }
     }));
 
     /* -------- 월별 메모 툴바 -------- */
@@ -7115,7 +7194,7 @@
       if (cat === 'account') { await deleteAccPhoto(p.id); return; }
       if (cat === 'week') {
         const ctx = state.lightbox.ctx || {};
-        await deleteWeekMemoPhoto(ctx.date || ymd(addDays(state.weekStart, -1)), p.id);
+        await deleteWeekMemoPhoto(ctx.date || ymd(weekFirstDay(state.weekStart)), p.id);
         return;
       }
       await deleteDayPhoto(p.id);
@@ -7483,7 +7562,7 @@
     },
     // 미리보기 점검용: 그 날짜가 속한 주를 종이 다이어리 보기로 (날짜를 옮기지 않고 주만 맞춘다)
     goWeekOf: async dateStr => {
-      if (dateStr) state.weekStart = startOfWeek(parseYmd(dateStr));
+      if (dateStr) state.weekStart = weekStartOfDate(parseYmd(dateStr));
       state.weekMode = 'diary';
       state.diaryPage = 'week';
       paintWeekMode();

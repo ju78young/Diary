@@ -283,7 +283,9 @@ def main():
             if page.is_visible("#weekView"):
                 page.click('#weekModeSeg [data-weekmode="diary"]')
             page.wait_for_selector("#wdPage .wd-grid", timeout=8000)
-            page.wait_for_timeout(800)
+            # v1.4.1 — 일~토 주: 오늘(11.29 일)은 다음 주라 11.27 이 있는 주로 맞춘다
+            page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-27')")
+            page.wait_for_timeout(600)
             cell = page.evaluate(MEASURE_CARDS, '#wdPage .wd-day[data-date="2026-11-27"] .wd-acc-line')
             ok("주간 칸 — 3칸 박스 카드", cell and cell["disp"] == "grid" and cell["n"] == 3,
                json.dumps(cell, ensure_ascii=False) if cell else "없음")

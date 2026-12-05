@@ -350,6 +350,23 @@ def main():
                 page.wait_for_selector("#weekView .day-card", timeout=8000)
                 page.wait_for_timeout(350)
 
+            def click_diary_day(date_str):
+                """주간 종이에서 그 날짜 칸을 누른다 — 그 날짜가 다른 주에 있으면 먼저 그 주로 간다 (v1.4.1 일~토)"""
+                sel = f'#wdPage .wd-day[data-date="{date_str}"]'
+                if not page.locator(sel).count():
+                    page.evaluate("async (d) => await window.NurungjiTest.goWeekOf(d)", date_str)
+                    page.wait_for_timeout(500)
+                page.click(sel)
+
+            def click_day_card(date_str):
+                """목록 보기에서 그 날짜 카드를 누른다 — v1.4.1 일~토 주라 그 날짜가 다른 주에 있으면 먼저 그 주로 간다"""
+                sel = f'.day-card[data-date="{date_str}"]'
+                if not page.locator(sel).count():
+                    page.evaluate("async (d) => await window.NurungjiTest.goWeekOf(d)", date_str)
+                    page.wait_for_timeout(400)
+                    week_list()
+                page.click(sel)
+
             def week_diary():
                 """주간 탭을 다이어리 보기로"""
                 page.click('.tab[data-view="week"]')
@@ -473,7 +490,7 @@ def main():
 
             # 주간 카드 → 일간 (금요일: 계좌 현황이 보이는 날)
             week_list()
-            page.click('.day-card[data-date="2026-11-27"]')
+            click_day_card('2026-11-27')
             page.wait_for_selector("#dayView:not(.hidden)", timeout=5000)
             time.sleep(0.7)
             page.screenshot(path=str(SHOT / "preview_daily.png"))
@@ -485,7 +502,7 @@ def main():
 
             # 토요일 화면 (계좌 숨김 확인용)
             week_list()
-            page.click('.day-card[data-date="2026-11-28"]')
+            click_day_card('2026-11-28')
             page.wait_for_selector("#dayView:not(.hidden)", timeout=5000)
             time.sleep(0.5)
             page.screenshot(path=str(SHOT / "preview_daily_weekend.png"))
@@ -595,7 +612,7 @@ def main():
                 page.wait_for_timeout(400)
                 card = page.text_content('.day-card[data-date="2026-11-28"] .dc-badges') or ""
                 ok("날짜 카드에 고른 기분 모두 표시", "뜨밤" in card and "한잔" in card, card[:80])
-                page.click('.day-card[data-date="2026-11-28"]')
+                click_day_card('2026-11-28')
                 page.wait_for_timeout(600)
                 # ‘없음’을 누르면 모두 지워진다
                 page.click('#moodRow .mood-btn[data-mood=""]')
@@ -625,7 +642,7 @@ def main():
                 # 6) 계좌 현황 — 주말·평일 자동 표시/숨김 + ON/OFF 토글
                 ok("토요일 계좌 숨김", page.is_hidden("#accountCard"))
                 week_list()
-                page.click('.day-card[data-date="2026-11-27"]')
+                click_day_card('2026-11-27')
                 page.wait_for_timeout(700)
                 amount = page.input_value("#accAmount")
                 ok("금요일 계좌 표시", page.is_visible("#accountCard") and amount.startswith("12,340"), amount)
@@ -683,7 +700,7 @@ def main():
                 page.click("#settingsBtn")
                 page.click('[data-close="settingsModal"]')
                 week_list()
-                page.click('.day-card[data-date="2026-11-26"]')
+                click_day_card('2026-11-26')
                 page.wait_for_timeout(800)
                 ok("이전 기록 없으면 첫 기록", "첫 기록" in (page.text_content("#accDelta") or ""), page.text_content("#accDelta"))
 
@@ -701,7 +718,11 @@ def main():
                   })""")
                 ok("드라이브 패치 병합", bool(res) and res.get("days") == 1, json.dumps(res, ensure_ascii=False))
                 week_list()
-                page.click('.day-card[data-date="2026-11-29"]')
+                # v1.4.1 — 목록 보기도 일~토 주: 11.29(일)는 다음 주에 있으니 한 주 넘겨서 누른다
+                if not page.locator('.day-card[data-date="2026-11-29"]').count():
+                    page.click("#navNext")
+                    page.wait_for_timeout(600)
+                click_day_card('2026-11-29')
                 page.wait_for_timeout(900)
                 ok("패치 올라온 날 자동 표시", page.is_visible("#accountCard") and page.input_value("#accPension") == "49,000,000",
                    page.input_value("#accPension"))
@@ -759,7 +780,7 @@ def main():
                 ok("수동 지수 저장", "4,940.10" in (page.text_content("#accStrip") or "") and page.is_hidden("#idxEdit"),
                    (page.text_content("#accStrip") or "")[:80])
                 week_list()
-                page.click('.day-card[data-date="2026-11-27"]')
+                click_day_card('2026-11-27')
                 page.wait_for_timeout(700)
 
                 page.click("#settingsBtn")
@@ -773,7 +794,7 @@ def main():
                 page.click('[data-close="settingsModal"]')
                 page.wait_for_timeout(500)
                 week_list()
-                page.click('.day-card[data-date="2026-11-28"]')
+                click_day_card('2026-11-28')
                 page.wait_for_timeout(600)
                 ok("‘항상 표시’는 주말에도 보임", page.is_visible("#accountCard"))
 
@@ -1273,8 +1294,10 @@ def main():
 
                 # 8) 탭 전환 (일간↔주간↔월별 메모)
                 week_list()
-                page.click("#todayBtn")
-                page.wait_for_timeout(700)
+                # v1.4.1 — 일~토 주: 오늘(11.29 일)은 다음 주라, 샘플 기록 주(11.22~11.28)로 맞춰 본다
+                page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-23')")
+                page.wait_for_timeout(500)
+                week_list()
                 page.wait_for_selector(".day-card", timeout=8000)
                 week_cards = page.eval_on_selector_all(".day-card", "els => els.length")
                 ok("주간 7일 카드", week_cards == 7, str(week_cards))
@@ -1324,7 +1347,7 @@ def main():
 
                 # 9-2) 계좌 캡처 OCR — 앱이 채우는 것과 같은 경로(applyOcrResult)
                 week_list()
-                page.click('.day-card[data-date="2026-11-24"]')
+                click_day_card('2026-11-24')
                 page.wait_for_timeout(600)
                 ok("OCR 안내 문구", "앱(APK)" in (page.text_content("#accOcrState") or ""), page.text_content("#accOcrState"))
                 ok("‘다시 읽기’ 버튼", page.is_visible("#accOcrRun"))
@@ -1341,7 +1364,7 @@ def main():
                 ok("OCR 첫 기록 표시", "첫 기록" in (page.text_content("#accDelta") or ""), page.text_content("#accDelta"))
 
                 week_list()
-                page.click('.day-card[data-date="2026-11-25"]')
+                click_day_card('2026-11-25')
                 page.wait_for_timeout(600)
                 page.evaluate("""async () => await window.NurungjiTest.applyOcrToDay('2026-11-25', {
                     ok: true, total: null,
@@ -1371,7 +1394,7 @@ def main():
 
                 # 9-3) 퇴직연금·ISA 전용 캡처(📷)와, 항목을 모를 때의 선택 버튼
                 week_list()
-                page.click('.day-card[data-date="2026-11-26"]')
+                click_day_card('2026-11-26')
                 page.wait_for_timeout(800)
                 ok("퇴직연금·ISA 전용 캡처 버튼", page.is_visible("#accShotPension") and page.is_visible("#accShotIsa"))
                 before_amount = page.input_value("#accAmount")
@@ -1725,7 +1748,7 @@ def main():
                 ok("다이어리 보기로 복귀", page.is_visible("#weekDiary") and page.is_hidden("#weekView"))
 
                 # 12-3) 날짜 칸 → 일간 편집
-                page.click('#wdPage .wd-day[data-date="2026-11-27"]')
+                click_diary_day('2026-11-27')
                 page.wait_for_selector("#dayView:not(.hidden)", timeout=6000)
                 page.wait_for_timeout(500)
                 ok("다이어리 날짜 칸 → 일간", "11월 27일" in (page.text_content("#viewTitle") or ""),
@@ -1883,6 +1906,9 @@ def main():
                   }"""))
 
                 # 13-2) 가로 화면 — 폭은 꽉 채우고, 칸 높이는 내용만큼 + 세로 스크롤 (v1.1.7)
+                # v1.4.1 — 일~토 주: 샘플 기록 주(11.22~11.28)를 확실히 연다
+                page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-27')")
+                page.wait_for_timeout(500)
                 week_diary()
                 page.set_viewport_size({"width": 915, "height": 412})
                 page.wait_for_timeout(1200)
@@ -1926,7 +1952,7 @@ def main():
                 print("· preview_v117_landscape_bottom.png 저장 (가로 화면 아래로 스크롤)")
                 page.evaluate("() => { const s = document.querySelector('#wdScroll'); s.scrollTop = 0; }")
                 # 회전해도 그 날 날짜 칸을 눌러 일간으로 갈 수 있다
-                page.click('#wdPage .wd-day[data-date="2026-11-27"]')
+                click_diary_day('2026-11-27')
                 page.wait_for_selector("#dayView:not(.hidden)", timeout=6000)
                 ok("가로 화면에서 날짜 칸 탭 → 일간", "11월 27일" in (page.text_content("#viewTitle") or ""),
                    page.text_content("#viewTitle"))
@@ -2084,25 +2110,34 @@ def main():
                 page.click('.tab[data-view="week"]')
                 page.wait_for_timeout(400)
 
-                # ── 13-C) 다이어리 보기가 실제 PDF 흐름 그대로 (주간 → 그 달 메모 장) ──
+                # ── 13-C) 다이어리 보기 흐름 (v1.4.1 — 주간 → 다음 달 첫 주, ○월 메모는 월별 메모 탭) ──
                 week_diary()
                 page.wait_for_timeout(600)
                 ok("주간 장에 월 색인 탭 13개", page.locator("#wdPage .wd-tab").count() == 13,
                    str(page.locator("#wdPage .wd-tab").count()))
-                steps = []
-                for _ in range(8):
-                    dbg = page.evaluate("() => window.NurungjiTest.weekDebug()")
-                    steps.append(dbg.get("page"))
-                    if dbg.get("hasMemoStage"):
-                        break
-                    page.click("#navNext")
-                    page.wait_for_timeout(450)
+                # 그 달 마지막 주 다음은 다음 달 첫 주 (월 메모 장을 끼워 넣지 않는다 — v1.4.1)
+                page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-23')")
+                page.wait_for_timeout(500)
+                page.click("#navNext")
+                page.wait_for_timeout(600)
+                nxt = page.evaluate("() => window.NurungjiTest.weekDebug()")
+                nrange = page.text_content("#wdPage .wd-range") or ""
+                ok("그 달 마지막 주 다음은 다음 달 첫 주", nxt.get("page") == "week" and "11.29" in nrange and "12.05" in nrange,
+                   json.dumps({"page": nxt.get("page"), "range": nrange}, ensure_ascii=False))
+                # ○월 메모 장은 상단 ‘월별 메모’와 같은 내용 — 점검용 API 로 열어 장 모양을 본다
+                page.evaluate("async () => { await window.NurungjiTest.goDiaryMemo(2026, 11); }")
+                page.wait_for_timeout(700)
                 memo_dbg = page.evaluate("() => window.NurungjiTest.weekDebug()")
-                ok("그 달 마지막 주 다음이 그 달 메모 장", memo_dbg.get("page") == "memo"
-                   and memo_dbg.get("hasMemoStage") and memo_dbg.get("diaryMonth") == "2026-11",
-                   json.dumps({"steps": steps, "dbg": {k: memo_dbg.get(k) for k in ("page", "diaryMonth", "hasMemoStage")}}, ensure_ascii=False))
+                ok("○월 메모 장 열림", memo_dbg.get("page") == "memo" and memo_dbg.get("hasMemoStage")
+                   and memo_dbg.get("diaryMonth") == "2026-11",
+                   json.dumps({k: memo_dbg.get(k) for k in ("page", "diaryMonth", "hasMemoStage")}, ensure_ascii=False))
                 ok("메모 장 머리글", "11월 메모" in (page.text_content("#viewTitle") or ""),
                    (page.text_content("#viewTitle") or "") + " / " + (page.text_content("#viewRange") or ""))
+                ok("메모 장에서는 상단 탭도 월별 메모", page.evaluate("() => Array.from(document.querySelectorAll('.tab.on')).map(t => t.dataset.view)") == ["memo"],
+                   str(page.evaluate("() => Array.from(document.querySelectorAll('.tab.on')).map(t => t.dataset.view)")))
+                ok("메모 장에서는 주간 도구(다이어리/목록·확대) 숨김",
+                   page.is_hidden("#weekModeSeg") or page.evaluate("() => document.querySelector('#weekBar').classList.contains('hidden')"),
+                   page.get_attribute("#weekBar", "class") or "")
                 ok("다이어리 메모 장에 ‘옮기기’ 문구 없음", "옮기기" not in (page.text_content("#wdPage") or ""),
                    (page.text_content("#wdPage") or "")[:100].replace("\n", " "))
                 stage_ratio = page.evaluate("() => { const r = document.querySelector('#wmsStage').getBoundingClientRect(); return r.width / r.height; }")
@@ -2133,10 +2168,10 @@ def main():
                 page.wait_for_timeout(600)
                 nxt = page.evaluate("() => window.NurungjiTest.weekDebug()")
                 nrange = page.text_content("#wdPage .wd-range") or ""
-                ok("메모 장 다음은 다음 달 첫 주", nxt.get("page") == "week" and "12." in nrange,
+                ok("메모 장 다음은 다음 달 첫 주", nxt.get("page") == "week" and "12.05" in nrange,
                    json.dumps({"page": nxt.get("page"), "range": nrange}, ensure_ascii=False))
                 # 메모 장에서 되돌아오면 그 달 마지막 주
-                page.click("#navPrev")
+                page.evaluate("async () => { await window.NurungjiTest.goDiaryMemo(2026, 11); }")
                 page.wait_for_timeout(600)
                 prev_dbg = page.evaluate("() => window.NurungjiTest.weekDebug()")
                 page.click("#navPrev")
@@ -2145,7 +2180,7 @@ def main():
                 ok("메모 장에서 뒤로 → 그 달 마지막 주", prev_dbg.get("page") == "memo" and back_dbg.get("page") == "week"
                    and "11.22" in (page.text_content("#wdPage .wd-range") or ""),
                    (page.text_content("#wdPage .wd-range") or ""))
-                # 월 색인 — 3월 첫 주로, memo 탭은 그 달 메모 장으로
+                # 월 색인 — 3월 첫 주로, memo 색인은 상단 월별 메모 화면으로 (v1.4.1)
                 page.click('#wdPage .wd-tab[data-m="3"]')
                 page.wait_for_timeout(700)
                 march = page.evaluate("() => window.NurungjiTest.weekDebug()")
@@ -2153,9 +2188,12 @@ def main():
                    (page.text_content("#wdPage .wd-range") or "") + json.dumps(march.get("page"), ensure_ascii=False))
                 page.click('#wdPage .wd-tab[data-m="memo"]')
                 page.wait_for_timeout(700)
-                memo_march = page.evaluate("() => window.NurungjiTest.weekDebug()")
-                ok("memo 탭 → 그 달 메모 장", memo_march.get("page") == "memo" and memo_march.get("diaryMonth") == "2026-03",
-                   json.dumps({k: memo_march.get(k) for k in ("page", "diaryMonth")}, ensure_ascii=False))
+                memo_march = page.evaluate("() => ({ view: window.NurungjiTest.debugState().view, month: window.NurungjiTest.memoDebug().month, on: Array.from(document.querySelectorAll('.tab.on')).map(t => t.dataset.view) })")
+                ok("memo 색인 → 월별 메모 화면(3월)", memo_march.get("view") == "memo" and memo_march.get("month") == "2026-03"
+                   and memo_march.get("on") == ["memo"],
+                   json.dumps(memo_march, ensure_ascii=False))
+                page.evaluate("async () => { await window.NurungjiTest.goDiaryMemo(2026, 3); }")
+                page.wait_for_timeout(700)
                 ok("빈 달 메모 장은 비어 있음 안내", "비어 있음" in (page.text_content("#wmsStage") or ""),
                    (page.text_content("#wmsStage") or "")[:60])
                 page.click("#wmsEdit")
@@ -2169,6 +2207,9 @@ def main():
                 page.wait_for_timeout(500)
 
                 # ── 14) v1.1.8 — 날짜 칸 사진 크기·위치 배치 · PDF 그대로 · 한 달 PDF ──
+                # v1.4.1 — 일~토 주라 검사에 쓰는 11.23~11.27 주를 확실히 맞춘다
+                page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-23')")
+                page.wait_for_timeout(500)
                 week_diary()
                 page.wait_for_timeout(600)
                 ok("사진 배치 토글 버튼", page.locator("#wzPhoto").count() == 1
@@ -2178,7 +2219,8 @@ def main():
                 def photo_mode(on):
                     cur = (page.get_attribute("#wzPhoto", "aria-pressed") or "") == "true"
                     if cur != on:
-                        page.click("#wzPhoto")
+                        # v1.4.1 — ○월 메모 장에서는 확대·사진 배치 줄을 숨기므로 API 로 켜고 끈다
+                        page.evaluate("(v) => window.NurungjiTest.setPhotoMode(v)", bool(on))
                         page.wait_for_timeout(350)
 
                 def photo_box(pid):
@@ -2249,6 +2291,10 @@ def main():
                    page.eval_on_selector("#weekDiary", "e => e.className"))
                 ok("배치 모드 안내 문구", "선택한 뒤 끌어" in (page.text_content("#wdHint") or ""),
                    (page.text_content("#wdHint") or "")[:60])
+                if not page.locator('#wdPage .wd-day[data-date="2026-11-25"]').count():
+                    page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-25')")
+                    page.wait_for_timeout(500)
+                    photo_mode(True)
                 page.click('#wdPage .wd-day[data-date="2026-11-25"] .wd-dhead')
                 page.wait_for_timeout(400)
                 ok("배치 중 날짜 칸을 눌러도 일간으로 안 감",
@@ -3278,7 +3324,7 @@ def main():
                 s29 = wd_shift("2026-11-29")
                 ok("주간 종이 칸에 휴일 배지", bool(s29) and s29["text"] == "휴일근무" and "holiday" in s29["cls"],
                    json.dumps(s29, ensure_ascii=False))
-                page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-23')")   # 목록은 월~일 7장
+                page.evaluate("async () => await window.NurungjiTest.goWeekOf('2026-11-30')")   # 목록도 일~토 7장 (11.29 가 이 주에)
                 week_list()
                 page.wait_for_timeout(600)
                 b29 = dc_shift("2026-11-29")

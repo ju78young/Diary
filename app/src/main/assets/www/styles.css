@@ -214,14 +214,13 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer;border
 @media (min-width:620px){ .week-grid{grid-template-columns:1fr 1fr} }
 
 .day-card{
-  position:relative;display:grid;gap:8px;
-  grid-template-columns:50px 1fr;
-  padding:12px 13px 12px 10px;
+  position:relative;display:flex;flex-direction:column;gap:7px;
+  padding:11px 14px 12px 14px;
   border-radius:var(--radius);
   background:var(--card);
   border:1px solid var(--line);
   box-shadow:var(--shadow);
-  text-align:left;width:100%;align-items:start;
+  text-align:left;width:100%;align-items:stretch;
   transition:transform .12s ease, box-shadow .15s ease;
 }
 .day-card:active{transform:scale(.988)}
@@ -236,15 +235,18 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer;border
 }
 .day-card.empty{background:#FDFAF3}
 
-.dc-date{display:flex;flex-direction:column;align-items:center;gap:1px;padding-top:1px;position:sticky;top:0}
-.dc-wd{font-size:11.5px;font-weight:800;letter-spacing:.02em;color:var(--ink-2)}
+/* v1.4.1 — 날짜(11.30 (월))를 맨 위 한 줄에 두고, 그 아래는 카드 전체 폭으로 본문을 쓴다.
+   예전엔 왼쪽에 날짜 열(50px)이 있어 본문 폭이 좁아 단어 중간에서 잘려 줄바꿈됐다. */
+.dc-head{display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;width:100%;min-width:0}
+.dc-date{display:flex;align-items:baseline;gap:4px;flex:0 0 auto;white-space:nowrap}
+.dc-md{font-size:17px;font-weight:850;line-height:1.1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.dc-wd{font-size:12.5px;font-weight:800;letter-spacing:.01em;color:var(--ink-2)}
 .dc-wd.sun{color:#C4553F}
 .dc-wd.sat{color:#3D7EBB}
-.dc-num{font-size:25px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
-.dc-today-dot{width:5px;height:5px;border-radius:50%;background:var(--sun)}
+.dc-today-dot{width:6px;height:6px;border-radius:50%;background:var(--sun);align-self:center;margin-left:1px}
 
-.dc-main{min-width:0;display:flex;flex-direction:column;gap:5px}
-.dc-badges{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.dc-main{min-width:0;width:100%;display:flex;flex-direction:column;gap:5px}
+.dc-badges{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
 .badge{
   display:inline-flex;align-items:center;gap:3px;
   padding:2.5px 8px;border-radius:999px;
@@ -268,17 +270,18 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer;border
 .dc-sec{display:flex;flex-direction:column;gap:2px;min-width:0}
 .dc-sched-line{
   display:flex;gap:5px;align-items:baseline;
-  font-size:12.8px;color:var(--ink);line-height:1.4;
-  white-space:normal;overflow-wrap:anywhere;
+  font-size:12.8px;color:var(--ink);line-height:1.45;
+  white-space:normal;word-break:keep-all;overflow-wrap:break-word;
 }
 .dc-sched-line .t{color:var(--accent);font-weight:750;font-variant-numeric:tabular-nums;flex:0 0 auto}
+.dc-sched-line .n{min-width:0;word-break:keep-all;overflow-wrap:break-word}
 .dc-sched-line.done .n{text-decoration:line-through;color:var(--ink-3)}
 .dc-sched-line.more{font-size:11.5px;color:var(--ink-3);font-weight:600}
 .dc-memo{
-  font-size:12.8px;color:var(--ink-2);line-height:1.45;
-  white-space:pre-wrap;overflow-wrap:anywhere;
+  font-size:12.8px;color:var(--ink-2);line-height:1.5;
+  white-space:pre-wrap;word-break:keep-all;overflow-wrap:break-word;
 }
-.dc-meal{font-size:12.3px;color:var(--ink-2);line-height:1.45;overflow-wrap:anywhere}
+.dc-meal{font-size:12.3px;color:var(--ink-2);line-height:1.45;word-break:keep-all;overflow-wrap:break-word}
 .dc-meal b{color:var(--ink);font-weight:750}
 .dc-photos{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:1px}
 .dc-photo{width:38px;height:38px;border-radius:9px;object-fit:cover;border:1px solid var(--line);background:var(--paper-3)}
@@ -396,6 +399,14 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 /* 사진 자리 좌표 공간 — 계좌 줄을 뺀 본문 전체 (사진은 0~100%로 이 안에 놓인다) */
 .wd-darea{flex:1 1 auto;min-height:0;position:relative;display:flex;flex-direction:column;overflow:hidden}
 .wd-dinner > *{flex:0 0 auto}
+/* v1.4.1 — 사진은 일기·일정 글자 위에 겹쳐 놓지 않는다.
+   본문(.wd-dinner) 아래에 전용 사진 영역(.wd-pharea)을 두고, 그 높이만큼 글자 자리가 줄어든다.
+   사진은 그 영역 안에서만 움직이므로 글씨를 가릴 수 없다. */
+.wd-pharea,.yw-pharea{
+  flex:0 0 auto;position:relative;min-height:0;overflow:hidden;
+  border-top:.2mm dashed #E2D8C4;margin-top:.8mm;
+}
+.wd-pharea{height:0}
 .wd-dbody.ruled{background-image:repeating-linear-gradient(#fff 0 var(--wk-rule-1),#EDE6D6 var(--wk-rule-1) var(--wk-rule-2))}
 .wd-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wd-line b{color:#7A6E58;font-weight:700}
@@ -494,13 +505,14 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 /* 손가락으로 누르기 쉽게 — 보이는 크기는 그대로 두고 누를 수 있는 자리만 넓힌다 */
 .wd-wm-add::after{content:'';position:absolute;inset:-5px -5px}
 .wd-wm-add:active{background:#F1E9D8}
-.wd-wm-body{position:relative;overflow:hidden}
+.wd-wm-body{position:relative;overflow:hidden;display:flex;flex-direction:column}
 .wd-wm-input{
-  position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;
+  flex:1 1 auto;min-height:0;width:100%;box-sizing:border-box;
   margin:0;border:0;background:transparent;resize:none;display:block;
   font-family:inherit;font-size:var(--wk-body-size);line-height:var(--wk-rule-1);
   color:#4A5450;padding:0 1.4mm;letter-spacing:-.01em;
   white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;overflow:hidden;outline:none;
+  position:static;height:auto;
 }
 .wd-wm-input::placeholder{color:#C2B7A2}
 /* 사진 배치 중에는 글쓰기 대신 사진을 끌 수 있게 */
@@ -508,8 +520,9 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .wd-wm .wd-phlayer{pointer-events:none}
 .wd-wm .wd-ph{pointer-events:auto}
 .wd-wm .wd-ph.sel{outline:2px solid #B96B45;outline-offset:1px;border-radius:3px}
-.yw-wm-body{position:relative;overflow:hidden}
+.yw-wm-body{position:relative;overflow:hidden;display:flex;flex-direction:column}
 .yw-wm-note{
+  flex:0 1 auto;min-height:0;overflow:hidden;
   font-size:var(--wk-body-size);line-height:var(--wk-rule-1);color:#4A5450;
   padding:0 1.4mm;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;
 }
@@ -580,7 +593,7 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .wd-photo-bar .mini-btn{flex:0 0 auto}
 .wd-photo-bar.hidden{display:none}
 .wpb-label{font-size:10.5px;color:#7A6E58;font-weight:750;white-space:nowrap;margin-right:1px}
-.wd-phlayer{position:absolute;inset:0;pointer-events:none;z-index:2}
+.wd-phlayer{position:absolute;inset:0;pointer-events:none;z-index:1}
 .wd-phstrip{position:absolute;left:2%;right:2%;bottom:2%;display:flex;gap:2%;align-items:flex-end}
 .wd-ph{position:relative;display:block;min-width:0}
 .wd-phstrip .wd-ph{flex:0 0 auto;min-width:0}
