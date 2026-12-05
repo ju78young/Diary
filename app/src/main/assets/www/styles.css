@@ -1645,3 +1645,28 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 @media (max-width:430px){
   .search-year-hint{font-size:10.5px}
 }
+
+/* ────────────────────────────────────────────────────────────────────────────
+   아이패드 · 웹 브라우저(PWA) — v1.5.0
+   · 폰 전용 '구글 계정 연결(원터치)' 카드는 숨긴다 (웹은 아래 동기화 카드에서 승인)
+   · 홈 화면 앱(전체화면)에서는 노치·홈 표시줄만큼 위아래를 비운다
+   ──────────────────────────────────────────────────────────────────────────── */
+body.web-mode .sect-google{display:none}
+body.web-mode .topbar{padding-top:calc(6px + var(--safe-t))}
+body.web-mode .views{padding-bottom:calc(6px + var(--safe-b))}
+/* 손가락으로 누르는 자리 — 아이패드에서는 조금 더 넉넉하게 */
+@media (min-width:700px) and (pointer:coarse){
+  body.web-mode .chip{min-height:38px}
+  body.web-mode .icon-btn{min-width:40px;min-height:40px}
+  body.web-mode .mini-btn{min-height:34px}
+  body.web-mode .tabs .tab{min-height:38px}
+}
+/* 웹 승인 안내 — 길어도 읽기 쉽게 줄 간격을 둔다 */
+#syncWebHint{background:#F7EDE4;border:1px solid #EAD9C8;border-radius:10px;padding:8px 10px;color:var(--ink-2)}
+#webRedirectUri{font-size:11px;word-break:break-all;background:#F1E7D8;border-radius:6px;padding:1px 5px}
+/* 아이패드·넓은 웹 화면 — 종이 아래로 어두운 빈 판이 남지 않게 종이에 맞춰 줄인다 */
+@media (min-width:680px){
+  body.web-mode .wd-scroll{flex:0 0 auto;max-height:none}
+  body.web-mode .topbar-actions{flex:0 1 auto;justify-content:flex-start}
+  body.web-mode .chip{flex:0 0 auto}
+}

@@ -1,0 +1,8 @@
+배달의민족 주아 (BM JUA) — BMJUA_ttf.ttf
+Copyright (c) 2014 WOOWA BROTHERS Corporation (www.woowahan.com)
+with Reserved Font Name "BM JUA".
+배포처: https://www.woowahan.com/fonts
+
+이 글꼴은 SIL Open Font License, Version 1.1 로 배포됩니다. 전문은 같은 폴더의
+OFL-1.1.txt 에 있습니다. OFL 1.1 은 글꼴을 다른 소프트웨어와 함께 묶어(번들)
+배포하는 것을 허락하며, 이 앱은 글꼴 파일을 고치지 않고 그대로 넣었습니다.

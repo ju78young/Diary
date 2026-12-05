@@ -251,6 +251,7 @@ def main():
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
                                       is_mobile=True, has_touch=True)
             page = ctx.new_page()
+            page.add_init_script(FIXED_DATE)   # 오늘 날짜와 상관없이 같은 주로 고정
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")

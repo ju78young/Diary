@@ -32,7 +32,7 @@ _CANDIDATES = [
     HERE.parent / "weekly-diary-app" / "app" / "src" / "main" / "assets" / "www",
 ]
 DEFAULT_WWW = next((c for c in _CANDIDATES if (c / "app.js").exists()), _CANDIDATES[-1])
-VERSION = "1.4.2"
+VERSION = "1.5.0"
 FOLDER = "누룽지 다이어리 PC"
 
 
@@ -43,10 +43,9 @@ def patch_html(text):
             '<link rel="stylesheet" href="styles.css">',
             '<link rel="stylesheet" href="styles.css">\n<link rel="stylesheet" href="pc.css">'
         )
-    if 'src="sync.js"' not in text:
-        if '<script src="app.js"></script>' in text:
-            text = text.replace('<script src="app.js"></script>',
-                                '<script src="app.js"></script>\n<script src="sync.js"></script>')
+    if 'src="sync.js' not in text:
+        if '<script src="app.js' in text:
+            text = text.replace('<script src="app.js', '<script src="sync.js"></script>\n<script src="app.js', 1)
         else:
             text = text.replace("</body>", '<script src="sync.js"></script>\n</body>')
     return text

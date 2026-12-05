@@ -11,15 +11,37 @@
    · 수동: 백업 화면의 [지금 동기화]
    · 규칙: 같은 날짜·달 기록은 updatedAt 이 더 새로운 쪽이 남는다(마지막에 고친 쪽).
            지운 날짜는 '지움 표시'를 남겨 양쪽에서 함께 지운다.
+
+   v1.5.0 — 기기가 세 가지가 되었다.
+     · 폰(Android 앱)   : window.NurungjiBridge 로 네이티브가 구글 통신을 대신한다
+     · PC(Windows)      : http://127.0.0.1 의 로컬 서버(/api/…)가 대신한다
+     · 아이패드·웹(PWA) : 브라우저가 구글에 직접 묻는다. 승인은 구글 승인 화면으로
+                          넘어갔다가(#access_token) 돌아오는 방식이고, 토큰은
+                          localStorage 에 1시간짜리로 둔다 (클라이언트 보안 비밀 불필요).
    ============================================================ */
 (function () {
-  const VERSION = '1.4.2';
-  const IS_PC = !window.NurungjiBridge;
+  const VERSION = '1.5.0';
+  const HAS_BRIDGE = !!window.NurungjiBridge;
+  /* 웹(아이패드 Safari·브라우저)인지 — 안드로이드 브리지도, PC 로컬 서버도 없는 http(s) 페이지.
+     PC 판은 늘 http://127.0.0.1 에서 열리므로 그 둘은 PC 로 본다 (v1.5.0) */
+  const IS_WEB = !HAS_BRIDGE && /^https?:$/.test(location.protocol) &&
+                 !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
+  const IS_PC = !HAS_BRIDGE && !IS_WEB;
   const KEY = 'nurungji.sync.v1';
+  /* 웹 승인 결과(액세스 토큰) — 앱 설정과 따로 둔다. 1시간이 지나면 스스로 만료된다 */
+  const WEB_KEY = 'nurungji.sync.web.v1';
+  const WEB_PENDING = 'nurungji.sync.web.pending';
   const SYNC_NAME = 'nurungji_diary_sync.json';
   const PHOTO_PREFIX = 'nurungji_photo_';
   const FOLDER_NAME = '누룽지 다이어리 동기화';
   const SCOPES = 'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/drive.file';
+  /* 웹은 앱이 만든 파일만(drive.file)이 기본이고, 기존 폰·PC 동기화 파일까지 함께 쓰려면
+     '드라이브 전체 보기'(drive)를 고른다 — OAuth 클라이언트가 다르면 drive.file 로는
+     다른 기기가 만든 파일이 보이지 않을 수 있기 때문 (v1.5.0) */
+  const WEB_SCOPES = {
+    file: 'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/drive.file',
+    full: 'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/drive'
+  };
   const SCOPE_SHORT = '드라이브 파일 · 이메일';
   const DEBOUNCE_MS = 4000;          // 수정 후 4초 조용하면 자동 업로드
   const FOCUS_GAP_MS = 15000;        // 창으로 돌아왔을 때 확인 간격
@@ -30,6 +52,9 @@
   /* 빌드할 때 실제 클라이언트 ID 로 바뀐다 (PC 는 서버 config.json 값을 쓴다) */
   let BAKED = { clientId: '334647469588-vtqiumj1f17pf8vjj1jrvatjt5iac29j.apps.googleusercontent.com', clientSecret: '' };
   if (/^__NURUNGJI/.test(BAKED.clientId)) BAKED = { clientId: '', clientSecret: '' };
+  /* 웹에서는 이 안에 박힌 데스크톱 앱 클라이언트를 쓰지 않는다 — 웹은 '웹 애플리케이션'
+     클라이언트만 승인 화면을 열 수 있다. 설정에 넣은 값만 쓴다. */
+  const WEB_FALLBACK_ID = '';
 
   const $ = s => document.querySelector(s);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -53,8 +78,9 @@
     email: '',                  // 연결된 구글 계정
     lastSyncAt: 0,              // 마지막으로 양쪽을 맞춘 시각
     remoteModified: '',         // 드라이브 동기화 파일의 modifiedTime
-    deviceId: '', deviceName: IS_PC ? '노트북' : '폰',
+    deviceId: '', deviceName: IS_WEB ? '아이패드' : (IS_PC ? '노트북' : '폰'),
     clientId: '', clientSecret: '',
+    webScope: 'file',           // 웹에서 쓸 구글 권한 (file = drive.file / full = drive)
     folderId: '',
     tombstones: { days: {}, months: {}, memos: {} },
     known: { days: [], months: [], memos: [] },
@@ -62,14 +88,38 @@
   }, readJSON(localStorage.getItem(KEY)) || {});
   if (!settings.deviceId) settings.deviceId = 'd' + Math.random().toString(36).slice(2, 10);
   if (IS_PC) { settings.deviceName = settings.deviceName || '노트북'; }
+  if (IS_WEB) {
+    const ua = navigator.userAgent || '';
+    const guess = /iPad/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1) ? '아이패드'
+      : /iPhone/.test(ua) ? '아이폰'
+        : /Android/.test(ua) ? '갤럭시 탭' : '웹 브라우저';
+    if (!settings.deviceName || settings.deviceName === '폰') settings.deviceName = guess;
+  }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch (e) { /* 용량 초과 등 */ } }
 
+  /* ---------------- 웹 승인 토큰 (아이패드·브라우저) ---------------- */
+  let WEB = Object.assign({ token: '', expiresAt: 0, email: '', scope: '', at: 0 },
+    readJSON(localStorage.getItem(WEB_KEY)) || {});
+  function webSave() { try { localStorage.setItem(WEB_KEY, JSON.stringify(WEB)); } catch (e) { /* 무시 */ } }
+  /** 아직 시간이 남은 토큰만 돌려준다 (1시간짜리 — 만료되면 빈 문자열) */
+  function webToken() {
+    if (!WEB.token) return '';
+    if (Date.now() >= Number(WEB.expiresAt || 0)) return '';
+    return WEB.token;
+  }
+  /** 승인 화면에서 돌아올 주소 — 구글 콘솔에 '승인된 리디렉션 URI'로 똑같이 넣어야 한다 */
+  function webRedirectUri() {
+    return location.origin + location.pathname.replace(/index\.html$/i, '');
+  }
+
   function cfg() {
+    if (IS_WEB) return { clientId: settings.clientId || WEB_FALLBACK_ID || '', clientSecret: '' };
     return {
       clientId: settings.clientId || BAKED.clientId || '',
       clientSecret: settings.clientSecret || BAKED.clientSecret || ''
     };
   }
+  function webScopes() { return WEB_SCOPES[settings.webScope === 'full' ? 'full' : 'file']; }
 
   /* ---------------- IndexedDB (앱과 같은 저장소) ----------------
      앱(app.js)은 'nurungji-diary' DB 에 days·months·memos·photos·meta 를 쓴다.
@@ -344,8 +394,54 @@
     } finally { clearTimeout(timer); }
   }
 
+  /* ───────────── 웹(아이패드) — 브라우저가 구글에 직접 묻는다 (v1.5.0) ─────────────
+     · Authorization: Bearer <토큰> 만 붙이고 그대로 fetch 한다 (구글 API 는 CORS 를 허용)
+     · 401 이 오면 토큰을 지우고 '다시 승인' 안내를 띄운다 — 자동 동기화는 스스로 멈춘다
+     · 클라이언트 보안 비밀은 쓰지 않는다 */
+  let webAuthNotedAt = 0;
+  function webAuthExpired() {
+    WEB = { token: '', expiresAt: 0, email: WEB.email || '', scope: '', at: WEB.at || 0 };
+    webSave();
+    settings.lastError = '구글 승인이 만료되었습니다 (1시간) — [연결]을 눌러 다시 승인해 주세요';
+    save();
+    try { paint(); } catch (e) { /* 카드가 아직 없을 수 있다 */ }
+    if (Date.now() - webAuthNotedAt > 4000) {
+      webAuthNotedAt = Date.now();
+      toast('구글 승인이 만료되었습니다 · 설정에서 [연결]을 다시 눌러 주세요', 5200);
+    }
+  }
+  async function webRequest(method, url, opts) {
+    opts = opts || {};
+    const token = webToken();
+    if (!token) { webAuthExpired(); throw new Error('구글 승인이 만료되었습니다 — [연결]을 눌러 다시 승인해 주세요'); }
+    const headers = Object.assign({}, opts.headers || {});
+    headers['Authorization'] = 'Bearer ' + token;
+    let res;
+    try {
+      res = await fetch(url, { method, headers, body: opts.body });
+    } catch (e) {
+      throw new Error('구글에 연결하지 못했습니다 — 인터넷 연결을 확인해 주세요');
+    }
+    if (res.status === 401) { webAuthExpired(); }
+    const body = await res.text();
+    return { status: res.status, body };
+  }
+  /** 웹에서 이진 파일 받기 → base64 */
+  async function webDownloadB64(url) {
+    const token = webToken();
+    if (!token) { webAuthExpired(); throw new Error('구글 승인이 만료되었습니다 — [연결]을 눌러 다시 승인해 주세요'); }
+    let res;
+    try { res = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } }); }
+    catch (e) { throw new Error('사진을 받지 못했습니다 — 인터넷 연결을 확인해 주세요'); }
+    if (res.status === 401) webAuthExpired();
+    if (res.status !== 200) throw new Error('사진을 받지 못했습니다 HTTP ' + res.status);
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return bytesToB64(buf);
+  }
+
   async function http(method, url, opts) {
     opts = opts || {};
+    if (IS_WEB) return await webRequest(method, url, opts);
     if (IS_PC) {
       const res = await pcFetch('/api/google', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -366,6 +462,7 @@
 
   /** 이진 파일 받기 → base64 문자열 */
   async function httpBinaryB64(url) {
+    if (IS_WEB) return await webDownloadB64(url);
     if (IS_PC) {
       const res = await pcFetch('/api/google', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -428,6 +525,16 @@
     }
     const all = new Uint8Array(headBytes.length + bodyBytes.length + tailBytes.length);
     all.set(headBytes, 0); all.set(bodyBytes, headBytes.length); all.set(tailBytes, headBytes.length + bodyBytes.length);
+    if (IS_WEB) {
+      const token = webToken();
+      if (!token) { webAuthExpired(); throw new Error('구글 승인이 만료되었습니다 — [연결]을 눌러 다시 승인해 주세요'); }
+      let res;
+      try {
+        res = await fetch(url, { method, headers: Object.assign({ 'Authorization': 'Bearer ' + token }, headers), body: all });
+      } catch (e) { throw new Error('올리지 못했습니다 — 인터넷 연결을 확인해 주세요'); }
+      if (res.status === 401) webAuthExpired();
+      return { status: res.status, body: await res.text() };
+    }
     const w = bridgeWait('http', 180000);
     window.NurungjiBridge.uploadBegin(w.id, syncClientId(), method, url, JSON.stringify(headers));
     const CHUNK = 280000;
@@ -692,6 +799,19 @@
     if (el) { el.textContent = text; el.classList.toggle('warn', cls === 'warn'); }
   }
 
+  /** 동기화 폴더가 없을 때 새로 만든다.
+      웹(drive.file)은 다른 기기(폰·PC)가 만든 폴더가 보이지 않을 수 있다 — 그때
+      같은 이름의 폴더를 또 만들면 기기끼리 내용이 갈라지므로, 만들지 않고 안내한다 (v1.5.0) */
+  async function createSyncFolder() {
+    if (IS_WEB && settings.webScope !== 'full') {
+      // 고급 설정의 권한 칸을 바로 보여 준다 — 두 번에 한 번에 고칠 수 있게 (v1.5.0)
+      const box = $('#syncClientBox');
+      if (box) box.open = true;
+      throw new Error("드라이브에서 '누룽지 다이어리 동기화' 폴더를 찾지 못했습니다 — 고급 설정의 드라이브 권한을 '드라이브 전체 보기'로 바꾸고 다시 연결해 주세요");
+    }
+    return await drive.createFolder();
+  }
+
   async function runSync(opts) {
     opts = opts || {};
     if (running) { again = true; return running; }
@@ -704,7 +824,7 @@
     running = (async () => {
       try {
         setStatus('동기화 중…');
-        const folderId = (await drive.folder()) || (await drive.createFolder());
+        const folderId = (await drive.folder()) || (await createSyncFolder());
         const files = await drive.listFolder(folderId);
         const syncFile = files.find(f => f.name === SYNC_NAME) || null;
         let remote = { days: [], months: [], memos: [] };
@@ -882,6 +1002,7 @@
 
   /* ---------------- 연결 ---------------- */
   function isConnected() {
+    if (IS_WEB) return !!webToken();
     if (IS_PC) return !!window.__syncConnected;
     try { return !!(window.NurungjiBridge && window.NurungjiBridge.googleConnected(syncClientId())); } catch (e) { return false; }
   }
@@ -891,7 +1012,88 @@
     return await res.json();
   }
 
+  /* --------- 웹(아이패드) 승인 — 구글 승인 화면으로 넘어갔다 돌아온다 ---------
+     response_type=token 이라 클라이언트 보안 비밀이 필요 없고, 오가는 서버도 없다.
+     돌아온 주소의 #access_token 은 boot() 에서 읽어 저장한다. */
+  function webAuthUrl(clientId, state) {
+    const p = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: webRedirectUri(),
+      response_type: 'token',
+      scope: webScopes(),
+      state,
+      include_granted_scopes: 'true',
+      prompt: 'select_account'
+    });
+    return 'https://accounts.google.com/o/oauth2/v2/auth?' + p.toString();
+  }
+
+  function connectWeb() {
+    const c = cfg();
+    if (!c.clientId) {
+      if ($('#syncClientBox')) $('#syncClientBox').open = true;
+      toast('동기화 클라이언트 ID를 먼저 넣어 주세요');
+      return false;
+    }
+    const state = 'w' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+    try {
+      localStorage.setItem(WEB_PENDING, JSON.stringify({ state, at: Date.now(), clientId: c.clientId, scope: settings.webScope }));
+    } catch (e) { /* 저장 못 해도 승인은 진행 — 돌아올 때 확인값만 못 본다 */ }
+    setStatus('구글 승인 화면으로 이동합니다…');
+    location.assign(webAuthUrl(c.clientId, state));
+    return true;
+  }
+
+  /** 승인하고 돌아온 주소(#access_token=…) 를 처리한다 — 처리했으면 true */
+  async function handleWebReturn() {
+    const hash = location.hash || '';
+    if (hash.length < 2) return false;
+    let p;
+    try { p = new URLSearchParams(hash.slice(1)); } catch (e) { return false; }
+    const err = p.get('error');
+    if (!p.get('access_token') && !err) return false;
+    // 주소창에서 토큰을 지운다 (기록·북마크에 남지 않게)
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* 무시 */ }
+    const pending = readJSON(localStorage.getItem(WEB_PENDING)) || {};
+    try { localStorage.removeItem(WEB_PENDING); } catch (e) { /* 무시 */ }
+    if (err) {
+      const msg = err === 'access_denied' ? '구글 승인을 취소하셨습니다' : ('구글 승인 실패 — ' + err);
+      settings.lastError = '';
+      save(); paint();
+      toast(msg, 4500);
+      setStatus(msg, 'warn');
+      return true;
+    }
+    if (!pending.state || p.get('state') !== pending.state) {
+      toast('구글 승인 확인값이 맞지 않아 연결하지 않았습니다 — 다시 연결해 주세요', 5000);
+      return true;
+    }
+    WEB = {
+      token: p.get('access_token') || '',
+      expiresAt: Date.now() + Math.max(60, Number(p.get('expires_in') || 3600) - 60) * 1000,
+      email: '',
+      scope: p.get('scope') || '',
+      at: Date.now()
+    };
+    webSave();
+    settings.lastError = '';
+    save(); paint();
+    toast('구글 연결 완료 — 이제 드라이브와 맞춥니다', 3200);
+    // 누가 연결됐는지 (이메일) — 실패해도 동기화에는 지장이 없다
+    try {
+      const r = await http('GET', `${API}/oauth2/v3/userinfo`);
+      if (r.status === 200) {
+        const j = readJSON(r.body) || {};
+        if (j.email) { WEB.email = j.email; webSave(); settings.email = j.email; save(); }
+      }
+    } catch (e) { /* 무시 */ }
+    paint();
+    runSync({ silent: true });
+    return true;
+  }
+
   async function connect() {
+    if (IS_WEB) return connectWeb();
     const c = cfg();
     if (!c.clientId) {
       const box = $('#syncClientBox');
@@ -946,6 +1148,23 @@
   }
 
   async function disconnect() {
+    if (IS_WEB) {
+      const token = WEB.token;
+      WEB = { token: '', expiresAt: 0, email: '', scope: '', at: WEB.at || 0 };
+      webSave();
+      settings.email = '';
+      settings.lastError = '';
+      save(); paint();
+      setStatus('연결을 해제했습니다');
+      // 구글 쪽 권한도 돌려준다 (실패해도 이 기기에서는 이미 지웠다)
+      if (token) {
+        try {
+          await fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(token),
+            { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+        } catch (e) { /* 무시 */ }
+      }
+      return;
+    }
     if (IS_PC) {
       await pcApi('/api/oauth/disconnect', {});
       window.__syncConnected = false;
@@ -959,20 +1178,25 @@
 
   /* ---------------- 화면 (백업 화면 안에 카드로 붙는다) ---------------- */
   function cardHtml() {
+    const web = IS_WEB;
     return `
       <section class="sect sect-sync" id="sectSync">
-        <div class="sect-title">☁️ 폰 ↔ PC 동기화 <span class="tag" id="syncTag">자동</span></div>
-        <p class="sect-desc">구글 드라이브의 <b>누룽지 다이어리 동기화</b> 폴더에 기록을 올려 두고, 폰과 PC가 서로 최신 내용을 맞춥니다. 열 때 · 고친 뒤 몇 초 · 창으로 돌아올 때 저절로 확인하고, 아래 <b>지금 동기화</b> 로 언제든 바로 맞출 수 있습니다.</p>
+        <div class="sect-title">${web ? '☁️ 아이패드 ↔ 폰 · PC 동기화' : '☁️ 폰 ↔ PC 동기화'} <span class="tag" id="syncTag">자동</span></div>
+        <p class="sect-desc">${web
+          ? '구글 드라이브의 <b>누룽지 다이어리 동기화</b> 폴더에 기록을 올려 두고, 아이패드·폰·PC가 서로 최신 내용을 맞춥니다. 아이패드에서는 <b>구글 계정으로 한 번 승인</b>하면 되고(보안 비밀 필요 없음), 승인은 약 <b>1시간</b> 유지됩니다 — 시간이 지나면 아래 <b>연결</b>을 한 번 더 누르세요.'
+          : '구글 드라이브의 <b>누룽지 다이어리 동기화</b> 폴더에 기록을 올려 두고, 폰과 PC가 서로 최신 내용을 맞춥니다. 열 때 · 고친 뒤 몇 초 · 창으로 돌아올 때 저절로 확인하고, 아래 <b>지금 동기화</b> 로 언제든 바로 맞출 수 있습니다.'}</p>
         <div class="google-card" id="syncCard">
           <span class="gc-icon">☁️</span>
           <span class="gc-body">
             <span class="gc-title" id="syncState">연결 안 됨</span>
-            <span class="gc-sub" id="syncEmail">드라이브에 연결하면 폰과 PC가 같은 기록을 봅니다.</span>
+            <span class="gc-sub" id="syncEmail">${web ? '구글 계정으로 승인하면 아이패드·폰·PC가 같은 기록을 봅니다.' : '드라이브에 연결하면 폰과 PC가 같은 기록을 봅니다.'}</span>
           </span>
           <button class="btn solid gc-btn" id="syncConnect">연결</button>
         </div>
         <div class="gc-scopes" id="syncScopes">허용 권한 · ${SCOPE_SHORT} (앱이 만든 파일만)</div>
-        <div class="field-note hidden" id="syncSecretHint">⚠ 폰에서는 <b>보안 비밀(GOCSPX-…)</b>을 아래 고급 설정에 한 번 붙여넣어야 연결됩니다 (PC 패키지 config.json 참고).</div>
+        ${web
+          ? '<div class="field-note" id="syncWebHint">아이패드·웹은 구글 클라우드 콘솔에서 만든 <b>웹 애플리케이션</b> 클라이언트 ID가 필요합니다 — 아래 <b>고급 · 동기화 클라이언트 ID</b>에 넣고 <b>연결</b>을 누르면 구글 승인 화면이 열립니다.</div>'
+          : '<div class="field-note hidden" id="syncSecretHint">⚠ 폰에서는 <b>보안 비밀(GOCSPX-…)</b>을 아래 고급 설정에 한 번 붙여넣어야 연결됩니다 (PC 패키지 config.json 참고).</div>'}
         <div class="btn-row">
           <button class="btn solid" id="syncNowBtn">지금 동기화</button>
           <button class="btn" id="syncAutoBtn">자동 동기화 끄기</button>
@@ -984,15 +1208,30 @@
         </div>
         <details class="adv" id="syncClientBox">
           <summary>고급 · 동기화 클라이언트 ID</summary>
-          <p class="sect-desc">폰과 PC가 <b>같은</b> 구글 OAuth 클라이언트(데스크톱 앱)를 써야 서로의 파일이 보입니다. 두 기기에 같은 값을 넣어 주세요.</p>
+          <p class="sect-desc">${web
+            ? '아이패드·웹은 구글 클라우드 콘솔의 <b>웹 애플리케이션</b> 클라이언트를 써요. 아래 <b>승인된 리디렉션 URI</b>를 콘솔의 같은 칸에 그대로 넣어야 승인 뒤 다이어리로 돌아옵니다. 보안 비밀은 필요 없습니다.'
+            : '폰과 PC가 <b>같은</b> 구글 OAuth 클라이언트(데스크톱 앱)를 써야 서로의 파일이 보입니다. 두 기기에 같은 값을 넣어 주세요.'}</p>
           <label class="field">
-            <span class="field-label">OAuth 클라이언트 ID</span>
+            <span class="field-label">OAuth 클라이언트 ID${web ? ' (웹 애플리케이션)' : ''}</span>
             <input type="text" id="syncClientId" class="text-input" placeholder="0000-xxxx.apps.googleusercontent.com" spellcheck="false">
           </label>
+          ${web ? `
+          <div class="field-note">승인된 리디렉션 URI · <code id="webRedirectUri">${webRedirectUri()}</code></div>
+          <div class="btn-row"><button class="mini-btn" id="webRedirectCopy">승인 주소 복사</button></div>
           <label class="field">
+            <span class="field-label">드라이브 권한</span>
+            <select id="syncWebScope" class="text-input">
+              <option value="file">앱이 만든 파일만 (drive.file)</option>
+              <option value="full">드라이브 전체 보기 (기존 폰·PC 파일까지)</option>
+            </select>
+          </label>
+          <div class="field-note">다른 기기에서 만든 동기화 파일이 보이지 않으면 <b>드라이브 전체 보기</b>로 바꾸고 다시 연결하세요. 권한을 바꿀 때는 구글 승인 화면이 한 번 더 열립니다.</div>
+          ` : `
+          <label class="field" id="syncSecretField">
             <span class="field-label">클라이언트 보안 비밀 (선택)</span>
             <input type="password" id="syncClientSecret" class="text-input" placeholder="GOCSPX-..." spellcheck="false" autocomplete="off">
           </label>
+          `}
           <div class="field-note" id="syncCfgNote">—</div>
         </details>
       </section>`;
@@ -1043,12 +1282,41 @@
       save(); paint();
       if (IS_PC) pushPcConfig();
     });
-    $('#syncClientSecret').addEventListener('change', e => {
+    $('#syncClientSecret') && $('#syncClientSecret').addEventListener('change', e => {
       settings.clientSecret = e.target.value.trim();
       save();
       if (IS_PC) pushPcConfig();
     });
-    if (IS_PC && google) google.classList.add('android-only');
+    if (IS_WEB) {
+      const scope = $('#syncWebScope');
+      if (scope) {
+        scope.value = settings.webScope === 'full' ? 'full' : 'file';
+        scope.addEventListener('change', e => {
+          settings.webScope = e.target.value === 'full' ? 'full' : 'file';
+          save();
+          // 권한이 바뀌면 이전 승인은 쓸 수 없다 — 다시 승인받는다
+          if (WEB.token) {
+            WEB = { token: '', expiresAt: 0, email: '', scope: '', at: WEB.at || 0 };
+            webSave();
+            settings.lastError = '';
+            save();
+            toast('권한을 바꿨습니다 — [연결]을 눌러 다시 승인해 주세요', 4200);
+          }
+          paint();
+        });
+      }
+      const copy = $('#webRedirectCopy');
+      if (copy) copy.addEventListener('click', async () => {
+        const uri = webRedirectUri();
+        try {
+          await navigator.clipboard.writeText(uri);
+          toast('승인 주소를 복사했습니다 · ' + uri, 4200);
+        } catch (e) {
+          toast('복사할 주소 · ' + uri, 6000);
+        }
+      });
+    }
+    if ((IS_PC || IS_WEB) && google) google.classList.add('android-only');
     paint();
   }
 
@@ -1066,17 +1334,30 @@
     $('#syncState').textContent = on ? '연결됨' : '연결 안 됨';
     $('#syncEmail').textContent = on
       ? (settings.email || '연결된 구글 계정')
-      : (cfg().clientId ? '구글 계정을 골라 승인하면 폰과 PC가 같은 기록을 봅니다.' : '아래 고급 설정에 동기화 클라이언트 ID를 넣어 주세요.');
-    $('#syncConnect').textContent = on ? '연결 확인' : '연결';
+      : (cfg().clientId
+        ? (IS_WEB ? '구글 계정으로 승인하면 아이패드·폰·PC가 같은 기록을 봅니다.' : '구글 계정을 골라 승인하면 폰과 PC가 같은 기록을 봅니다.')
+        : '아래 고급 설정에 동기화 클라이언트 ID를 넣어 주세요.');
+    $('#syncConnect').textContent = on ? '연결 확인' : (IS_WEB ? '연결 (구글 승인)' : '연결');
     $('#syncAutoBtn').textContent = settings.auto ? '자동 동기화 끄기' : '자동 동기화 켜기';
     $('#syncTag').textContent = settings.auto ? '자동' : '수동';
     const cid = $('#syncClientId'), csec = $('#syncClientSecret');
     if (cid && document.activeElement !== cid) cid.value = cfg().clientId || '';
     if (csec && document.activeElement !== csec) csec.value = cfg().clientSecret || '';
     const hint = $('#syncSecretHint');
-    if (hint) hint.classList.toggle('hidden', !!cfg().clientSecret || IS_PC);
+    if (hint) hint.classList.toggle('hidden', !!cfg().clientSecret || IS_PC || IS_WEB);
     const note = $('#syncCfgNote');
-    if (note) note.textContent = cfg().clientId ? '이 기기 클라이언트 ID · ' + (cfg().clientId.length > 40 ? cfg().clientId.slice(0, 34) + '…' : cfg().clientId) : '아직 없음';
+    if (note) {
+      const idTxt = cfg().clientId ? (cfg().clientId.length > 40 ? cfg().clientId.slice(0, 34) + '…' : cfg().clientId) : '';
+      note.textContent = IS_WEB
+        ? (idTxt ? '이 아이패드 클라이언트 ID · ' + idTxt : '아직 없음 — 웹 애플리케이션 클라이언트 ID를 넣어 주세요')
+        : (idTxt ? '이 기기 클라이언트 ID · ' + idTxt : '아직 없음');
+    }
+    const scopes = $('#syncScopes');
+    if (scopes && IS_WEB) {
+      scopes.textContent = settings.webScope === 'full'
+        ? '허용 권한 · 드라이브 전체 보기 · 이메일 (폰·PC 파일까지 함께)'
+        : '허용 권한 · 드라이브 파일 · 이메일 (앱이 만든 파일만)';
+    }
     if (settings.lastError) setStatus('동기화 실패 · ' + settings.lastError, 'warn');
   }
 
@@ -1245,6 +1526,15 @@
       document.body.classList.add('pc-mode');
       await restoreFromPcBackupIfEmpty();
     }
+    if (IS_WEB) {
+      document.body.classList.add('web-mode');
+      // 홈 화면에 추가한 뒤에도 열리도록 앱 껍데기를 미리 받아 둔다 (실패해도 그냥 지나간다)
+      try {
+        if ('serviceWorker' in navigator && /^https:$/.test(location.protocol)) {
+          navigator.serviceWorker.register('./sw.js').catch(() => {});
+        }
+      } catch (e) { /* 무시 */ }
+    }
     ensureCard();
     paint();
     watchEdits();
@@ -1253,6 +1543,20 @@
     if (btn) btn.addEventListener('click', () => setTimeout(() => { ensureCard(); refreshStatus(false); }, 120));
     const openers = ['#backupBtn'];
     openers.forEach(sel => { const b = $(sel); if (b) b.addEventListener('click', () => setTimeout(() => { ensureCard(); refreshStatus(false); }, 120)); });
+
+    // 구글 승인 화면에서 돌아온 경우 — 주소의 #access_token 을 보관하고 바로 맞춘다
+    if (IS_WEB) {
+      try { await handleWebReturn(); } catch (e) { /* 승인 처리 실패는 아래 자동 동기화가 다시 시도한다 */ }
+      // 1시간 승인이 조용히 끝났을 때도 화면에 바로 알린다
+      setInterval(() => {
+        if (!WEB.token || webToken()) return;
+        WEB = { token: '', expiresAt: 0, email: WEB.email || '', scope: '', at: WEB.at || 0 };
+        webSave();
+        settings.lastError = '구글 승인이 만료되었습니다 (1시간) — [연결]을 눌러 다시 승인해 주세요';
+        save();
+        paint();
+      }, 60000);
+    }
 
     if (IS_PC) {
       // 앱 정보 줄을 'Windows PC' 로
@@ -1267,6 +1571,7 @@
 
   window.NurungjiSync = {
     version: VERSION,
+    platform: IS_WEB ? 'web' : (IS_PC ? 'pc' : 'android'),
     sync: opts => runSync(opts || {}),
     check: checkRemote,
     connect,
@@ -1275,6 +1580,15 @@
     setClient: (id, secret) => { settings.clientId = id || ''; if (secret !== undefined) settings.clientSecret = secret || ''; save(); paint(); if (IS_PC) pushPcConfig(); },
     localBackup: () => pcLocalBackup('manual'),
     isConnected,
+    web: {
+      redirectUri: webRedirectUri,
+      scopes: webScopes,
+      authUrl: webAuthUrl,
+      token: webToken,
+      expiresAt: () => Number(WEB.expiresAt || 0),
+      email: () => WEB.email || '',
+      handleReturn: handleWebReturn
+    },
     _debug: { buildLocal, mergeKind, drive, http, uploadFile, applyRemote }
   };
 

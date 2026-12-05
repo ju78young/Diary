@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.4.2';
-    } catch (e) { return '1.4.2'; }
+      return v || '1.5.0';
+    } catch (e) { return '1.5.0'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -598,6 +598,9 @@
   /* ---------------- 안드로이드 브리지 ---------------- */
   const Bridge = window.NurungjiBridge || null;
   const hasBridge = !!Bridge;
+  /* 웹(아이패드·브라우저) — 브리지도 PC 로컬 서버도 없는 http(s) 페이지 (v1.5.0) */
+  const IS_WEBAPP = !hasBridge && /^https?:$/.test(location.protocol) &&
+                    !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
   let netSeq = 0;
   const pending = new Map();
 
@@ -6646,7 +6649,9 @@
     $('#exportInfo').textContent = settings.lastExportAt
       ? `마지막 파일 백업 · ${new Date(settings.lastExportAt).toLocaleString('ko-KR')}`
       : '아직 내보낸 적 없음';
-    $('#appInfo').textContent = `버전 ${APP_VERSION} · ${hasBridge ? 'Android 앱' : '웹 미리보기'} · 기록은 기기 안 IndexedDB에만 저장됩니다`;
+    $('#appInfo').textContent = IS_WEBAPP
+      ? `버전 ${APP_VERSION} · 아이패드·웹 (홈 화면에 추가해 앱처럼) · 기록은 이 브라우저 안에 저장됩니다`
+      : `버전 ${APP_VERSION} · ${hasBridge ? 'Android 앱' : '웹 미리보기'} · 기록은 기기 안 IndexedDB에만 저장됩니다`;
   }
 
   /* ---------------- 이벤트 연결 ---------------- */

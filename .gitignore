@@ -33,3 +33,6 @@ desktop/assets/
 
 # PC 설치형 빌드 결과물(로컬)
 desktop/dist/
+
+# 개인 단어 검사 목록(로컬 전용) — build_pages.py 가 있으면 함께 검사한다
+tools/privacy_words.local.txt

@@ -18,6 +18,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import socketserver
 import sys
 import threading
@@ -216,6 +217,7 @@ def main():
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
                                       is_mobile=True, has_touch=True)
             page = ctx.new_page()
+            page.add_init_script(FIXED_DATE)   # 오늘 날짜와 상관없이 같은 주로 고정
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
@@ -364,8 +366,10 @@ def main():
 
             print("\nD. 캐시·탭 상태 단일화 — 새 버전 파일을 새로 받고, 월별 메모에 주간 도구가 없다")
             html = (WWW / "index.html").read_text(encoding="utf-8")
-            c.ok("app.js?v=1.4.2" in html and "styles.css?v=1.4.2" in html and "sync.js?v=1.4.2" in html,
-                 "index.html 이 app.js·styles.css·sync.js 를 ?v=1.4.2 로 부른다")
+            ver = re.search(r'versionName = "([^"]+)"',
+                            (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")).group(1)
+            c.ok("app.js?v=%s" % ver in html and "styles.css?v=%s" % ver in html and "sync.js?v=%s" % ver in html,
+                 "index.html 이 app.js·styles.css·sync.js 를 ?v=%s 로 부른다" % ver)
             main_kt = (ROOT / "app/src/main/java/com/nurungji/weeklydiary/MainActivity.kt").read_text(encoding="utf-8")
             c.ok("LOAD_NO_CACHE" in main_kt and "clearCache(true)" in main_kt,
                  "WebView 가 캐시를 쓰지 않고 시작할 때 비운다")
