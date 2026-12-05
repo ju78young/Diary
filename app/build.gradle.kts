@@ -11,8 +11,8 @@ android {
         applicationId = "com.nurungji.weeklydiary"
         minSdk = 26
         targetSdk = 34
-        versionCode = 31
-        versionName = "1.4.1"
+        versionCode = 32
+        versionName = "1.4.2"
 
         ndk {
             // ML Kit OCR 네이티브 라이브러리가 커서(ABI당 6~11MB) 폰에서 쓰는 두 아키텍처만 넣는다

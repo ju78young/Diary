@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.4.1';
-    } catch (e) { return '1.4.1'; }
+      return v || '1.4.2';
+    } catch (e) { return '1.4.2'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1407,6 +1407,8 @@
     const days = await getDaysRange(ymd(start), ymd(end));
     const dates = [];
     for (let i = 0; i < 7; i++) dates.push(ymd(addDays(start, i)));
+    // 앱을 닫기 직전에 쓰던 주간 메모가 임시 사본으로 남아 있으면 기록에 되살린다 (v1.4.2)
+    await recoverWeekMemoDraft(days, dates);
     const prevMap = await prevTotalsFor(dates);
     const wk = diaryWeekOf(start);
     revokeAll();
@@ -2061,27 +2063,89 @@
     const day = weekMemoDayOf(date);
     return day ? weekMemoOf(day).photos : [];
   }
-  /** 칸 안 글 메모 — 타이핑을 멈추면 그 주 일요일 기록에 담는다 */
+  /** 칸 안 글 메모 — 타이핑을 멈추면 그 주 일요일 기록에 담는다
+      v1.4.2 — 앱을 바로 닫아도 방금 쓴 글이 사라지지 않게:
+        · 입력할 때마다 localStorage 에 임시 사본을 둔다 (동기 저장 — 앱이 곧바로 꺼져도 남는다)
+        · pagehide·beforeunload·화면 가림(hidden) 에서 아직 저장 안 된 글을 기록에 밀어 넣는다
+        · 앱을 다시 열면 임시 사본이 기록보다 새것일 때만 되살린다 (다른 기기에서 고친 기록을 덮지 않는다) */
+  const WM_DRAFT_KEY = 'nurungji-diary-weekmemo-draft';
   let wmSaveTimer = 0;
+  let wmSaveSeq = 0;                 // 저장 순서 — 늦게 시작한 저장이 먼저 끝나 예전 글로 덮어쓰지 않게
+  let wmPending = null;              // { dateKey, text, seq } — 아직 기록에 못 넣은 글
+  function wmDraftWrite(dateKey, text) {
+    const d = { dateKey: String(dateKey || ''), text: String(text == null ? '' : text), ts: Date.now() };
+    try { localStorage.setItem(WM_DRAFT_KEY, JSON.stringify(d)); } catch (e) { /* 저장소가 꽉 차면 기록 저장에 맡긴다 */ }
+    return d;
+  }
+  function wmDraftRead() {
+    try { return readJSON(localStorage.getItem(WM_DRAFT_KEY)); } catch (e) { return null; }
+  }
+  /** 임시 사본 지우기 — 같은 글일 때만 지운다 (그 사이 더 새로 쓴 글이 있으면 남긴다) */
+  function wmDraftClear(dateKey, text) {
+    const same = d => d && d.dateKey === String(dateKey || '')
+      && (text == null || String(d.text == null ? '' : d.text) === String(text == null ? '' : text));
+    try {
+      const d = wmDraftRead();
+      if (same(d)) localStorage.removeItem(WM_DRAFT_KEY);
+    } catch (e) { /* 무시 */ }
+  }
+  async function saveWeekMemoNow(dateKey, text, seq) {
+    const day = await getDay(dateKey);
+    if (seq != null && seq !== wmSaveSeq) return;      // 더 새 입력이 있으면 그 입력이 저장한다
+    weekMemoOf(day).note = String(text == null ? '' : text);
+    await putDay(day);
+    if (state.weekDays) state.weekDays[dateKey] = day;
+    wmDraftClear(dateKey, text);
+  }
   function scheduleWeekMemoSave(dateKey, text) {
+    const value = String(text == null ? '' : text);
+    const seq = ++wmSaveSeq;
+    wmPending = { dateKey, text: value, seq };
+    wmDraftWrite(dateKey, value);
     clearTimeout(wmSaveTimer);
-    wmSaveTimer = setTimeout(async () => {
+    wmSaveTimer = setTimeout(() => {
       wmSaveTimer = 0;
-      try {
-        const day = await getDay(dateKey);
-        weekMemoOf(day).note = String(text == null ? '' : text);
-        await putDay(day);
-        if (state.weekDays) state.weekDays[dateKey] = day;
-      } catch (e) { /* 다음 입력에서 다시 저장된다 */ }
+      const p = wmPending;
+      if (!p || p.seq !== seq) return;
+      wmPending = null;
+      saveWeekMemoNow(p.dateKey, p.text, seq).catch(() => { /* 다음 입력에서 다시 저장된다 */ });
     }, 350);
   }
   async function flushWeekMemoSave(dateKey, text) {
     clearTimeout(wmSaveTimer);
     wmSaveTimer = 0;
-    const day = await getDay(dateKey);
-    weekMemoOf(day).note = String(text == null ? '' : text);
+    const seq = ++wmSaveSeq;
+    wmPending = null;
+    await saveWeekMemoNow(dateKey, text, seq);
+  }
+  /** 화면이 가려지거나 앱이 닫히기 직전 — 아직 못 넣은 글을 기록에 넣는다 */
+  function flushPendingWeekMemo() {
+    const p = wmPending;
+    if (!p) return;
+    clearTimeout(wmSaveTimer);
+    wmSaveTimer = 0;
+    wmPending = null;
+    saveWeekMemoNow(p.dateKey, p.text, p.seq).catch(() => { /* 임시 사본은 남아 있다 */ });
+  }
+  window.addEventListener('pagehide', flushPendingWeekMemo);
+  window.addEventListener('beforeunload', flushPendingWeekMemo);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPendingWeekMemo();
+  });
+  /** 다시 열었을 때 — 임시 사본이 그 날 기록보다 새것이면 되살린다 */
+  async function recoverWeekMemoDraft(days, dates) {
+    const d = wmDraftRead();
+    if (!d || !d.dateKey || typeof d.text !== 'string') return;
+    if (!dates || dates.indexOf(d.dateKey) < 0) return;
+    const day = days && days[d.dateKey];
+    if (!day) return;
+    const cur = normalizeWeekMemo(day.weekMemo || { note: '', photos: [] }).note;
+    if (cur === d.text) { wmDraftClear(d.dateKey, d.text); return; }
+    // 다른 기기에서 그 날을 더 최근에 고쳤으면 임시 사본을 버린다
+    if ((Number(day.updatedAt) || 0) > (Number(d.ts) || 0)) { wmDraftClear(d.dateKey, d.text); return; }
+    weekMemoOf(day).note = d.text;
     await putDay(day);
-    if (state.weekDays) state.weekDays[dateKey] = day;
+    wmDraftClear(d.dateKey, d.text);
   }
   /** 메모 칸에 사진 붙이기 — 원본 화질 그대로 담고 그 주 일요일 기록에 단다 */
   async function addWeekMemoPhotos(dateKey, files) {

@@ -364,8 +364,8 @@ def main():
 
             print("\nD. 캐시·탭 상태 단일화 — 새 버전 파일을 새로 받고, 월별 메모에 주간 도구가 없다")
             html = (WWW / "index.html").read_text(encoding="utf-8")
-            c.ok("app.js?v=1.4.1" in html and "styles.css?v=1.4.1" in html and "sync.js?v=1.4.1" in html,
-                 "index.html 이 app.js·styles.css·sync.js 를 ?v=1.4.1 로 부른다")
+            c.ok("app.js?v=1.4.2" in html and "styles.css?v=1.4.2" in html and "sync.js?v=1.4.2" in html,
+                 "index.html 이 app.js·styles.css·sync.js 를 ?v=1.4.2 로 부른다")
             main_kt = (ROOT / "app/src/main/java/com/nurungji/weeklydiary/MainActivity.kt").read_text(encoding="utf-8")
             c.ok("LOAD_NO_CACHE" in main_kt and "clearCache(true)" in main_kt,
                  "WebView 가 캐시를 쓰지 않고 시작할 때 비운다")
