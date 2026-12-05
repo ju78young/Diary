@@ -487,10 +487,12 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .wd-wm .wd-memo-head{display:flex;align-items:center;justify-content:space-between;letter-spacing:.24em;padding:.5mm .9mm .5mm 1.3mm}
 .wd-wm-title{flex:0 0 auto}
 .wd-wm-add{
-  flex:0 0 auto;font-family:inherit;font-size:4.8pt;letter-spacing:0;line-height:1.2;
-  padding:.3mm .8mm;border:.2mm solid #D8CEBB;border-radius:.8mm;background:#FFFDF9;color:#6B6153;
+  position:relative;flex:0 0 auto;font-family:inherit;font-size:5.4pt;letter-spacing:0;line-height:1.25;
+  padding:.45mm 1mm;border:.2mm solid #D8CEBB;border-radius:.8mm;background:#FFFDF9;color:#6B6153;
   font-weight:700;cursor:pointer;
 }
+/* 손가락으로 누르기 쉽게 — 보이는 크기는 그대로 두고 누를 수 있는 자리만 넓힌다 */
+.wd-wm-add::after{content:'';position:absolute;inset:-5px -5px}
 .wd-wm-add:active{background:#F1E9D8}
 .wd-wm-body{position:relative;overflow:hidden}
 .wd-wm-input{
