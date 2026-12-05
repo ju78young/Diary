@@ -447,9 +447,22 @@ def main():
                  json.dumps(sync_rec, ensure_ascii=False))
             c.ok(len(errors) == 0, "앱 오류(콘솔 예외) 없음", "; ".join(errors[:3]))
 
-            # 화면 갈무리 — 사용자에게 보여 줄 검증 컷
+            print("\nG. 사용자 폰 폭 360×780 에서도 같은지")
+            page.evaluate("() => NurungjiTest.setPhotoMode(false)")
             page.evaluate("() => { const t = document.querySelector('.tab[data-view=\"week\"]'); if (t) t.click(); }")
             page.wait_for_timeout(700)
+            page.set_viewport_size({"width": 360, "height": 780})
+            page.wait_for_timeout(900)
+            m360 = page.evaluate(MEASURE)
+            c.ok(abs(m360["paperW"] - 900) <= 6, "360px 폭에서도 종이 900px", str(m360["paperW"]))
+            c.ok(min(x["cellW"] for x in m360["cells"]) >= 200, "360px 에서도 날짜 칸 200px 이상",
+                 str(sorted(x["cellW"] for x in m360["cells"])[:2]))
+            c.ok(not any(x["overlap"] for x in m360["cells"]), "360px 에서도 본문·계좌 카드 분리")
+            c.ok(all(a["vClip"] <= 0.6 and a["sClip"] <= 0.6 for a in m360["acc"]), "360px 에서도 계좌 숫자 잘림 없음",
+                 json.dumps([a for a in m360["acc"] if a["vClip"] > 0.6][:2], ensure_ascii=False))
+
+            # 화면 갈무리 — 사용자에게 보여 줄 검증 컷
+            page.wait_for_timeout(400)
             page.screenshot(path=str(SHOT / "test_v140_phone_week.png"))
             page.locator("#wdPage").screenshot(path=str(SHOT / "test_v140_paper.png"))
             page.locator('#wdPage .wd-day[data-date="2026-11-30"]').screenshot(path=str(SHOT / "test_v140_cell_1130.png"))
