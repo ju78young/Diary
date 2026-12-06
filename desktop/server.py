@@ -329,11 +329,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "이 저장소의 업데이트 파일 주소가 아닙니다"}, 400)
         if STATE["update"].get("stage") in ("download", "verify", "apply"):
             return self._json({"ok": False, "error": "이미 업데이트를 받고 있습니다"}, 409)
-        size = int(req.get("size") or 0)
-        sha = str(req.get("sha256") or "").strip().lower()
-        if not sha and not size:
-            return self._json({"ok": False, "error": "확인 기록(크기·SHA-256)이 없어 설치할 수 없습니다"}, 400)
-        name = url.rsplit("/", 1)[-1].split("?")[0]
+        # 화면이 보낸 크기·SHA-256 을 그대로 믿지 않고, 릴리즈에서 다시 읽어 확인한다
+        try:
+            info = updater.fetch_latest()
+            asset = updater.pick_asset(info["assets"], installed)
+        except Exception as e:
+            return self._json({"ok": False, "error": "릴리즈를 다시 확인하지 못했습니다: %s" % e}, 502)
+        if not asset or asset["url"] != url:
+            return self._json({"ok": False, "error": "릴리즈의 업데이트 파일과 주소가 다릅니다"}, 409)
+        if not asset.get("sha256") and not asset.get("size"):
+            return self._json({"ok": False, "error": "릴리즈에 확인 기록이 없어 설치할 수 없습니다"}, 409)
+        size = int(asset.get("size") or 0)
+        sha = str(asset.get("sha256") or "").strip().lower()
+        name = asset["name"]
         STATE["update"].update({"stage": "download", "got": 0, "total": size,
                                 "error": "", "done": False, "name": name})
 
