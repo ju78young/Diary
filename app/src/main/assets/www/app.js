@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.5.2';
-    } catch (e) { return '1.5.2'; }
+      return v || '1.5.3';
+    } catch (e) { return '1.5.3'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1326,7 +1326,10 @@
       </div>`;
   }
   /** 주간 장 왼쪽 위 MEMO 칸 — 칸을 눌러 바로 글을 쓰고, ＋ 사진으로 사진을 붙인다 (v1.4.0)
-      화면(wd-)은 입력칸(textarea)+사진 레이어, PDF(yw-)는 같은 글·사진을 종이에 찍는다. */
+      화면(wd-)은 입력칸(textarea)+사진 레이어, PDF(yw-)는 같은 글·사진을 종이에 찍는다.
+      v1.5.3 — 날짜 칸과 똑같은 스케치북이다. 사진 레이어가 글 입력칸까지 덮는 MEMO 칸 본문
+      전체에 깔려(전용 사진 영역 없음) 사진을 글 위·옆·아래 어디든 놓을 수 있고, 자리·크기는
+      날짜 칸과 같은 ‘칸 폭 기준’ 좌표로 저장되어 화면·확대·PDF 가 같은 자리에 찍는다. */
   async function weekMemoCellHtml(wk, days, prefix, urlFn) {
     const ds = ymd(wk.start);
     const day = days[ds] || emptyDay(ds);
@@ -1339,7 +1342,7 @@
           <div class="yw-memo-head">MEMO</div>
           <div class="yw-ruled yw-memo-body yw-wm-body">
             <div class="yw-wm-note">${esc(wm.note || '')}</div>
-            ${photos ? `<div class="yw-pharea yw-wm-pharea">${photos}</div>` : ''}
+            ${photos}
           </div>
         </div>`;
     }
@@ -1349,7 +1352,7 @@
         <div class="wd-memo-body wd-wm-body">
           <textarea class="wd-wm-input" rows="1" maxlength="4000" spellcheck="false"
             placeholder="이번 주 메모…" aria-label="이번 주 메모">${esc(wm.note || '')}</textarea>
-          ${photos ? `<div class="wd-pharea wd-wm-pharea">${photos}</div>` : ''}
+          ${photos}
         </div>
       </div>`;
   }
@@ -1956,45 +1959,13 @@
     if (host.isConnected) host.dataset.pq = 'screen';
   }
 
-  /** 사진 영역(.wd-pharea/.yw-pharea) 높이를 사진에 맞춰 정한다 (v1.4.1)
-      사진은 본문 글자 아래 전용 영역에만 놓이므로 일기·일정 글씨를 가릴 수 없다.
-      영역 높이는 지금 칸에서 사진이 들어갈 만큼만(본문 높이의 절반까지) 차지한다. */
-  function layoutPhotoAreas(root) {
-    // 배치 중·평소 화면·PDF 가 같은 영역 높이를 써야 맞춘 자리가 그대로 보인다
-    const areas = Array.from(((root || document).querySelectorAll('.wd-pharea, .yw-pharea')));
-    areas.forEach(area => {
-      const layer = area.querySelector('.wd-phlayer, .yw-phlayer');
-      const inner = area.closest('.wd-darea, .yw-darea') || area.parentElement;
-      if (!layer || !inner) { area.style.height = '0px'; return; }
-      const W = inner.clientWidth || area.clientWidth || 0;
-      if (!(W > 0)) return;                       // 아직 화면에 안 놓인 장은 건너뛴다
-      const full = inner.clientHeight || 0;       // 계좌 카드를 뺀 본문 높이 (flex:1 이라 사진과 무관하게 같다)
-      const cap = Math.max(18, full * 0.5);                       // 사진 영역이 본문을 다 먹지 않게
-      const arOf = el => { const v = Number(el.dataset.ar); return v > 0 ? v : 0.75; };
-      const free = Array.from(layer.querySelectorAll('.ph-free'));
-      const strip = Array.from(layer.querySelectorAll('.wd-phstrip > *, .yw-phstrip > *'));
-      const gap = Math.max(1, W * 0.02);
-      let need = 0;
-      free.forEach(el => {
-        const wPct = Math.min(100, Math.max(PH_MIN_W, Number(el.dataset.lw) || 30));
-        need = Math.max(need, (W * wPct / 100) / arOf(el));
-      });
-      if (strip.length) {
-        const each = Math.max(1, (W * 0.96 - gap * (strip.length - 1)) / strip.length);
-        need = Math.max(need, Math.max.apply(null, strip.map(el => each / arOf(el))) + gap);
-      }
-      // 사진 높이에만 맞춰 영역을 잡는다 — 사진의 y 로 높이를 정하면 다시 그릴 때마다
-      // 영역이 늘었다 줄었다 해 사진이 튀었다(끌어 옮기기가 저장값과 어긋나던 원인).
-      // 위아래로 조금 더 끌 수 있게 25% 여유를 둔다 (사진 아래 빈 줄).
-      const h = Math.min(Math.max(need * 1.25, need + 10), cap);
-      area.style.height = (h > 1 ? Math.round(h) : 0) + 'px';
-    });
-  }
+  /* v1.5.3 — 사진 전용 영역(.wd-pharea/.yw-pharea)은 날짜 칸(v1.5.2)에 이어 MEMO 칸에서도
+     없앴다. 사진은 이제 칸 본문 전체를 좌표 공간으로 쓰는 레이어(.wd-phlayer)에만 놓이므로,
+     영역 높이를 사진에 맞춰 정하던 layoutPhotoAreas 는 더 쓰지 않는다. */
 
   /** 사진을 칸 안에 다시 앉힌다 — 그리기 직후·회전·확대·글꼴 로딩 뒤에 부른다 */
   function syncPhotoHeights(root) {
     if (!root || !root.querySelectorAll) return;
-    layoutPhotoAreas(root);
     root.querySelectorAll('.wd-phlayer, .yw-phlayer').forEach(repaintPhotoLayer);
   }
   /* 칸(레이어) 크기가 바뀌면 그때마다 사진을 다시 앉힌다 — 회전·확대·창 크기·PDF 판이

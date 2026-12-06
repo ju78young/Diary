@@ -34,6 +34,9 @@ if os.path.isdir(PWLIBS):
 from PIL import Image, ImageDraw
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+# 날짜가 흐르면 ‘이번 주’가 2026-11-30 이 있던 주에서 멀어진다 — 점검 날짜를 고정한다
+from test_week_v140 import FIXED_DATE  # noqa: E402
 WWW = ROOT / "app" / "src" / "main" / "assets" / "www"
 SHOT = ROOT / "preview_run"
 TMP = ROOT / "preview_run" / "tmp"
@@ -146,6 +149,7 @@ def main():
             page = ctx.new_page()
             errs = []
             page.on("pageerror", lambda e: errs.append(str(e)))
+            page.add_init_script(FIXED_DATE)
             page.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
             page.wait_for_selector("#wdPage .wd-grid", timeout=15000)
 
@@ -383,6 +387,9 @@ def main():
             page.evaluate("() => window.NurungjiTest.goWeek('diary')")
             page.wait_for_timeout(400)
             page.evaluate("""() => { const b = document.querySelector('.tab[data-view="memo"]'); if (b) b.click(); }""")
+            page.wait_for_timeout(900)
+            # 사진을 심은 달(2026-11)로 맞춘다 — 오늘 날짜가 12월이면 처음엔 12월이 열린다
+            page.evaluate("""() => { const b = document.querySelector('#memoMonths .memo-pill[data-month="11"]'); if (b) b.click(); }""")
             page.wait_for_timeout(900)
             has_mm = page.evaluate("() => !!document.querySelector('#memoCanvas .mm-item.mm-photo')")
             if has_mm:

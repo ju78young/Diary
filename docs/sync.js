@@ -20,7 +20,7 @@
                           localStorage 에 1시간짜리로 둔다 (클라이언트 보안 비밀 불필요).
    ============================================================ */
 (function () {
-  const VERSION = '1.5.2';
+  const VERSION = '1.5.3';
   const HAS_BRIDGE = !!window.NurungjiBridge;
   /* 웹(아이패드 Safari·브라우저)인지 — 안드로이드 브리지도, PC 로컬 서버도 없는 http(s) 페이지.
      PC 판은 늘 http://127.0.0.1 에서 열리므로 그 둘은 PC 로 본다 (v1.5.0) */
@@ -53,8 +53,12 @@
   let BAKED = { clientId: '', clientSecret: '' };
   if (/^__NURUNGJI/.test(BAKED.clientId)) BAKED = { clientId: '', clientSecret: '' };
   /* 웹에서는 이 안에 박힌 데스크톱 앱 클라이언트를 쓰지 않는다 — 웹은 '웹 애플리케이션'
-     클라이언트만 승인 화면을 열 수 있다. 설정에 넣은 값만 쓴다. */
-  const WEB_FALLBACK_ID = '';
+     클라이언트만 승인 화면을 열 수 있다.
+     v1.5.3 — 웹 기본값(WEB_FALLBACK_ID)에 사용자의 '웹 애플리케이션' 클라이언트 ID 를 넣었다.
+     보안 비밀(GOCSPX-…)이 없는 공개 웹 클라이언트라 저장소에 두어도 되고, 이렇게 하면
+     아이패드 Safari·홈 화면에 추가한 앱 어느 쪽을 열어도 ID 를 붙여넣지 않고 바로
+     [연결 (구글 승인)] 을 누를 수 있다. 설정에 다른 ID 를 넣으면 그 값이 먼저 쓰인다. */
+  const WEB_FALLBACK_ID = '334647469588-vfe043fg5fpkh6knao2g0sofndepam5b.apps.googleusercontent.com';
 
   const $ = s => document.querySelector(s);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1281,6 +1285,12 @@
     $('#syncOffBtn').addEventListener('click', async () => {
       const ok = window.confirm('구글 동기화 연결을 해제할까요?\n기록과 사진은 이 기기에 그대로 남습니다.');
       if (ok) await disconnect();
+    });
+    // v1.5.3 — 클라이언트 ID 는 붙여넣는 즉시(input) 이 기기에 남긴다. 창을 닫거나
+    //   앱이 꺼져 change 가 오지 않아도 다시 열면 그 값으로 승인할 수 있게.
+    $('#syncClientId').addEventListener('input', e => {
+      settings.clientId = e.target.value.trim();
+      save();
     });
     $('#syncClientId').addEventListener('change', e => {
       settings.clientId = e.target.value.trim();

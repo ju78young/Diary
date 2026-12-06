@@ -287,6 +287,60 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch(args=["--host-resolver-rules=MAP %s 127.0.0.1" % HOST])
 
+            # ================= 0. 웹 기본 클라이언트 ID (v1.5.3) =================
+            print("\n0. 웹 기본 클라이언트 ID — 붙여넣기 없이 바로 [연결]")
+            ctx0 = browser.new_context(viewport={"width": 768, "height": 1024}, device_scale_factor=2,
+                                       has_touch=True, locale="ko-KR")
+            seen = []
+            ctx0.route("https://accounts.google.com/**",
+                       lambda route: (seen.append(route.request.url),
+                                      route.fulfill(status=200, content_type="text/html",
+                                                    body="<html><body>구글 승인 화면(가짜)</body></html>")))
+            page0 = ctx0.new_page()
+            page0.add_init_script(FIXED_DATE)
+            page0.goto(BASE + "index.html", wait_until="load")
+            page0.wait_for_selector("#wdPage .wd-grid", timeout=20000)
+            page0.evaluate("() => document.querySelector('#settingsBtn').click()")
+            page0.wait_for_timeout(600)
+            fb = page0.evaluate("""() => ({
+              val: (document.querySelector('#syncClientId') || {}).value || '',
+              open: !!(document.querySelector('#syncClientBox') || {}).open,
+              label: (document.querySelector('#syncConnect') || {}).textContent || '',
+              note: (document.querySelector('#syncCfgNote') || {}).textContent || ''
+            })""")
+            c.ok(fb["val"].endswith("apps.googleusercontent.com") and len(fb["val"]) > 30,
+                 "설정 칸에 웹 기본 클라이언트 ID 가 채워져 있다", fb["val"][:40])
+            c.ok(not fb["open"], "고급 칸을 펼치지 않아도 된다 (기본값이 있으므로 접힌 채)")
+            c.ok("연결" in fb["label"], "[연결 (구글 승인)] 단추가 그대로", fb["label"])
+            page0.evaluate("() => document.querySelector('#syncConnect').click()")
+            wait_for(page0, lambda: bool(seen), 6)
+            c.ok(bool(seen) and "client_id=334647469588-vfe043fg5fpkh6knao2g0sofndepam5b" in seen[0],
+                 "누르면 기본 ID 로 구글 승인 주소를 연다", (seen[0][:90] if seen else "이동 없음"))
+
+            # 붙여넣는 즉시(input) 이 브라우저에 남는다 — blur/change 를 기다리지 않는다
+            page1 = ctx0.new_page()
+            page1.add_init_script(FIXED_DATE)
+            page1.goto(BASE + "index.html", wait_until="load")
+            page1.wait_for_selector("#wdPage .wd-grid", timeout=20000)
+            page1.evaluate("() => document.querySelector('#settingsBtn').click()")
+            page1.wait_for_timeout(500)
+            # 고급 칸(details)을 펼쳐야 입력칸이 보인다 — 다른 ID 로 바꾸는 사람이 하는 그대로
+            page1.evaluate("() => { const d = document.querySelector('#syncClientBox'); if (d) d.open = true; }")
+            page1.wait_for_timeout(200)
+            page1.fill("#syncClientId", "typed-client.apps.googleusercontent.com")
+            page1.wait_for_timeout(250)
+            kept = page1.evaluate("() => (JSON.parse(localStorage.getItem('nurungji.sync.v1') || '{}').clientId) || ''")
+            c.ok(kept == "typed-client.apps.googleusercontent.com",
+                 "클라이언트 ID 를 입력하는 즉시 localStorage 에 저장된다", kept)
+            page1.reload(wait_until="load")
+            page1.wait_for_selector("#wdPage .wd-grid", timeout=20000)
+            page1.evaluate("() => document.querySelector('#settingsBtn').click()")
+            page1.wait_for_timeout(500)
+            again = page1.evaluate("() => (document.querySelector('#syncClientId') || {}).value || ''")
+            c.ok(again == "typed-client.apps.googleusercontent.com",
+                 "다시 열어도 입력한 ID 가 그대로 남는다", again)
+            ctx0.close()
+
             # ================= 1~3. 승인하고 돌아오기 · 동기화 · 사진 =================
             print("\n1. 승인하고 돌아오기 (아이패드 768×1024)")
             drive = FakeDrive(scope="full")

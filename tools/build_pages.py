@@ -14,7 +14,9 @@ GitHub Pages 가 https://ju78young.github.io/Diary/ 로 서비스하는 폴더�
   · docs/README.md — 이 폴더가 만들어진 것임을 알리는 짧은 안내
 
 개인정보 보호: 공개 저장소이므로 개인용 값(클라이언트 보안 비밀 GOCSPX-…, 집 주소·좌표)이
-들어 있으면 복사를 멈춘다. 웹용 클라이언트 ID 는 사용자가 앱 설정에 넣고, 저장소에는 넣지 않는다.
+들어 있으면 복사를 멈춘다. 데스크톱 앱 클라이언트 ID(BAKED)는 docs/ 에서 비운다.
+웹용 '웹 애플리케이션' 클라이언트 ID 는 보안 비밀이 없는 공개 값이라 WEB_FALLBACK_ID 로
+그대로 두어, 아이패드·홈 화면 앱에서 붙여넣기 없이 바로 승인할 수 있게 한다 (v1.5.3).
 """
 import argparse
 import pathlib
@@ -117,11 +119,15 @@ def main():
     (DOCS / ".nojekyll").write_text("", encoding="utf-8")
     (DOCS / "README.md").write_text(README, encoding="utf-8")
 
-    # 웹은 자기 클라이언트 ID 를 설정에서 받는다 — 안에 박힌 데스크톱 클라이언트는 비운다
+    # 웹은 자기 클라이언트 ID 를 설정에서 받는다 — 안에 박힌 데스크톱 클라이언트(BAKED)는 비운다.
+    # v1.5.3 — 웹 기본값(WEB_FALLBACK_ID)의 '웹 애플리케이션' 클라이언트 ID 는 보안 비밀이 없는
+    #   공개 값이라 그대로 둔다(그래야 아이패드에서 바로 [연결 (구글 승인)] 을 누를 수 있다).
     sync_js = DOCS / "sync.js"
     text = sync_js.read_text(encoding="utf-8")
-    text = re.sub(r"clientId: '[0-9A-Za-z_\-]+\.apps\.googleusercontent\.com'",
-                  "clientId: ''", text, count=1)
+    text = re.sub(r"(let BAKED = \{ clientId: ')[0-9A-Za-z_\-]+\.apps\.googleusercontent\.com(')",
+                  r"\1\2", text, count=1)
+    if "const WEB_FALLBACK_ID = ''" in text:
+        print("  ! 웹 기본 클라이언트 ID(WEB_FALLBACK_ID)가 비어 있습니다")
     sync_js.write_text(text, encoding="utf-8")
 
     total = sum(p.stat().st_size for p in DOCS.rglob("*") if p.is_file())

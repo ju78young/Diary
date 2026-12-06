@@ -65,6 +65,8 @@ html{-webkit-text-size-adjust:100%;-moz-text-size-adjust:100%;text-size-adjust:1
   --wk-cell-border:.3mm;
   --wk-cell-radius:.9mm;
   --wk-dhead-pad:.7mm 1.3mm;
+  /* 주간 MEMO 칸 머리줄 높이 — 화면(.wd-wm)과 PDF(.yw-wm)가 똑같아야 사진 좌표가 같다 (v1.5.3) */
+  --wk-memo-head-h:4.8mm;
   --wk-body-pad:.8mm 1.4mm 1.2mm;
   --wk-body-size:8.2pt;
   --wk-body-lh:1.38;
@@ -410,13 +412,8 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .wd-dinner > *{flex:0 0 auto}
 /* v1.5.2 — 날짜 칸은 스케치북이다. 사진을 글 위/옆/아래, 계좌 카드 위 어디든 놓을 수 있다.
    사진은 칸 본문(.wd-dbody) 전체를 좌표 공간으로 쓰는 레이어(.wd-phlayer)에 얹힌다.
-   (v1.4.1 의 글자 아래 전용 영역 .wd-pharea 는 날짜 칸에서 없앴다. 주간 MEMO 칸에만 남는다.) */
-.wd-pharea,.yw-pharea{
-  flex:0 0 auto;position:relative;min-height:0;overflow:hidden;
-  /* 글 길이와 상관없이 늘 본문 맨 아래(계좌 줄 바로 위)에 붙인다 */
-  border-top:.2mm dashed #E2D8C4;margin-top:auto;
-}
-.wd-pharea{height:0}
+   v1.5.3 — 주간 MEMO 칸도 같다. 글자 아래 전용 사진 영역(.wd-pharea/.yw-pharea)은
+   날짜 칸에 이어 MEMO 칸에서도 없앴다 — 칸 본문 전체가 사진을 놓는 스케치북이다. */
 .wd-dbody.ruled{background-image:repeating-linear-gradient(#fff 0 var(--wk-rule-1),#EDE6D6 var(--wk-rule-1) var(--wk-rule-2))}
 .wd-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wd-line b{color:#7A6E58;font-weight:700}
@@ -505,7 +502,15 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 /* ── 주간 MEMO 칸에 바로 쓰기 (v1.4.0) ──────────────────────────
    칸을 누르면 그 자리에서 글을 쓰고(자동 저장) ＋ 사진으로 사진을 붙인다.
    사진은 날짜 칸 사진과 같은 ‘칸 폭 기준’ 좌표로 놓여 PDF 에도 같은 자리로 찍힌다. */
-.wd-wm .wd-memo-head{display:flex;align-items:center;justify-content:space-between;letter-spacing:.24em;padding:.5mm .9mm .5mm 1.3mm}
+/* v1.5.3 — MEMO 칸 머리줄은 화면·PDF 모두 같은 높이(--wk-memo-head-h). 높이가 다르면
+   그 아래 사진 좌표 공간(본문)의 세로 길이가 달라져, 화면에서 잡은 사진 자리가 PDF 에서
+   조금씩 밀린다. 두 곳을 같은 높이로 고정해 사진 좌표를 100% 같게 맞춘다. */
+.wd-wm .wd-memo-head,.yw-wm .yw-memo-head{
+  height:var(--wk-memo-head-h);box-sizing:border-box;display:flex;align-items:center;
+  padding:.5mm .9mm .5mm 1.3mm;letter-spacing:.24em;overflow:hidden;
+}
+.wd-wm .wd-memo-head{justify-content:space-between}
+.yw-wm .yw-memo-head{justify-content:center}
 .wd-wm-title{flex:0 0 auto}
 .wd-wm-add{
   position:relative;flex:0 0 auto;font-family:inherit;font-size:5.4pt;letter-spacing:0;line-height:1.25;
@@ -531,6 +536,8 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .wd-wm .wd-ph{pointer-events:auto}
 .wd-wm .wd-ph.sel{outline:2px solid #B96B45;outline-offset:1px;border-radius:3px}
 .yw-wm-body{position:relative;overflow:hidden;display:flex;flex-direction:column}
+/* v1.5.3 — MEMO 칸 사진 레이어도 본문 전체(글 위·옆·아래)를 좌표 공간으로 쓴다 */
+.yw-wm .yw-phlayer{inset:0}
 .yw-wm-note{
   flex:0 1 auto;min-height:0;overflow:hidden;
   font-size:var(--wk-body-size);line-height:var(--wk-rule-1);color:#4A5450;
