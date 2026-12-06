@@ -1322,6 +1322,8 @@
       });
     }
     if ((IS_PC || IS_WEB) && google) google.classList.add('android-only');
+    // 아이패드·웹은 클라이언트 ID 를 넣어야 시작되므로 고급 칸을 처음부터 펼쳐 둔다
+    if (IS_WEB && !cfg().clientId && $('#syncClientBox')) $('#syncClientBox').open = true;
     paint();
   }
 
