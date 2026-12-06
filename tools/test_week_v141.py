@@ -8,8 +8,9 @@
 사용자가 v1.4.0 화면(2026-12-05)에서 제보한 세 가지를 같은 조건으로 확인한다.
   A. 목록 보기 — 날짜(11.30 (월))가 카드 맨 위 한 줄, 본문은 카드 전체 폭,
      다이어리 보기와 같은 일~토 주(11.29 – 12.5) — 두 화면의 날짜 범위가 같다
-  B. 주간 다이어리 — ○월 메모 장을 다녀와도 종이 폭 900px(100%)이 그대로,
-     사진은 글자 아래 전용 영역(.wd-pharea)에만 놓여 일기·일정 글자를 가리지 않는다
+  B. 주간 다이어리 — ○월 메모 장을 다녀와도 종이 폭 900px(100%)이 그대로.
+     v1.5.2 부터 날짜 칸은 스케치북이다 — 사진 전용 영역(.wd-pharea)은 없어지고
+     사진은 칸 안 어디든(글 위·계좌 카드 위) 놓이며 서로 겹치지 않게 기본 배치된다
   C. 주간 MEMO 칸 — 칸을 누르면 그 자리에서 쓰고, 월 메모 장이 대신 열리지 않는다.
      'memo' 색인은 상단 월별 메모 화면으로 (상단 탭은 주간이 아니라 월별 메모가 선택된다)
 """
@@ -142,6 +143,7 @@ WEEK_MEASURE = r"""() => {
     const layer = cell.querySelector('.wd-phlayer');
     const acc = cell.querySelector('.accq');
     const cr = cell.getBoundingClientRect();
+    let outCell = 0;
     const ir = inner ? inner.getBoundingClientRect() : null;
     const ar = area ? area.getBoundingClientRect() : null;
     const lr = layer ? layer.getBoundingClientRect() : null;
@@ -155,6 +157,7 @@ WEEK_MEASURE = r"""() => {
       textRects.forEach(t => { if (hit(r, t)) overlapText++; });
       if (ar) { if (r.top < ar.top - 0.6 || r.bottom > area.getBoundingClientRect().bottom + 0.6) outsideArea++; }
       if (ir && r.top < ir.bottom - 0.6) outsideDinner++;
+      if (r.left < cr.left - 0.6 || r.right > cr.right + 0.6 || r.top < cr.top - 0.6 || r.bottom > cr.bottom + 0.6) outCell++;
     });
     out.cells.push({ date: cell.dataset.date, cellW: Math.round(cr.width * 10) / 10,
       dinnerBottom: ir ? Math.round(ir.bottom * 10) / 10 : null,
@@ -162,12 +165,13 @@ WEEK_MEASURE = r"""() => {
       areaH: ar ? Math.round(ar.height * 10) / 10 : 0,
       layerH: lr ? Math.round(lr.height * 10) / 10 : 0,
       areaOverText: !!(ir && ar && ar.top < ir.bottom - 0.6),
-      overlapText: overlapText, outsideArea: outsideArea });
+      overlapText: overlapText, outsideArea: outsideArea, outCell: outCell });
     if (cell.querySelector('.wd-ph')) {
       const acc2 = acc ? acc.getBoundingClientRect() : null;
       out.photoCells.push({ date: cell.dataset.date,
         textBottom: ir ? Math.round(ir.bottom * 10) / 10 : null,
         photoTop: Math.min(...Array.from(cell.querySelectorAll('.wd-ph')).map(p => p.getBoundingClientRect().top)),
+        cellTop: Math.round(cr.top * 10) / 10, cellBottom: Math.round(cr.bottom * 10) / 10,
         accTop: acc2 ? Math.round(acc2.top * 10) / 10 : null,
         clip: acc2 ? Array.from(cell.querySelectorAll('.accq-v')).map(v => v.scrollWidth - v.clientWidth) : [] });
     }
@@ -279,21 +283,18 @@ def main():
             c.ok(min(x["cellW"] for x in m2["cells"]) >= 200, "날짜 칸 폭 200px 이상",
                  json.dumps(sorted(x["cellW"] for x in m2["cells"])[:3]))
             bad_area = [x for x in m2["cells"] if x["areaOverText"]]
-            c.ok(not bad_area, "사진 영역이 본문 글자 위로 올라오지 않는다", json.dumps(bad_area[:2], ensure_ascii=False))
-            ph = [x for x in m2["cells"] if x["outsideArea"]]
-            c.ok(not ph, "모든 사진이 전용 영역(.wd-pharea) 안에 있다", json.dumps(ph[:3], ensure_ascii=False))
-            over = [x for x in m2["cells"] if x["overlapText"]]
-            c.ok(not over, "사진이 일정·일기 글자를 하나도 가리지 않는다", json.dumps(over[:3], ensure_ascii=False))
+            c.ok(not bad_area, "날짜 칸에 사진 전용 영역(.wd-pharea)이 없다 — 칸 전체가 스케치북", json.dumps(bad_area[:2], ensure_ascii=False))
+            out = [x for x in m2["cells"] if x["outCell"]]
+            c.ok(not out, "모든 사진이 날짜 칸 안에 있다", json.dumps(out[:3], ensure_ascii=False))
             pcs = {x["date"]: x for x in m2["photoCells"]}
             c.ok("2026-12-01" in pcs and "2026-12-05" in pcs, "12.01·12.05 칸에 사진이 있다",
                  json.dumps(list(pcs)))
             for d in ("2026-12-01", "2026-12-05"):
                 x = pcs.get(d, {})
-                c.ok(x.get("photoTop", 0) >= x.get("textBottom", 10 ** 6) - 1,
-                     f"{d[5:]} 사진이 글자 아래에서 시작한다",
-                     f"글자끝={x.get('textBottom')} 사진위={x.get('photoTop')}")
-                c.ok(x.get("accTop") is None or x.get("photoTop", 0) < x.get("accTop", 0),
-                     f"{d[5:]} 사진이 계좌 카드 위에 있다", f"사진위={x.get('photoTop')} 계좌위={x.get('accTop')}")
+                c.ok(x.get("photoTop", 10 ** 6) >= x.get("cellTop", -10 ** 6) - 1
+                     and x.get("photoTop", 0) <= x.get("cellBottom", 0),
+                     f"{d[5:]} 사진이 칸 안에 있다",
+                     f"칸={x.get('cellTop')}~{x.get('cellBottom')} 사진위={x.get('photoTop')}")
             c.ok(all(v <= 0.6 for x in pcs.values() for v in x.get("clip", [])),
                  "계좌 카드 숫자가 잘리지 않는다", json.dumps([x for x in pcs.values() if x.get("clip")]))
             page.screenshot(path=str(SHOT / "test_v141_week.png"))
@@ -310,15 +311,19 @@ def main():
                 const inner = cell ? cell.querySelector('.yw-dinner') : null;
                 const ph = cell ? cell.querySelector('.yw-ph') : null;
                 const r = el => el ? el.getBoundingClientRect() : null;
-                const A = r(area), I = r(inner), P = r(ph);
+                const A = r(area), I = r(inner), P = r(ph), C = r(cell);
                 return { hasArea: !!area, areaH: A ? Math.round(A.height) : 0,
                          innerBottom: I ? Math.round(I.bottom) : null,
-                         photoTop: P ? Math.round(P.top) : null };
+                         photoTop: P ? Math.round(P.top) : null,
+                         photoBottom: P ? Math.round(P.bottom) : null,
+                         cellTop: C ? Math.round(C.top) : null,
+                         cellBottom: C ? Math.round(C.bottom) : null };
             }""")
-            c.ok(pdf["hasArea"] and pdf["areaH"] > 4, "PDF 날짜 칸에도 사진 전용 영역이 있다",
+            c.ok(not pdf["hasArea"], "PDF 날짜 칸에도 사진 전용 영역이 없다 (화면과 같은 스케치북)",
                  json.dumps(pdf, ensure_ascii=False))
-            c.ok(pdf["photoTop"] is None or pdf["photoTop"] >= pdf["innerBottom"] - 1,
-                 "PDF 사진도 글자 아래에 찍힌다", json.dumps(pdf, ensure_ascii=False))
+            c.ok(pdf["photoTop"] is None or (pdf["photoTop"] >= pdf["cellTop"] - 1
+                 and pdf["photoBottom"] <= pdf["cellBottom"] + 1),
+                 "PDF 사진도 날짜 칸 안에 찍힌다", json.dumps(pdf, ensure_ascii=False))
             page.evaluate("() => NurungjiTest.clearYearPrint()")
 
             print("\nC. 주간 MEMO 칸 — 칸에서 쓰기 · 월 메모 장이 대신 열리지 않음")

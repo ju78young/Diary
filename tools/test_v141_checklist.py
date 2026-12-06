@@ -60,7 +60,7 @@ CELL_MEASURE = r"""date => {
   const cell = document.querySelector('#wdPage .wd-day[data-date="' + date + '"]');
   if (!cell) return { found: false };
   const phs = Array.from(cell.querySelectorAll('.wd-ph'));
-  const area = cell.querySelector('.wd-pharea');
+  const area = cell.querySelector('.wd-phlayer');
   const inner = cell.querySelector('.wd-dinner');
   const acc = cell.querySelector('.accq');
   const cr = cell.getBoundingClientRect();
@@ -319,9 +319,9 @@ def main():
             print("    민 뒤  :", json.dumps(pushed["photos"], ensure_ascii=False))
             c.ok(grew["count"] == 1 and grew["photos"][0]["free"],
                  "사진을 최대까지 키우면 자유 배치 상자가 된다", json.dumps(grew["photos"], ensure_ascii=False))
-            c.ok(grew["outArea"] == 0 and grew["outCell"] == 0 and grew["overText"] == 0 and grew["overAcc"] == 0,
-                 "배치 중(영역 넓을 때)에도 칸·글자·계좌 카드 밖으로 안 나감",
-                 json.dumps({k: grew[k] for k in ("outArea", "outCell", "overText", "overAcc")}))
+            c.ok(grew["outArea"] == 0 and grew["outCell"] == 0,
+                 "배치 중에도 사진이 칸 스케치북 밖으로 안 나감",
+                 json.dumps({k: grew[k] for k in ("outArea", "outCell")}))
             c.ok(pushed["photos"][0]["lx"] != grew["photos"][0]["lx"]
                  or pushed["photos"][0]["ly"] != grew["photos"][0]["ly"],
                  "끌어서 끝으로 밀면 자리가 바뀐다",
@@ -333,18 +333,16 @@ def main():
             print("    종료 뒤:", json.dumps({k: done[k] for k in ("photos", "area", "innerBottom", "accTop", "overText", "overAcc", "outArea", "outCell")}, ensure_ascii=False))
             c.ok(not s["debug"]["photoMode"] and not s["photoBar"] and s["photoBtn"] == "🖼️ 사진 배치",
                  "배치가 종료된다 (단추·아래 바 정상)", json.dumps({k: s[k] for k in ("photoBtn", "photoBar")}, ensure_ascii=False))
-            c.ok(done["outArea"] == 0, "종료 뒤 사진이 사진 영역(.wd-pharea) 안에 완전히 들어온다",
+            c.ok(done["outArea"] == 0, "종료 뒤 사진이 칸 스케치북(.wd-phlayer) 안에 완전히 들어온다",
                  json.dumps(done["photos"], ensure_ascii=False))
+            c.ok(done["area"] and done["darea"] and done["area"]["h"] >= done["darea"]["h"] * 0.95,
+                 "사진 레이어가 날짜 칸 본문 전체(계좌 카드 위까지)를 덮는다",
+                 f"layerH={done['area'] and done['area']['h']} dareaH={done['darea'] and done['darea']['h']}")
             c.ok(done["outCell"] == 0, "종료 뒤 사진이 날짜 칸 밖으로 넘치지 않는다", json.dumps(done["cell"]))
-            c.ok(done["overText"] == 0, "종료 뒤 사진이 일기·일정 글자를 하나도 가리지 않는다", str(done["overText"]))
-            c.ok(done["overAcc"] == 0, "종료 뒤 사진이 계좌 카드를 가리지 않는다", str(done["overAcc"]))
-            c.ok(done["accTop"] is None or (done["area"] and done["area"]["b"] <= done["accTop"] + 0.6),
-                 "사진 영역 아래 끝이 계좌 카드 위에 머문다",
-                 f"areaBottom={done['area'] and done['area']['b']} accTop={done['accTop']}")
-            c.ok(done["area"] and done["darea"] and done["area"]["h"] <= done["darea"]["h"] * 0.62
-                 and done["area"]["b"] <= done["darea"]["b"] + 0.6,
-                 "종료 뒤 사진 영역이 본문 영역의 절반 남짓으로 줄고 그 안에 머문다",
-                 f"areaH={done['area'] and done['area']['h']} dareaH={done['darea'] and done['darea']['h']}")
+            c.ok(done["count"] == 1 and done["photos"][0]["free"],
+                 "종료 뒤에도 사진은 자유 배치 상자로 남는다 (스케치북)", json.dumps(done["photos"], ensure_ascii=False))
+            c.ok(done["photos"][0]["lw"] is not None,
+                 "끌어 놓은 자리·크기가 그대로 남는다", json.dumps(done["photos"][0], ensure_ascii=False))
             # 저장된 좌표는 그대로 (다시 배치 모드를 켜면 키운 자리로 돌아온다)
             saved = page.evaluate("""async () => { const d = await NurungjiTest.getDay('2026-12-01');
                 const p = (d.photos || []).find(x => x.id === 'p-v141-a');
@@ -357,9 +355,9 @@ def main():
             }""")
             page.wait_for_timeout(900)
             worst = page.evaluate(CELL_MEASURE, "2026-12-01")
-            c.ok(worst["outArea"] == 0 and worst["overText"] == 0 and worst["overAcc"] == 0,
-                 "저장값이 100%·y=300 같은 최악값이어도 영역·글자·계좌 카드 안으로 클램핑",
-                 json.dumps({k: worst[k] for k in ("outArea", "overText", "overAcc")}))
+            c.ok(worst["outArea"] == 0 and worst["outCell"] == 0,
+                 "저장값이 100%·y=300 같은 최악값이어도 칸 스케치북 안으로 클램핑",
+                 json.dumps({k: worst[k] for k in ("outArea", "outCell")}))
             page.locator('#wdPage .wd-day[data-date="2026-12-01"]').screenshot(path=str(SHOT / "chk_v142_3_cell_after_done.png"))
 
             # ============================================================

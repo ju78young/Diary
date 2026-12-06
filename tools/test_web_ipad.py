@@ -116,8 +116,10 @@ GEOM_JS = r"""() => {
       } }
     return n; };
   const days = ['2026-11-29','2026-11-30','2026-12-01','2026-12-03','2026-12-05'];
+  const scaleOf = el => { const m = (getComputedStyle(el).transform || '').match(/matrix\(([^)]+)\)/);
+    if (!m) return 1; const a = parseFloat(m[1].split(',')[0]); return isFinite(a) ? +a.toFixed(4) : 1; };
   const out = { layoutW: Math.round(paper.offsetWidth), layoutH: Math.round(paper.offsetHeight),
-                displayW: Math.round(pr.width), zoom: +(parseFloat(paper.style.zoom) || 1).toFixed(4),
+                displayW: Math.round(pr.width), scale: scaleOf(paper),
                 cells: {} };
   for (const ds of days) {
     const c = document.querySelector('.wd-cell.wd-day[data-date="' + ds + '"]');
@@ -125,7 +127,7 @@ GEOM_JS = r"""() => {
     const acc = c.querySelector('.accq');
     out.cells[ds] = {
       cell: rel(c), lines: lines(c.querySelector('.wd-dinner')),
-      inner: rel(c.querySelector('.wd-dinner')), ph: rel(c.querySelector('.wd-pharea')),
+      inner: rel(c.querySelector('.wd-dinner')), ph: rel(c.querySelector('.wd-ph')),
       acc: rel(acc), dbody: rel(c.querySelector('.wd-dbody')),
       fs: acc ? Array.from(acc.querySelectorAll('.accq-v,.accq-s'))
         .map(e => +parseFloat(getComputedStyle(e).fontSize).toFixed(2)) : []
@@ -148,7 +150,13 @@ PDF_GEOM_JS = r"""() => {
       return { y: +((b.y - cr.y) / cr.height).toFixed(4),
                bottom: +((b.bottom - cr.y) / cr.height).toFixed(4),
                h: +(b.height / cr.height).toFixed(4) }; };
-    out.cells[ds] = { ph: frac(c.querySelector('.yw-pharea')),
+    out.cells[ds] = { ph: (() => { const p = c.querySelector('.yw-ph'); if (!p) return null;
+                        const b = p.getBoundingClientRect();
+                        return { y: +((b.y - cr.y) / cr.height).toFixed(4),
+                                 bottom: +((b.bottom - cr.y) / cr.height).toFixed(4),
+                                 x: +((b.x - cr.x) / cr.width).toFixed(4),
+                                 w: +(b.width / cr.width).toFixed(4),
+                                 h: +(b.height / cr.height).toFixed(4) }; })(),
                       acc: frac(c.querySelector('.yw-acc-line')),
                       dbody: frac(c.querySelector('.yw-dbody')) };
   }
@@ -347,7 +355,7 @@ def main():
 
             ctx = browser.new_context(viewport={"width": 390, "height": 844})
             page = ctx.new_page()
-            page.add_init_script("window.NurungjiBridge = { appVersion: () => '1.5.1', "
+            page.add_init_script("window.NurungjiBridge = { appVersion: () => '1.5.2', "
                                  "googleConnected: () => false, googleConnect: () => {}, "
                                  "googleDisconnect: () => {} };")
             av_err = []
@@ -401,9 +409,9 @@ def main():
                 c.ok(abs(g["layoutW"] - ref["layoutW"]) <= 1 and abs(g["layoutH"] - ref["layoutH"]) <= 1,
                      "%s 종이 배치 폭이 폰과 같다 (재흐름 없음)" % tag,
                      "layout %s×%s vs 폰 %s×%s" % (g["layoutW"], g["layoutH"], ref["layoutW"], ref["layoutH"]))
-                c.ok(abs(g["displayW"] - g["layoutW"] * g["zoom"]) <= 2,
-                     "%s 표시는 확대(zoom)일 뿐" % tag,
-                     "display %s · layout %s × %.3f" % (g["displayW"], g["layoutW"], g["zoom"]))
+                c.ok(abs(g["displayW"] - g["layoutW"] * g["scale"]) <= 2,
+                     "%s 표시는 transform 확대일 뿐" % tag,
+                     "display %s · layout %s × %.3f" % (g["displayW"], g["layoutW"], g["scale"]))
                 bad = []
                 for ds, rc in ref["cells"].items():
                     gc = g["cells"].get(ds)
@@ -470,11 +478,6 @@ def main():
                             if abs(ay - b["y"]) > 0.008 or abs(ah - b["h"]) > 0.008:
                                 bad.append("%s %s y %.3f≠%.3f" % (ds, key, ay, b["y"]))
                     c.ok(not bad, "%s PDF 사진·계좌 자리가 화면과 같다" % tag, "; ".join(bad[:4]))
-                    close = []
-                    for ds, pc in pdfg["cells"].items():
-                        if pc["ph"] and pc["acc"] and abs(pc["ph"]["bottom"] - pc["acc"]["y"]) > 0.01:
-                            close.append("%s %.3f≠%.3f" % (ds, pc["ph"]["bottom"], pc["acc"]["y"]))
-                    c.ok(not close, "%s PDF 사진 바닥이 계좌 카드에 붙는다" % tag, "; ".join(close[:3]))
                 pg.evaluate("() => { window.NurungjiTest.clearYearPrint(); document.body.classList.remove('year-preview'); }")
                 pg.wait_for_timeout(300)
                 c2.close()

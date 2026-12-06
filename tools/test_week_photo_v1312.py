@@ -128,7 +128,9 @@ SEED = r"""async (opt) => {
 
 MEASURE_PHOTOS = r"""() => {
   const page = document.querySelector('#wdPage');
-  const out = { pq: page ? (page.dataset.pq || '') : '', zoom: page ? (page.style.zoom || '1') : '', imgs: [] };
+  const scaleOf = el => { const m = (getComputedStyle(el).transform || '').match(/matrix\(([^)]+)\)/);
+    return m ? parseFloat(m[1].split(',')[0]) : 1; };
+  const out = { pq: page ? (page.dataset.pq || '') : '', zoom: page ? scaleOf(page) : 1, imgs: [] };
   document.querySelectorAll('#wdPage img[data-pid]').forEach(im => {
     const cell = im.closest('.wd-day');
     const r = im.getBoundingClientRect();
@@ -172,7 +174,8 @@ PINCH = r"""async (args) => {
   out.frac1 = frac(args.x, r1);
   out.scrollLeft1 = el.scrollLeft;
   out.rect1 = { w: Math.round(r1.width * 10) / 10, left: Math.round(r1.left * 10) / 10 };
-  out.zoom = parseFloat(page.style.zoom || '1');
+  out.zoom = (() => { const m = (getComputedStyle(page).transform || '').match(/matrix\(([^)]+)\)/);
+    return m ? parseFloat(m[1].split(',')[0]) : 1; })();
   return out;
 }"""
 
@@ -354,14 +357,16 @@ def main():
             c0 = page.evaluate("""() => {
                 const sc = document.querySelector('#wdScroll'); const sr = sc.getBoundingClientRect();
                 const pg = document.querySelector('#wdPage'); const r = pg.getBoundingClientRect();
-                return { f: (sr.left + sr.width / 2 - r.left) / r.width, zoom: parseFloat(pg.style.zoom) };
+                const m = (getComputedStyle(pg).transform || '').match(/matrix\(([^)]+)\)/);
+                return { f: (sr.left + sr.width / 2 - r.left) / r.width, zoom: m ? parseFloat(m[1].split(',')[0]) : 1 };
             }""")
             page.click("#wzIn")
             page.wait_for_timeout(600)
             c1 = page.evaluate("""() => {
                 const sc = document.querySelector('#wdScroll'); const sr = sc.getBoundingClientRect();
                 const pg = document.querySelector('#wdPage'); const r = pg.getBoundingClientRect();
-                return { f: (sr.left + sr.width / 2 - r.left) / r.width, zoom: parseFloat(pg.style.zoom) };
+                const m = (getComputedStyle(pg).transform || '').match(/matrix\(([^)]+)\)/);
+                return { f: (sr.left + sr.width / 2 - r.left) / r.width, zoom: m ? parseFloat(m[1].split(',')[0]) : 1 };
             }""")
             ok("＋ 버튼 — 화면 가운데 지점이 그 자리에", abs(c1["f"] - c0["f"]) <= 0.01,
                f'{c0["f"] * 100:.1f}% → {c1["f"] * 100:.1f}%')

@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.5.1';
-    } catch (e) { return '1.5.1'; }
+      return v || '1.5.2';
+    } catch (e) { return '1.5.2'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1377,9 +1377,9 @@
               <div class="wd-dinner">
                 ${dayCellInner(day, prevMap[ds], { skipAccount: true, prefix: 'wd' })}
               </div>
-              ${photos ? `<div class="wd-pharea">${photos}</div>` : ''}
             </div>
             ${accountOneLine(day, prevMap[ds], 'wd-acc-line')}
+            ${photos}
           </div>
         </button>`);
     }
@@ -1651,6 +1651,7 @@
       가로 화면에서는 화면 폭을 꽉 채운 뒤 남는 아래는 세로로 스크롤한다. */
   const MM_PX = 96 / 25.4;                        // CSS 1mm = 3.7795px
   const WD_PAPER_PX_W = 283 * MM_PX;              // PDF 주간 장과 같은 본문 폭 (1069.6px)
+  const WD_PAPER_PX_H = 195.5 * MM_PX;            // 같은 본문 높이 (738.9px)
   const WD_PAPER_W = 900;                         // 세로 화면에서 종이를 그리는 기준 폭(px)
   /** 종이 메모 칸 한 줄에 들어가는 폭 — 252px(283mm 종이에서 여백·칸 간격을 뺀 본문 폭) ÷
       8.2pt(10.9333px) = 23.05em. 화면 배율(zoom)과 상관없는 고정 비율이라, 일간 메모 칸의
@@ -1691,11 +1692,26 @@
     let base = Math.max(WD_PAPER_W, room);
     // 화면과 몇 px 차이(가로 화면 7px 등)는 종이를 줄여 맞춘다 — 그 정도로는 글자가 그대로다
     if (room >= WD_PAPER_W - 12 && room < WD_PAPER_W) base = room;
+    // v1.5.2 — 확대는 CSS zoom 이 아니라 transform: scale 로 한다.
+    //   iOS·iPadOS Safari(WebKit)에서는 zoom 을 걸면 그림·상자만 커지고 작은 글자는
+    //   제 크기로 남아 ‘사진만 확대되고 글자는 작아지는’ 문제가 있었다(사용자 제보).
+    //   transform 은 글자·선·사진·계좌 카드를 한 덩어리로 같은 배율로 키우므로
+    //   화면에서 본 비율이 PDF 와 똑같고, 두 손가락 확대도 그대로 배율만 바뀐다.
+    //   바깥 .wd-stage 를 확대된 크기로 잡아 스크롤 범위를 정확히 만든다.
+    const s = (base / WD_PAPER_PX_W) * z;
     if (page) {
       // v1.4.1 — ○월 메모 장(applyDiaryMemoSize)이 종이에 직접 넣어 둔 width 를 지운다.
       //   그 값이 남으면 주간 장이 폰 폭(약 330px)으로 줄어 4열이 다시 찌그러진다(사용자 제보).
       page.style.removeProperty('width');
-      page.style.zoom = String((base / WD_PAPER_PX_W) * z);
+      page.style.removeProperty('zoom');
+      page.style.transform = 'scale(' + s + ')';
+    }
+    const stage = $('#wdStage');
+    if (stage) {
+      stage.style.width = (WD_PAPER_PX_W * s).toFixed(2) + 'px';
+      stage.style.height = (WD_PAPER_PX_H * s).toFixed(2) + 'px';
+    }
+    if (page) {
       // 종이가 화면보다 넓으면(밀어서 보는 화면) 좌우 스크롤을 허용한다
       document.body.classList.toggle('wd-paper', base > room + 1);
     }
@@ -1741,9 +1757,9 @@
      칸의 가로:세로가 달라져도(세로↔가로 회전·확대·PDF 가로 A4 칸) 사진 상자의 모양과
      자리가 같은 비율로 따라가므로, 예전처럼 세로 화면에서 잡은 자리가 가로 화면에서
      늘어나거나 글자 위로 튀지 않는다. 상자 높이는 늘 사진의 원본 비율(w/h)에서 구한다. */
-  const PH_MAX_PHOTOS = 6;          // 칸에 찍는 사진 수 (넘으면 +N)
   const PH_MIN_W = 8;               // 칸 폭 대비 가장 작은 사진 폭 (%)
   const PH_PRESETS = { small: 18, normal: 30, large: 46 };
+  const PH_MAX_PHOTOS = Infinity;   // v1.5.2 — 칸에 넣은 사진을 모두 보여 준다(+N 으로 숨기지 않는다)
 
   function photoAr(p) {
     const w = Number(p && p.w) || 0, h = Number(p && p.h) || 0;
@@ -1767,12 +1783,15 @@
     return { x: clampNum(x, 0, Math.max(0, 100 - w2)), y: clampNum(y, 0, 100), w: w2,
              h: clampNum(h, 1, 100), u: 'h' };
   }
-  /** 날짜 칸 사진 레이어 HTML — prefix 'wd'(앱 화면) / 'yw'(PDF) */
+  /** 날짜 칸 사진 레이어 HTML — prefix 'wd'(앱 화면) / 'yw'(PDF)
+      v1.5.2 — 칸 전체(.wd-dbody)가 스케치북이다. 자리를 아직 정하지 않은 사진도
+      ‘자동 배치’로 표시해 두고, 칸에 붙은 뒤 autoPlacePhotos 가 서로 겹치지 않게 앉힌다. */
   async function photoLayerHtml(day, prefix, urlFn) {
     const all = day.photos || [];
     const list = all.slice(0, PH_MAX_PHOTOS);
     if (!list.length) return '';
-    const strip = [], free = [];
+    const items = [];
+    let auto = 0;
     for (const p of list) {
       let u = '';
       try { u = await urlFn(p.id); } catch (e) { u = ''; }
@@ -1788,17 +1807,75 @@
         // 자리는 data 속성에 담아 두고, 칸에 붙은 뒤 paintFreePhoto 가 실제 크기로 앉힌다
         const pos = `data-lx="${L.x}" data-ly="${L.y}" data-lw="${L.w}" data-lu="${L.u}"` +
           (L.u === 'h' ? ` data-lh="${L.h}"` : '');
-        free.push(`<span class="${prefix}-ph ph-free" ${common} ${pos}>${img}${handle}</span>`);
+        items.push(`<span class="${prefix}-ph ph-free" ${common} ${pos}>${img}${handle}</span>`);
       } else {
-        strip.push(`<span class="${prefix}-ph" ${common}>${img}${handle}</span>`);
+        items.push(`<span class="${prefix}-ph ph-free ph-auto" ${common} data-auto="${auto++}">${img}${handle}</span>`);
       }
     }
-    if (!strip.length && !free.length) return '';
-    const more = all.length > PH_MAX_PHOTOS
-      ? `<span class="${prefix}-phmore">+${all.length - PH_MAX_PHOTOS}</span>` : '';
-    return `<div class="${prefix}-phlayer">` +
-      (strip.length ? `<div class="${prefix}-phstrip">${strip.join('')}</div>` : '') +
-      free.join('') + more + '</div>';
+    if (!items.length) return '';
+    return `<div class="${prefix}-phlayer">${items.join('')}</div>`;
+  }
+  /** 처음 넣은 사진들의 기본 자리 — 서로 겹치지 않게 칸 아래쪽부터 격자로 채운다.
+      ars: 사진 비율(가로/세로) 목록, bottom: 칸 위에서부터 ‘폭 기준 %’로 잰 바닥 한계
+      (계좌 카드 바로 위). 좌표는 저장하지 않는다 — 사진 수와 비율만으로 늘 같은 답이 나온다. */
+  function autoPhotoGrid(ars, bottom) {
+    const n = ars.length;
+    if (!n) return [];
+    const cols = n <= 1 ? 1 : n === 2 ? 2 : n === 3 ? 3 : n === 4 ? 2 :
+                 n <= 9 ? 3 : n <= 16 ? 4 : n <= 25 ? 5 : 6;
+    const gapX = 2, gapY = 2, margin = 3;
+    const maxW = (100 - margin * 2 - gapX * (cols - 1)) / cols;
+    // 한 장·두 장은 칸을 다 덮지 않게 적당한 크기로 — 여러 장은 칸 폭을 나눠 쓴다
+    const targetW = n === 1 ? 46 : n === 2 ? 44 : n === 3 ? 30 : n === 4 ? 44 : maxW;
+    const rows = [];
+    for (let i = 0; i < n; i += cols) rows.push(ars.slice(i, i + cols).map((ar, j) => ({ i: i + j, ar })));
+    const heightOf = (row, w) => Math.max.apply(null, row.map(o => w / (o.ar > 0 ? o.ar : 0.75)));
+    let w = Math.min(maxW, targetW);
+    let total = rows.reduce((sum, row) => sum + heightOf(row, w), 0) + gapY * (rows.length - 1);
+    if (total > bottom && total > 0) {
+      w = Math.max(PH_MIN_W, w * (bottom / total));
+      total = rows.reduce((sum, row) => sum + heightOf(row, w), 0) + gapY * (rows.length - 1);
+    }
+    const out = new Array(n);
+    let yBottom = Math.max(0, bottom);
+    for (let ri = rows.length - 1; ri >= 0; ri--) {
+      const row = rows[ri];
+      const h = heightOf(row, w);
+      const y = Math.max(0, yBottom - h);
+      const x0 = (100 - (row.length * w + (row.length - 1) * gapX)) / 2;
+      row.forEach((o, j) => {
+        out[o.i] = { x: x0 + j * (w + gapX), y, w };
+      });
+      yBottom = y - gapY;
+    }
+    return out;
+  }
+  /** 자동 배치 사진을 지금 칸 크기에 맞춰 앉힌다 — 화면·PDF 가 같은 함수를 쓴다 */
+  function autoPlacePhotos(layer) {
+    const autos = Array.from(layer.querySelectorAll('.wd-ph[data-auto], .yw-ph[data-auto]'));
+    if (!autos.length) return;
+    const box = layer.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const k = box.width / box.height;                       // 칸 폭 ÷ 칸 높이
+    let bottom = 100 / k;                                   // 칸 전체 높이 (폭 기준 %)
+    // 계좌 카드는 레이어 밖(본문의 마지막 줄)에 있으므로 본문에서 찾는다
+    const body = layer.closest ? layer.closest('.wd-dbody, .yw-dbody') : null;
+    const acc = body ? body.querySelector('.accq, .yw-acc-line') : null;
+    if (acc) {
+      const ab = acc.getBoundingClientRect();
+      const limit = (ab.top - box.top) / box.width * 100 - 1;   // 계좌 카드 1% 위까지
+      if (limit > 8) bottom = limit;
+    }
+    const layouts = autoPhotoGrid(autos.map(el => Number(el.dataset.ar) || 0.75), bottom);
+    autos.forEach((el, i) => {
+      const L = layouts[i];
+      if (!L) return;
+      el.dataset.lu = 'w';
+      el.dataset.lx = L.x.toFixed(2);
+      el.dataset.ly = L.y.toFixed(2);
+      el.dataset.lw = L.w.toFixed(2);
+      paintFreePhoto(el);
+    });
   }
   /** 자유 배치 사진 한 장을 지금 칸 크기에 맞춰 앉힌다 (v1.3.2).
       저장값은 모두 ‘칸 폭’ 기준이라 칸의 가로:세로가 달라져도 같은 모양·같은 자리다.
@@ -1843,31 +1920,16 @@
     el.style.width = wPct.toFixed(2) + '%';
     el.style.height = hPct.toFixed(2) + '%';
   }
-  /** 한 칸(레이어)의 사진을 지금 크기에 다시 앉힌다 — 자유 배치 + 기본 배치(아래 나란히) */
+  /** 한 칸(레이어)의 사진을 지금 크기에 다시 앉힌다 — 저장된 자리 + 기본(자동) 배치 */
   function repaintPhotoLayer(layer) {
     if (!layer || !layer.querySelectorAll || !layer.isConnected) return;
-    layer.querySelectorAll('.ph-free').forEach(el => paintFreePhoto(el));
+    layer.querySelectorAll('.ph-free:not(.ph-auto)').forEach(el => paintFreePhoto(el));
     const box = layer.getBoundingClientRect();
     if (!box.width || !box.height) return;
     // 자르기로 사진 자유 배치 상자의 높이를 다시 계산할 때 쓰는 기준 비율 (앱 종이 칸만)
     if (layer.classList.contains('wd-phlayer')) state.wdLayerRatio = box.width / box.height;
-    // 기본 배치 — 칸 아래에 나란히. 사진 비율 그대로, 사진 영역이면 영역 높이의 90% 까지
-    const inArea = layer.parentElement && /(^|\s)(wd|yw)-pharea(\s|$)/.test(layer.parentElement.className || '');
-    layer.querySelectorAll('.wd-phstrip, .yw-phstrip').forEach(strip => {
-      const items = Array.from(strip.children);
-      if (!items.length) return;
-      const gap = 0.02 * box.width;
-      const availW = box.width * 0.96 - gap * (items.length - 1);
-      const maxH = box.height * (inArea ? 0.9 : 0.46);
-      let w = availW / items.length;
-      const arMin = Math.min.apply(null, items.map(el => Number(el.dataset.ar) || 0.75));
-      if (arMin > 0 && w / arMin > maxH) w = maxH * arMin;
-      items.forEach(el => {
-        const ar = Number(el.dataset.ar) || 0.75;
-        el.style.width = (w / box.width * 100).toFixed(2) + '%';
-        el.style.height = (Math.min(maxH, w / ar) / box.height * 100).toFixed(2) + '%';
-      });
-    });
+    // 자리를 아직 정하지 않은 사진 — 서로 겹치지 않는 기본 격자 (v1.5.2)
+    autoPlacePhotos(layer);
   }
   /** 주간 종이의 사진을 선명한 사본으로 갈아 끼운다 (v1.3.12)
       그릴 때는 목록용 썸네일로 빠르게 칸을 채우고, 원본(긴 변 2400 초과면 2000px 사본)이
@@ -1962,27 +2024,12 @@
     if (!box.width || !box.height) return null;
     return { layer, box };
   }
-  /** 칸(레이어)에 곱해진 CSS zoom 배율 — #wdPage 의 확대 배율을 위로 거슬러 곱한다 */
-  function wdZoomOf(el) {
-    let z = 1;
-    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-      const v = parseFloat((n.style && n.style.zoom) || '');
-      if (v > 0 && Math.abs(v - 1) > 0.001) z *= v;
-    }
-    return z;
-  }
   /** 칸(레이어)의 ‘화면 기준’ 크기.
-      CSS zoom 이 걸린 요소는 브라우저에 따라 getBoundingClientRect 가 확대된(화면) 크기로
-      오기도 하고 확대 전(layout) 크기로 오기도 한다. 포인터 좌표는 화면 기준이므로,
-      레이아웃 크기로 오는 경우에는 zoom 배율을 곱해 화면 크기로 맞춘다. (v1.1.9)
-      → 확대 135%·170%·210%·260% 어디에서나 손가락 이동량과 사진 이동량이 1:1 로 맞는다. */
+      v1.5.2 — 종이 확대를 transform: scale 로 바꾸면서 getBoundingClientRect 가
+      언제나 화면에 보이는 크기(확대된 크기)를 돌려준다. 그래서 배율을 따로 곱하지 않는다
+      (예전 CSS zoom 은 브라우저에 따라 레이아웃 크기를 돌려줘 zoom 배율을 곱해야 했다). */
   function wdVisualBox(el) {
     const r = el.getBoundingClientRect();
-    const lw = el.offsetWidth || r.width, lh = el.offsetHeight || r.height;
-    const z = wdZoomOf(el);
-    const layoutSized = z > 1.001 && Math.abs(r.width - lw * 1) <= Math.max(1, lw * 0.02)
-      && Math.abs(r.height - lh * 1) <= Math.max(1, lh * 0.02);
-    if (layoutSized) return { w: r.width * z, h: r.height * z };
     return { w: r.width, h: r.height };
   }
   /** 화면에 놓인 사진의 지금 자리 — 모두 칸 ‘폭’ 기준 백분율 (v1.3.2) */
@@ -2002,6 +2049,7 @@
     if (!el || !L) return;
     const lb = photoLayerOf(el);
     el.classList.add('ph-free');
+    delete el.dataset.auto;                  // 손으로 잡은 사진은 자동 배치에서 뺀다
     if (lb && el.parentElement !== lb.layer) lb.layer.appendChild(el);
     el.dataset.lu = 'w';
     el.dataset.lx = Number(L.x).toFixed(2);
@@ -2456,6 +2504,7 @@
       selectPhoto(el.dataset.date, el.dataset.pid);
       return;
     }
+    delete el.dataset.auto;              // 손으로 잡으면 자동 배치에서 빠진다 (v1.5.2)
     const lb = photoLayerOf(el);
     if (!lb) return;
     const st = photoLayoutOnScreen(el);
@@ -2558,15 +2607,23 @@
     selectPhoto(cur.date, cur.pid);
     toast('사진을 기본 자리로 되돌렸습니다', 2200);
   }
-  /** ○월 메모 장은 종이 한 장이 화면에 통째로 들어오게 폭을 맞춘다 */
+  /** ○월 메모 장은 종이 한 장이 화면에 통째로 들어오게 폭을 맞춘다 —
+      v1.5.2 부터 주간 장과 같은 transform: scale 로 확대한다(zoom 은 Safari 에서
+      그림만 커지고 글자는 그대로였다). 바깥 .wd-stage 가 확대된 자리를 차지한다. */
   function applyDiaryMemoSize() {
     const z = clampNum(state.weekZoom || 1, 1, 3);
     const page = $('#wdPage');
     const scroll = $('#wdScroll');
+    const stage = $('#wdStage');
     const room = Math.max(240, (scroll ? scroll.clientWidth : 392) - 12);
     if (page) {
       page.style.width = room + 'px';
-      page.style.zoom = String(z);
+      page.style.removeProperty('zoom');
+      page.style.transform = 'scale(' + z + ')';
+    }
+    if (stage) {
+      stage.style.width = (room * z).toFixed(2) + 'px';
+      stage.style.height = (WD_PAPER_PX_H * z).toFixed(2) + 'px';
     }
     document.body.classList.remove('wd-paper');
     const label = $('#wzLabel');
@@ -5575,9 +5632,9 @@
               <div class="yw-dinner">
                 ${dayCellInner(day, prevMap[ds], { skipAccount: true })}
               </div>
-              ${photos ? `<div class="yw-pharea">${photos}</div>` : ''}
             </div>
             ${accountOneLine(day, prevMap[ds], 'yw-acc-line')}
+            ${photos}
           </div>
         </div>`);
     }

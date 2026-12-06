@@ -329,13 +329,18 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer;border
 }
 /* 세로 화면에서는 종이가 화면보다 넓어 좌우로 밀어 본다 — 배율은 app.js 가 정한다 */
 body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
+/* v1.5.2 — 확대(transform: scale)를 담는 판.
+   확대된 크기(width×scale, height×scale)를 그대로 차지해 스크롤 범위가 정확하고,
+   .wd-page 의 확대 전 레이아웃 상자가 판 밖으로 나가도 잘라 낸다. */
+.wd-stage{position:relative;flex:none;overflow:hidden}
 /* 종이 한 장 — .year-page 와 같은 상자 (테두리·그림자는 자리 계산에 영향 없는 outline) */
 .wd-page{
+  position:absolute;left:0;top:0;
   width:var(--wk-page-w);height:var(--wk-page-h);
   box-sizing:border-box;overflow:hidden;
   background:#FFFDF9;border-radius:10px;
   padding:0;display:flex;flex-direction:column;gap:0;
-  box-shadow:0 2px 10px -4px rgba(93,74,44,.25);outline:1px solid #D8CBB2;
+  box-shadow:0 2px 10px -4px rgba(93,74,44,.25);outline:1px solid #D8CBB2;outline-offset:-1px;
   transform-origin:top left;
 }
 .wd-tabs{display:flex;gap:var(--wk-tabs-gap);justify-content:flex-end;margin-bottom:var(--wk-tabs-mb)}
@@ -403,9 +408,9 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 /* 사진 자리 좌표 공간 — 계좌 줄을 뺀 본문 전체 (사진은 0~100%로 이 안에 놓인다) */
 .wd-darea{flex:1 1 auto;min-height:0;position:relative;display:flex;flex-direction:column;overflow:hidden}
 .wd-dinner > *{flex:0 0 auto}
-/* v1.4.1 — 사진은 일기·일정 글자 위에 겹쳐 놓지 않는다.
-   본문(.wd-dinner) 아래에 전용 사진 영역(.wd-pharea)을 두고, 그 높이만큼 글자 자리가 줄어든다.
-   사진은 그 영역 안에서만 움직이므로 글씨를 가릴 수 없다. */
+/* v1.5.2 — 날짜 칸은 스케치북이다. 사진을 글 위/옆/아래, 계좌 카드 위 어디든 놓을 수 있다.
+   사진은 칸 본문(.wd-dbody) 전체를 좌표 공간으로 쓰는 레이어(.wd-phlayer)에 얹힌다.
+   (v1.4.1 의 글자 아래 전용 영역 .wd-pharea 는 날짜 칸에서 없앴다. 주간 MEMO 칸에만 남는다.) */
 .wd-pharea,.yw-pharea{
   flex:0 0 auto;position:relative;min-height:0;overflow:hidden;
   /* 글 길이와 상관없이 늘 본문 맨 아래(계좌 줄 바로 위)에 붙인다 */
@@ -599,6 +604,9 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .wd-photo-bar.hidden{display:none}
 .wpb-label{font-size:10.5px;color:#7A6E58;font-weight:750;white-space:nowrap;margin-right:1px}
 .wd-phlayer{position:absolute;inset:0;pointer-events:none;z-index:1}
+/* v1.5.2 — 날짜 칸 사진 레이어는 본문의 안쪽 여백을 뺀 자리(예전 .wd-darea 와 같은
+   좌표 원점)를 쓰되, 계좌 카드가 있는 맨 아래까지 덮는다 — 그래서 사진을 계좌 카드 위로도 놓는다. */
+.wd-dbody > .wd-phlayer{inset:var(--wk-body-pad)}
 .wd-phstrip{position:absolute;left:2%;right:2%;bottom:2%;display:flex;gap:2%;align-items:flex-end}
 .wd-ph{position:relative;display:block;min-width:0}
 .wd-phstrip .wd-ph{flex:0 0 auto;min-width:0}
@@ -1362,6 +1370,8 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .yw-phmore{font-size:5pt;color:#8A7F6A}
 /* PDF 날짜 칸 사진 — 앱에서 맞춘 자리·크기(백분율)를 그대로 찍는다 (v1.1.8) */
 .yw-phlayer{position:absolute;inset:0;pointer-events:none}
+/* v1.5.2 — PDF 날짜 칸도 화면과 같은 좌표(안쪽 여백을 뺀 본문 전체, 계좌 카드 위까지) */
+.yw-dbody > .yw-phlayer{inset:var(--wk-body-pad)}
 .yw-phstrip{position:absolute;left:2%;right:2%;bottom:2%;display:flex;gap:2%;align-items:flex-end}
 .yw-ph{position:relative;display:block;min-width:0}
 .yw-phstrip .yw-ph{flex:0 0 auto;min-width:0}

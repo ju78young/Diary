@@ -2271,11 +2271,11 @@ def main():
 
                 # 14-1) 자리를 정하지 않은 사진의 기본 배치가 예전(26×20)보다 잘 보인다
                 base_photo = page.evaluate("""() => {
-                    const el = document.querySelector('#wdPage .wd-phstrip .wd-ph');
+                    const el = document.querySelector('#wdPage .wd-ph');
                     if (!el) return null;
                     const r = el.querySelector('img').getBoundingClientRect();
                     return { w: Math.round(r.width), h: Math.round(r.height),
-                             n: document.querySelectorAll('#wdPage .wd-phstrip .wd-ph').length };
+                             n: document.querySelectorAll('#wdPage .wd-ph').length };
                   }""")
                 # v1.3.4 — 종이 전체를 화면 폭에 맞춰 배율로 그리므로 픽셀 대신 ‘칸 폭 대비’로 본다.
                 #   예전(칸 216px 에 26×20px) = 칸 폭의 12% · 높이의 11% 이상
@@ -2450,10 +2450,11 @@ def main():
                 after_reset = stored_layout("2026-11-23", 0)
                 strip_el = page.evaluate("""() => {
                     const el = document.querySelector('#wdPage .wd-ph[data-date="2026-11-23"]');
-                    return el ? { free: el.classList.contains('ph-free'), inStrip: !!el.closest('.wd-phstrip') } : null;
+                    return el ? { free: el.classList.contains('ph-free'),
+                                  auto: el.classList.contains('ph-auto') || el.dataset.auto != null } : null;
                   }""")
-                ok("‘초기화’로 기본 배치로 돌아감", after_reset is None and bool(strip_el) and strip_el["inStrip"]
-                   and not strip_el["free"], json.dumps(strip_el, ensure_ascii=False))
+                ok("‘초기화’로 기본(자동) 배치로 돌아감", after_reset is None and bool(strip_el) and strip_el["auto"],
+                   json.dumps(strip_el, ensure_ascii=False))
 
                 # 14-7) 다시 자리를 잡아 두고 PDF 에서 같은 비율로 찍히는지
                 drag_photo(pid0, 30, 26)
