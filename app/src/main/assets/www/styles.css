@@ -404,7 +404,8 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
    사진은 그 영역 안에서만 움직이므로 글씨를 가릴 수 없다. */
 .wd-pharea,.yw-pharea{
   flex:0 0 auto;position:relative;min-height:0;overflow:hidden;
-  border-top:.2mm dashed #E2D8C4;margin-top:.8mm;
+  /* 글 길이와 상관없이 늘 본문 맨 아래(계좌 줄 바로 위)에 붙인다 */
+  border-top:.2mm dashed #E2D8C4;margin-top:auto;
 }
 .wd-pharea{height:0}
 .wd-dbody.ruled{background-image:repeating-linear-gradient(#fff 0 var(--wk-rule-1),#EDE6D6 var(--wk-rule-1) var(--wk-rule-2))}

@@ -1896,8 +1896,7 @@
       사진은 본문 글자 아래 전용 영역에만 놓이므로 일기·일정 글씨를 가릴 수 없다.
       영역 높이는 지금 칸에서 사진이 들어갈 만큼만(본문 높이의 절반까지) 차지한다. */
   function layoutPhotoAreas(root) {
-    // 사진 배치 중에는 영역을 넓게 잡아 끌 자리를 주고, 평소에는 본문 절반까지만 (v1.4.1)
-    const editing = !!(state.photoMode && !(root && root.closest && root.closest('#yearPrint')));
+    // 배치 중·평소 화면·PDF 가 같은 영역 높이를 써야 맞춘 자리가 그대로 보인다
     const areas = Array.from(((root || document).querySelectorAll('.wd-pharea, .yw-pharea')));
     areas.forEach(area => {
       const layer = area.querySelector('.wd-phlayer, .yw-phlayer');
@@ -1906,7 +1905,7 @@
       const W = inner.clientWidth || area.clientWidth || 0;
       if (!(W > 0)) return;                       // 아직 화면에 안 놓인 장은 건너뛴다
       const full = inner.clientHeight || 0;       // 계좌 카드를 뺀 본문 높이 (flex:1 이라 사진과 무관하게 같다)
-      const cap = Math.max(18, full * (editing ? 0.85 : 0.5));   // 사진 영역이 본문을 다 먹지 않게
+      const cap = Math.max(18, full * 0.5);                       // 사진 영역이 본문을 다 먹지 않게
       const arOf = el => { const v = Number(el.dataset.ar); return v > 0 ? v : 0.75; };
       const free = Array.from(layer.querySelectorAll('.ph-free'));
       const strip = Array.from(layer.querySelectorAll('.wd-phstrip > *, .yw-phstrip > *'));
@@ -1923,8 +1922,7 @@
       // 사진 높이에만 맞춰 영역을 잡는다 — 사진의 y 로 높이를 정하면 다시 그릴 때마다
       // 영역이 늘었다 줄었다 해 사진이 튀었다(끌어 옮기기가 저장값과 어긋나던 원인).
       // 위아래로 조금 더 끌 수 있게 25% 여유를 둔다 (사진 아래 빈 줄).
-      const grow = editing ? 2 : 1.25;          // 사진 배치 중에는 끌 자리를 넉넉히
-      const h = Math.min(Math.max(need * grow, need + 10), cap);
+      const h = Math.min(Math.max(need * 1.25, need + 10), cap);
       area.style.height = (h > 1 ? Math.round(h) : 0) + 'px';
     });
   }
@@ -2423,7 +2421,7 @@
     state.photoMode = next;
     if (!next) state.photoSel = null;
     paintPhotoMode();            // 클래스·단추·플로팅 바를 한 곳에서 맞춘다
-    // 사진 배치를 켜고 끌 때 사진 영역 높이(끌 자리)가 달라진다 (v1.4.1)
+    // 배치를 켜고 끌 때 사진을 지금 칸 크기에 다시 앉힌다
     const host = $('#wdPage');
     if (host && state.weekMode === 'diary' && state.diaryPage === 'week') syncPhotoHeights(host);
     if (next) toast('사진을 눌러 선택한 뒤 끌어 옮기고, 모서리를 끌거나 아래 버튼으로 크기를 바꾸세요', 3800);

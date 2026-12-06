@@ -9,7 +9,7 @@
    · css·js·글꼴·아이콘은 받아 둔 것을 먼저 주고 뒤에서 새것으로 바꾼다
    · 버전(CACHE)이 바뀌면 예전 캐시는 지운다
    ============================================================ */
-const CACHE = 'nurungji-diary-1.5.0';
+const CACHE = 'nurungji-diary-1.5.0-photo1';
 const SHELL = [
   './',
   './index.html',
