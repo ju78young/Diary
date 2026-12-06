@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.5.4';
-    } catch (e) { return '1.5.4'; }
+      return v || '1.5.5';
+    } catch (e) { return '1.5.5'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -601,6 +601,8 @@
   /* 웹(아이패드·브라우저) — 브리지도 PC 로컬 서버도 없는 http(s) 페이지 (v1.5.0) */
   const IS_WEBAPP = !hasBridge && /^https?:$/.test(location.protocol) &&
                     !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
+  /* PC 판 — 이 PC 안의 작은 서버(server.py)가 화면을 보내 준다 (v1.5.5) */
+  const IS_PC = !hasBridge && !IS_WEBAPP && /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
   let netSeq = 0;
   const pending = new Map();
 
@@ -6763,7 +6765,298 @@
       : '아직 내보낸 적 없음';
     $('#appInfo').textContent = IS_WEBAPP
       ? `버전 ${APP_VERSION} · 아이패드·웹 (홈 화면에 추가해 앱처럼) · 기록은 이 브라우저 안에 저장됩니다`
-      : `버전 ${APP_VERSION} · ${hasBridge ? 'Android 앱' : '웹 미리보기'} · 기록은 기기 안 IndexedDB에만 저장됩니다`;
+      : `버전 ${APP_VERSION} · ${hasBridge ? 'Android 앱' : IS_PC ? 'Windows PC' : '웹 미리보기'} · 기록은 기기 안 IndexedDB에만 저장됩니다`;
+  }
+
+  /* ============================================================
+     자동 업데이트 (v1.5.5)
+     — 앱을 열 때 조용히 한 번, 설정 화면에서는 [업데이트 확인] 으로 직접.
+       Windows PC  : server.py 가 릴리즈의 Setup.exe/zip 을 받아 조용히 덮어 설치
+       Android    : 네이티브가 APK 를 받아 시스템 설치 화면을 연다(데이터·서명 유지)
+       아이패드 웹 : 서비스 워커가 이미 새 판을 받아 두면 '새로고침' 배너 (v1.5.4 그대로)
+     ============================================================ */
+  const UPDATE_REPO = 'ju78young/Diary';
+  const UPDATE_API = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`;
+  const UPDATE_DISMISS_KEY = 'nurungji.update.dismissed';
+  const updateState = { info: null, busy: false, dismissed: '', progress: null, done: false };
+  const updatePending = new Map();
+  let updateSeq = 0;
+  let updateBanner = null;
+  let updatePollTimer = 0;
+
+  function parseVer(text) {
+    return String(text || '').match(/\d+/g)?.map(Number).slice(0, 4) || [];
+  }
+  function verNewer(a, b) {
+    const x = parseVer(a), y = parseVer(b);
+    if (!x.length || !y.length) return false;
+    const n = Math.max(x.length, y.length);
+    while (x.length < n) x.push(0);
+    while (y.length < n) y.push(0);
+    for (let i = 0; i < n; i++) if (x[i] !== y[i]) return x[i] > y[i];
+    return false;
+  }
+  function updateStatus(text, cls) {
+    const el = $('#updateState');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'update-state' + (cls ? ' ' + cls : '');
+  }
+  function updatePlatformLabel() {
+    return hasBridge ? 'Android 앱' : IS_PC ? 'Windows PC' : '아이패드·웹';
+  }
+  function updateReleaseNote(info) {
+    return String((info && (info.name || info.tag)) || '').replace(/\s+/g, ' ').trim();
+  }
+
+  /* ----- 배너 ----- */
+  function ensureUpdateBanner() {
+    if (updateBanner && updateBanner.isConnected) return updateBanner;
+    updateBanner = document.createElement('div');
+    updateBanner.className = 'app-update';
+    updateBanner.setAttribute('role', 'status');
+    updateBanner.innerHTML = '<span class="au-text"></span>' +
+      '<span class="au-progress" hidden><i></i></span>' +
+      '<button type="button" class="au-btn"></button>' +
+      '<button type="button" class="au-x" aria-label="닫기">✕</button>';
+    updateBanner.querySelector('.au-btn').addEventListener('click', () => {
+      startUpdate().catch(e => updateStatus('업데이트를 시작하지 못했습니다 — ' + e.message, 'err'));
+    });
+    updateBanner.querySelector('.au-x').addEventListener('click', () => {
+      if (updateState.info && updateState.info.latest) {
+        updateState.dismissed = updateState.info.latest;
+        try { localStorage.setItem(UPDATE_DISMISS_KEY, updateState.dismissed); } catch (e) { /* 무시 */ }
+      }
+      hideUpdateBanner();
+    });
+    document.body.appendChild(updateBanner);
+    return updateBanner;
+  }
+  function setBanner(text, btn, opts) {
+    const b = ensureUpdateBanner();
+    b.classList.remove('hidden');
+    b.querySelector('.au-text').textContent = text || '';
+    const button = b.querySelector('.au-btn');
+    button.textContent = btn || '업데이트';
+    button.hidden = !btn;
+    button.disabled = !!(opts && opts.disabled);
+    const prog = b.querySelector('.au-progress');
+    const pct = opts && typeof opts.pct === 'number' ? Math.max(0, Math.min(100, opts.pct)) : null;
+    prog.hidden = pct === null;
+    if (pct !== null) prog.querySelector('i').style.width = pct + '%';
+    b.querySelector('.au-x').hidden = !!(opts && opts.lock);
+    b.classList.toggle('au-error', !!(opts && opts.error));
+    return b;
+  }
+  function hideUpdateBanner() {
+    if (updateBanner && updateBanner.parentNode) updateBanner.parentNode.removeChild(updateBanner);
+    updateBanner = null;
+  }
+  function showUpdateAvailable(info) {
+    updateState.info = info;
+    updateState.done = false;
+    if (updateState.dismissed === info.latest) return;
+    setBanner(`새 버전 v${info.latest}`, '업데이트');
+  }
+
+  /* ----- 확인 ----- */
+  function bridgeUpdateCall(fn) {
+    return new Promise((resolve, reject) => {
+      const id = 'up' + (++updateSeq);
+      updatePending.set(id, { resolve, reject });
+      try { fn(id); } catch (e) { updatePending.delete(id); reject(e); }
+      setTimeout(() => {
+        if (updatePending.has(id)) { updatePending.delete(id); reject(new Error('응답 시간 초과')); }
+      }, 180000);
+    });
+  }
+  async function checkForUpdate(opts) {
+    const silent = !!(opts && opts.silent);
+    if (updateState.busy) return updateState.info;
+    updateState.busy = true;
+    const btn = $('#updateCheckBtn');
+    if (btn) btn.disabled = true;
+    if (!silent) updateStatus('최신 버전을 확인하는 중…');
+    try {
+      let info = null;
+      if (IS_WEBAPP) {
+        info = { platform: 'web', current: APP_VERSION, latest: APP_VERSION, newer: false };
+        const reg = ('serviceWorker' in navigator) ? await navigator.serviceWorker.getRegistration() : null;
+        if (reg) {
+          try { await reg.update(); } catch (e) { /* 오프라인 */ }
+          if (reg.waiting) {
+            // 이미 새 판이 받아져 기다리는 중 — 새로고침 배너를 띄운다
+            if (window.NurungjiSync && NurungjiSync.sw) NurungjiSync.sw.showBanner();
+            if (!silent) updateStatus('새 버전이 준비되었습니다 — 위쪽 [새로고침]을 눌러 주세요', 'new');
+            updateState.busy = false; if (btn) btn.disabled = false;
+            return info;
+          }
+        }
+        if (!silent) updateStatus(silent ? '' : '홈 화면 앱은 새 버전이 나오면 다음에 열 때 자동으로 바뀝니다.');
+        updateState.busy = false; if (btn) btn.disabled = false;
+        return info;
+      }
+      const raw = hasBridge
+        ? await bridgeUpdateCall(id => Bridge.updateCheck(id))
+        : await (await fetch('/api/update/check', { cache: 'no-store' })).json();
+      info = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (info && info.ok === false) throw new Error(info.error || '업데이트를 확인하지 못했습니다');
+      info.current = info.current || APP_VERSION;
+      info.newer = (typeof info.newer === 'boolean') ? info.newer : verNewer(info.latest, info.current);
+      updateState.info = info;
+      if (info.newer && info.asset) {
+        showUpdateAvailable(info);
+        if (!silent) updateStatus(`새 버전 v${info.latest}이 있습니다 — [업데이트]를 누르면 내려받아 설치합니다.`, 'new');
+      } else if (info.newer) {
+        if (!silent) updateStatus(`새 버전 v${info.latest}이 있지만 이 기기에 맞는 파일을 찾지 못했습니다.`, 'err');
+      } else {
+        if (!silent) updateStatus(`지금 최신 버전입니다 (v${info.current}).`);
+      }
+      return info;
+    } catch (e) {
+      if (!silent) updateStatus('인터넷에 연결되지 않았거나 GitHub에 닿지 못했습니다 — 잠시 뒤 다시 눌러 주세요.', 'err');
+      return null;
+    } finally {
+      updateState.busy = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* ----- 설치 ----- */
+  function percentOf(got, total) {
+    if (!total) return null;
+    return Math.round((Number(got) || 0) * 100 / Number(total));
+  }
+  async function startUpdate() {
+    const info = updateState.info;
+    if (!info || !info.newer || !info.asset) {
+      await checkForUpdate({ silent: false });
+      return;
+    }
+    if (updateState.done) return;
+    if (isAndroidUpdate()) {
+      await startAndroidUpdate(info);
+      return;
+    }
+    if (IS_PC) {
+      await startPcUpdate(info);
+      return;
+    }
+    // 웹 — 새 서비스 워커가 기다리면 새로고침
+    if (window.NurungjiSync && NurungjiSync.sw) NurungjiSync.sw.activate();
+  }
+  function isAndroidUpdate() { return hasBridge && typeof Bridge.updateDownload === 'function'; }
+
+  function keepSyncSecret() {
+    // 개인용 APK 에 박아 둔 구글 보안 비밀은 공개 APK 로 덮어설치하면 기본값이 비어 버린다.
+    // 지금 쓰는 값을 설정(localStorage)에 적어 두어 업데이트 뒤에도 동기화가 이어지게 한다.
+    try {
+      const ns = window.NurungjiSync;
+      if (!ns || typeof ns.baked !== 'function') return;
+      const baked = ns.baked();
+      const cur = (typeof ns.settings === 'function') ? ns.settings() : null;
+      if (baked && baked.clientSecret && cur && !cur.clientSecret) {
+        ns.setClient(baked.clientId || '', baked.clientSecret);
+      }
+    } catch (e) { /* 무시 */ }
+  }
+
+  async function startAndroidUpdate(info) {
+    keepSyncSecret();
+    setBanner(`v${info.latest} 내려받는 중…`, '', { pct: 0, lock: true });
+    updateStatus(`새 버전 v${info.latest} 내려받는 중… (설치 화면이 곧 열립니다)`);
+    try {
+      const res = await bridgeUpdateCall(id =>
+        Bridge.updateDownload(id, info.asset.url, info.asset.name, Number(info.asset.size) || 0, info.asset.sha256 || ''));
+      if (!res || !res.ok) throw new Error((res && res.error) || '내려받지 못했습니다');
+      updateState.done = true;
+      setBanner(`설치 화면에서 [업데이트]를 눌러 주세요`, '');
+      updateStatus('설치 화면이 열렸습니다 — [업데이트]를 누르면 기록 그대로 새 버전이 됩니다.', 'new');
+    } catch (e) {
+      setBanner('업데이트를 마치지 못했어요', '다시 시도', { error: true });
+      updateStatus('업데이트 실패 — ' + e.message, 'err');
+    }
+  }
+
+  async function startPcUpdate(info) {
+    setBanner(`v${info.latest} 내려받는 중…`, '', { pct: 0, lock: true });
+    updateStatus(`새 버전 v${info.latest} 내려받는 중…`);
+    let res;
+    try {
+      res = await (await fetch('/api/update/apply', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: info.asset.url, size: info.asset.size, sha256: info.asset.sha256 || '' })
+      })).json();
+    } catch (e) {
+      res = { ok: false, error: e.message };
+    }
+    if (!res || !res.ok) {
+      setBanner('업데이트를 시작하지 못했어요', '다시 시도', { error: true });
+      updateStatus('업데이트 실패 — ' + ((res && res.error) || '알 수 없는 오류'), 'err');
+      return;
+    }
+    clearTimeout(updatePollTimer);
+    const poll = async () => {
+      let st = null;
+      try { st = await (await fetch('/api/update/status', { cache: 'no-store' })).json(); } catch (e) { /* 잠깐 끊김 */ }
+      if (!st) { updatePollTimer = setTimeout(poll, 900); return; }
+      if (st.stage === 'error') {
+        setBanner('업데이트를 마치지 못했어요', '다시 시도', { error: true });
+        updateStatus('업데이트 실패 — ' + (st.error || '알 수 없는 오류'), 'err');
+        return;
+      }
+      if (st.stage === 'download') {
+        const p = percentOf(st.got, st.total);
+        setBanner(`v${info.latest} 내려받는 중…` + (p === null ? '' : ` ${p}%`), '', { pct: p, lock: true });
+        updateStatus(`새 버전 v${info.latest} 내려받는 중…` + (p === null ? '' : ` ${p}%`));
+      } else if (st.stage === 'verify') {
+        setBanner(`파일 확인 중…`, '', { pct: 100, lock: true });
+        updateStatus('내려받은 파일의 크기·SHA-256 을 확인하는 중…');
+      } else if (st.stage === 'apply' || st.stage === 'done') {
+        updateState.done = true;
+        setBanner('바꾸는 중… 곧 다시 열립니다', '', { pct: 100, lock: true });
+        updateStatus('설치를 마치면 다이어리가 스스로 다시 열립니다. 잠시만 기다려 주세요.', 'new');
+        return;
+      }
+      updatePollTimer = setTimeout(poll, 700);
+    };
+    updatePollTimer = setTimeout(poll, 500);
+  }
+
+  /* ----- 네이티브 콜백 (안드로이드) ----- */
+  window.NurungjiUpdate = {
+    onCheck(id, json) {
+      const p = updatePending.get(id);
+      if (!p) return;
+      updatePending.delete(id);
+      try { p.resolve(typeof json === 'string' ? JSON.parse(json) : json); }
+      catch (e) { p.reject(new Error('업데이트 정보를 읽지 못했습니다')); }
+    },
+    onProgress(id, got, total) {
+      const pct = percentOf(got, total);
+      const text = `내려받는 중…` + (pct === null ? ' ' + Math.round((Number(got) || 0) / 1048576) + 'MB' : ` ${pct}%`);
+      setBanner(text, '', { pct: pct, lock: true });
+      updateStatus(text);
+    },
+    onReady(id, ok, message) {
+      const p = updatePending.get(id);
+      if (!p) return;
+      updatePending.delete(id);
+      if (ok) p.resolve({ ok: true });
+      else p.reject(new Error(message || '설치 파일을 준비하지 못했습니다'));
+    },
+    onInstall(id, ok, message) {
+      if (ok) updateStatus('설치 화면에서 [업데이트]를 누르면 끝납니다.', 'new');
+      else if (message === 'permission') updateStatus('설정에서 이 앱의 [알 수 없는 앱 설치]를 허용한 뒤 다시 눌러 주세요.', 'err');
+      else updateStatus('설치 화면을 열지 못했습니다 — ' + (message || ''), 'err');
+    }
+  };
+
+  /* 앱을 열면 조용히 한 번 확인한다 — 오프라인이면 그냥 넘어간다 */
+  function autoCheckUpdate() {
+    try { updateState.dismissed = localStorage.getItem(UPDATE_DISMISS_KEY) || ''; } catch (e) { /* 무시 */ }
+    if (IS_WEBAPP) return;
+    setTimeout(() => { checkForUpdate({ silent: true }).catch(() => { /* 조용히 */ }); }, 4500);
   }
 
   /* ---------------- 이벤트 연결 ---------------- */
@@ -6799,6 +7092,9 @@
       });
     });
     $('#settingsBtn').addEventListener('click', openSettings);
+    // v1.5.5 — 설정 [업데이트 확인]
+    const updBtn = $('#updateCheckBtn');
+    if (updBtn) updBtn.addEventListener('click', () => { checkForUpdate({ silent: false }); });
     /* 🔍 내용 검색 (v1.3.1) — 상단 검색 버튼으로 시트를 열고, 글자를 칠 때마다 찾는다 */
     $('#searchBtn').addEventListener('click', openSearch);
     const searchInputEl = $('#searchInput');
@@ -7800,7 +8096,25 @@
       }
       return out;
     },
-    fitMemoInput
+    fitMemoInput,
+    // 미리보기·점검용: 자동 업데이트 (v1.5.5)
+    updateCheck: opts => checkForUpdate(opts || {}),
+    updateStart: () => startUpdate(),
+    updateInfo: () => updateState.info,
+    updateBannerState: () => updateBanner ? {
+      text: (updateBanner.querySelector('.au-text') || {}).textContent || '',
+      btn: (updateBanner.querySelector('.au-btn') || {}).textContent || '',
+      btnHidden: !!(updateBanner.querySelector('.au-btn') || {}).hidden,
+      pct: (updateBanner.querySelector('.au-progress i') || {}).style ? (updateBanner.querySelector('.au-progress i') || {}).style.width : '',
+      progressHidden: !!(updateBanner.querySelector('.au-progress') || {}).hidden,
+      error: updateBanner.classList.contains('au-error'),
+      connected: updateBanner.isConnected
+    } : null,
+    updateDismiss: () => { hideUpdateBanner(); updateState.dismissed = (updateState.info || {}).latest || ''; },
+    updateReset: () => { hideUpdateBanner(); updateState.info = null; updateState.busy = false; updateState.done = false;
+      try { localStorage.removeItem(UPDATE_DISMISS_KEY); } catch (e) { /* 무시 */ } updateState.dismissed = ''; },
+    versionCompare: (a, b) => verNewer(a, b),
+    platformKind: () => (hasBridge ? 'android' : IS_PC ? 'pc' : IS_WEBAPP ? 'web' : 'preview')
   };
 
   async function init() {
@@ -7808,6 +8122,7 @@
     await refreshGoogleState();
     await updateSyncLabels();
     await setView('week', { silent: true });
+    autoCheckUpdate();
   }
   init().catch(e => {
     console.error(e);

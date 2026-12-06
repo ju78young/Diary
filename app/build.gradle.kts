@@ -11,8 +11,8 @@ android {
         applicationId = "com.nurungji.weeklydiary"
         minSdk = 26
         targetSdk = 34
-        versionCode = 37
-        versionName = "1.5.4"
+        versionCode = 38
+        versionName = "1.5.5"
 
         ndk {
             // ML Kit OCR 네이티브 라이브러리가 커서(ABI당 6~11MB) 폰에서 쓰는 두 아키텍처만 넣는다
@@ -84,4 +84,6 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-korean:16.0.0")
 
     testImplementation("junit:junit:4.13.2")
+    // 단위 테스트에서도 org.json 을 그대로 쓴다 (v1.5.5 — 업데이트 릴리즈 파싱 점검)
+    testImplementation("org.json:json:20240303")
 }

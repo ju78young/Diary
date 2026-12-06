@@ -20,7 +20,7 @@
                           localStorage 에 1시간짜리로 둔다 (클라이언트 보안 비밀 불필요).
    ============================================================ */
 (function () {
-  const VERSION = '1.5.4';
+  const VERSION = '1.5.5';
   const HAS_BRIDGE = !!window.NurungjiBridge;
   /* 웹(아이패드 Safari·브라우저)인지 — 안드로이드 브리지도, PC 로컬 서버도 없는 http(s) 페이지.
      PC 판은 늘 http://127.0.0.1 에서 열리므로 그 둘은 PC 로 본다 (v1.5.0) */
@@ -1709,6 +1709,8 @@
 
   window.NurungjiSync = {
     version: VERSION,
+    // 개인용 빌드에 박아 둔 구글 보안 비밀 — 업데이트 전에 설정에 옮겨 두는 데만 쓴다 (v1.5.5)
+    baked: () => (BAKED.clientSecret ? { clientId: BAKED.clientId, clientSecret: BAKED.clientSecret } : null),
     platform: IS_WEB ? 'web' : (IS_PC ? 'pc' : 'android'),
     sync: opts => runSync(opts || {}),
     check: checkRemote,

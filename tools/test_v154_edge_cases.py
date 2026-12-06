@@ -29,6 +29,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import socketserver
 import sys
 import threading
@@ -491,7 +492,8 @@ def main():
             c.ok("self.skipWaiting()" in sw_src, "sw.js 가 install 에서 skipWaiting() 을 부른다")
             c.ok("self.clients.claim()" in sw_src, "sw.js 가 activate 에서 clients.claim() 을 부른다")
             c.ok("'SKIP_WAITING'" in sw_src, "sw.js 가 'SKIP_WAITING' 메시지를 받는다")
-            c.ok("nurungji-diary-1.5.4" in sw_src, "새 캐시 이름은 nurungji-diary-1.5.4", "")
+            ver = re.search(r'versionName\s*=\s*"([^"]+)"', (ROOT / "app" / "build.gradle.kts").read_text(encoding="utf-8")).group(1)
+            c.ok(("nurungji-diary-%s" % ver) in sw_src, "새 캐시 이름은 nurungji-diary-%s" % ver, "")
 
             ctxs, ps, errss = load(1024, 768)
             msgs = []

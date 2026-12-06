@@ -410,6 +410,63 @@ class WebAppBridge(
         File(activity.cacheDir, "pk_$id.bin").delete()
     }
 
+    /* ---------------- 앱 업데이트 (v1.5.5) ---------------- */
+
+    private val updateFiles = ConcurrentHashMap<String, File>()
+
+    /** GitHub 최신 릴리즈를 읽어 화면에 알린다 — window.NurungjiUpdate.onCheck(id, json) */
+    @JavascriptInterface
+    fun updateCheck(id: String) {
+        io.execute {
+            val json = try {
+                UpdateChecker.fetchLatest(BuildConfig.VERSION_NAME).toString()
+            } catch (t: Throwable) {
+                JSONObject().put("ok", false).put("current", BuildConfig.VERSION_NAME)
+                    .put("error", t.message ?: "업데이트를 확인하지 못했습니다").toString()
+            }
+            js("window.NurungjiUpdate && window.NurungjiUpdate.onCheck(${quote(id)}, ${quote(json)});")
+        }
+    }
+
+    /** APK 를 받아 확인한 뒤 시스템 설치 화면을 연다 — onProgress · onReady · onInstall */
+    @JavascriptInterface
+    fun updateDownload(id: String, url: String, name: String, size: Long, sha256: String) {
+        io.execute {
+            val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "update.apk" }
+            val file = File(File(activity.cacheDir, "update"), safe)
+            var last = 0L
+            val (ok, why) = UpdateChecker.download(url, file, size, sha256) { got, total ->
+                val now = System.currentTimeMillis()
+                if (now - last >= 180 || (total > 0 && got >= total)) {
+                    last = now
+                    js("window.NurungjiUpdate && window.NurungjiUpdate.onProgress(${quote(id)}, $got, $total);")
+                }
+            }
+            if (ok) {
+                updateFiles[id] = file
+                js("window.NurungjiUpdate && window.NurungjiUpdate.onReady(${quote(id)}, true, ${quote(why)});")
+                activity.openUpdateInstaller(id, file)
+            } else {
+                js("window.NurungjiUpdate && window.NurungjiUpdate.onReady(${quote(id)}, false, ${quote(why)});")
+            }
+        }
+    }
+
+    /** 이미 받아 둔 APK 의 설치 화면을 다시 연다 (권한을 허용하고 돌아왔을 때) */
+    @JavascriptInterface
+    fun updateInstall(id: String) {
+        val file = updateFiles[id]
+        if (file == null || !file.isFile) {
+            js("window.NurungjiUpdate && window.NurungjiUpdate.onInstall(${quote(id)}, false, ${quote("내려받은 파일이 없습니다")});")
+            return
+        }
+        activity.openUpdateInstaller(id, file)
+    }
+
+    fun onInstallResult(id: String, ok: Boolean, message: String) {
+        js("window.NurungjiUpdate && window.NurungjiUpdate.onInstall(${quote(id)}, $ok, ${quote(message)});")
+    }
+
     /* ---------------- 내부 도우미 ---------------- */
 
     private fun quote(value: String): String = JSONObject.quote(value)

@@ -31,6 +31,8 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import updater
+
 # pythonw.exe(검은 창 없는 실행)에서는 stdout/stderr 가 없다 → 로그 파일로 돌린다
 if sys.stdout is None or sys.stderr is None:
     _logdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "데이터")
@@ -49,7 +51,8 @@ DATA = os.path.join(HERE, "데이터")
 CONFIG_PATH = os.path.join(HERE, "config.json")
 TOKEN_PATH = os.path.join(DATA, "구글토큰.json")
 BACKUP_PATH = os.path.join(DATA, "누룽지_다이어리_로컬백업.json")
-APP_VERSION = "1.5.4"
+APP_VERSION = "1.5.5"
+updater.CURRENT_FALLBACK = APP_VERSION
 
 SCOPE = ("openid https://www.googleapis.com/auth/userinfo.email "
          "https://www.googleapis.com/auth/drive.file")
@@ -66,6 +69,8 @@ STATE = {
     "pending": None,      # 진행 중인 OAuth (state, verifier, redirect)
     "last_error": "",
     "lock": threading.Lock(),
+    # 업데이트 진행 상태 (v1.5.5) — 화면이 /api/update/status 로 물어본다
+    "update": {"stage": "", "got": 0, "total": 0, "error": "", "done": False, "name": ""},
 }
 
 
@@ -232,6 +237,10 @@ class Handler(BaseHTTPRequestHandler):
                 "deviceName": STATE["device_name"] or socket.gethostname(),
                 "dataDir": DATA,
             })
+        if path == "/api/update/check":
+            return self._update_check()
+        if path == "/api/update/status":
+            return self._json(dict(STATE["update"], current=APP_VERSION))
         if path == "/api/oauth/status":
             t = token_load()
             return self._json({
@@ -281,12 +290,92 @@ class Handler(BaseHTTPRequestHandler):
                 return self._oauth_disconnect()
             if path == "/api/local/backup":
                 return self._local_backup()
+            if path == "/api/update/apply":
+                return self._update_apply()
             if path == "/api/quit":
                 threading.Thread(target=lambda: (time.sleep(0.4), os._exit(0)), daemon=True).start()
                 return self._json({"ok": True})
         except Exception as e:
             return self._json({"status": 0, "error": "%s: %s" % (type(e).__name__, e)}, 200)
         return self._json({"error": "없는 경로"}, 404)
+
+    # --- 업데이트 (v1.5.5)
+    def _update_check(self):
+        installed = updater.is_installed(HERE)
+        try:
+            info = updater.fetch_latest()
+        except Exception as e:
+            return self._json({"ok": False, "current": APP_VERSION, "installed": installed,
+                               "error": "%s: %s" % (type(e).__name__, e)})
+        asset = updater.pick_asset(info["assets"], installed)
+        return self._json({
+            "ok": True, "current": APP_VERSION, "installed": installed,
+            "mode": "installer" if installed else "portable",
+            "latest": info["version"], "tag": info["tag"], "name": info["name"],
+            "notes": info["notes"], "page": info["page"], "published": info["published"],
+            "newer": updater.is_newer(info["version"], APP_VERSION),
+            "asset": asset,
+        })
+
+    def _update_apply(self):
+        try:
+            req = json.loads(self._body().decode("utf-8") or "{}")
+        except Exception:
+            return self._json({"ok": False, "error": "요청을 읽지 못했습니다"}, 400)
+        installed = updater.is_installed(HERE)
+        mode = "installer" if installed else "portable"
+        url = str(req.get("url") or "")
+        if not updater.url_allowed(url, mode):
+            return self._json({"ok": False, "error": "이 저장소의 업데이트 파일 주소가 아닙니다"}, 400)
+        if STATE["update"].get("stage") in ("download", "verify", "apply"):
+            return self._json({"ok": False, "error": "이미 업데이트를 받고 있습니다"}, 409)
+        size = int(req.get("size") or 0)
+        sha = str(req.get("sha256") or "").strip().lower()
+        if not sha and not size:
+            return self._json({"ok": False, "error": "확인 기록(크기·SHA-256)이 없어 설치할 수 없습니다"}, 400)
+        name = url.rsplit("/", 1)[-1].split("?")[0]
+        STATE["update"].update({"stage": "download", "got": 0, "total": size,
+                                "error": "", "done": False, "name": name})
+
+        def work():
+            folder = updater.update_dir()
+            dest = os.path.join(folder, name)
+            try:
+                updater.cleanup_old(folder)
+                updater.download(url, dest, progress=lambda got, total: STATE["update"].update(
+                    {"got": got, "total": total or size}))
+                STATE["update"]["stage"] = "verify"
+                ok, why = updater.verify_file(dest, size, sha, mode)
+                if not ok:
+                    raise RuntimeError(why)
+                STATE["update"]["stage"] = "apply"
+                cfg_backup = ""
+                try:
+                    cfg = os.path.join(HERE, "config.json")
+                    if os.path.isfile(cfg):
+                        cfg_backup = os.path.join(folder, "config.json")
+                        with open(cfg, "rb") as f:
+                            data = f.read()
+                        with open(cfg_backup, "wb") as f:
+                            f.write(data)
+                except Exception:
+                    cfg_backup = ""
+                if mode == "portable":
+                    extracted = os.path.join(folder, "extracted")
+                    import shutil
+                    shutil.rmtree(extracted, ignore_errors=True)
+                    updater.safe_extract(dest, extracted)
+                ok, why = updater.prepare_apply(mode, dest, HERE, os.getpid(), cfg_backup)
+                if not ok:
+                    raise RuntimeError(why)
+                STATE["update"].update({"stage": "done", "done": True, "error": ""})
+                threading.Thread(target=lambda: (time.sleep(1.5), os._exit(0)), daemon=True).start()
+            except Exception as e:
+                STATE["update"].update({"stage": "error", "done": False,
+                                        "error": "%s: %s" % (type(e).__name__, e)})
+
+        threading.Thread(target=work, daemon=True).start()
+        return self._json({"ok": True, "started": True, "mode": mode, "name": name})
 
     # --- 정적 파일
     def _static(self, path):

@@ -2,4 +2,6 @@
 <!-- 사진을 고른 직후 네이티브에서 줄여 둔 파일을 WebView 에 넘길 때 쓰는 경로 (v1.1.9) -->
 <paths>
     <cache-path name="pick" path="pick/" />
+    <!-- v1.5.5 — 내려받은 업데이트 APK 를 설치기(FileProvider)에 넘긴다 -->
+    <cache-path name="update" path="update/" />
 </paths>

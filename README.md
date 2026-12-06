@@ -7,18 +7,18 @@
 - 앱 이름: **누룽지 다이어리**
 - 패키지: `com.nurungji.weeklydiary`
 - 최소 지원: Android 8.0(API 26) / 대상: Android 14(API 34)
-- 버전: 1.5.4 (versionCode 37)
+- 버전: 1.5.5 (versionCode 38)
 
 ---
 
-## 💻 Windows PC 판 (v1.5.4)
+## 💻 Windows PC 판 (v1.5.5)
 
 폰과 같은 화면을 Windows 노트북에서도 쓰고, 구글 드라이브로 **폰 ↔ PC 기록을 서로 맞춥니다.**
 
 | 배포 파일 | 설명 |
 |---|---|
-| `Nurungji-Diary-PC-Setup-v1.5.4.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
-| `Nurungji-Diary-PC-v1.5.4.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
+| `Nurungji-Diary-PC-Setup-v1.5.5.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
+| `Nurungji-Diary-PC-v1.5.5.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
 
 - PC 판 소스·빌드 도구는 [`desktop/`](desktop/) 에 있습니다(`server.py`, `sync.js`, `pc.css`, `build_pc.py`, `build_setup.py`).
 - 화면은 폰과 같은 `assets/www` 한 벌이고, PC 에서는 `pc.css` 로 넓은 화면 배치만 더합니다.
@@ -26,6 +26,7 @@
   드라이브 `누룽지 다이어리 동기화` 폴더에 `nurungji_diary_sync.json`(기록)과 `nurungji_photo_<id>.jpg`(사진 한 장씩 — 새 사진만 올리고 없는 것만 받음)를 둡니다.
   같은 날짜는 **나중에 고친 쪽**이 남고, 지운 날짜는 양쪽에서 함께 지워집니다.
 - 구글 `drive.file` 권한은 **파일을 만든 OAuth 클라이언트 ID에 묶입니다** — 폰과 PC 가 같은 '데스크톱 앱' 클라이언트를 써야 서로의 파일이 보입니다. `desktop/config.example.json` 을 `config.json` 으로 복사해 본인 클라이언트 ID·보안 비밀을 넣으세요(폰은 설정 → 백업 → 고급 칸에 같은 값).
+- **자동 업데이트**: 설정 → [🔄 업데이트 확인] 을 누르거나 앱을 열 때 조용히 확인해, 새 버전이 있으면 배너에서 한 번에 설치합니다(설치 뒤 스스로 다시 열림). 설치 파일은 크기·SHA-256 을 확인한 뒤에만 실행합니다.
 - 계좌 캡처 금액 자동 읽기(OCR)는 폰 앱에서만 됩니다. PC 에서는 직접 입력합니다.
 - PDF 저장은 브라우저 인쇄 창에서 'PDF로 저장'을 고릅니다.
 
@@ -345,6 +346,18 @@ python3 desktop/build_setup.py  --client-id … --client-secret GOCSPX-…   # P
 - ☁️ 날씨 가져오기만 Open-Meteo(무료)에 **날짜·좌표**를 보냅니다. 공개 소스의 기본 좌표는 **서울**이고, 개인용 빌드는 빌드할 때 실제 사는 곳으로 바꿔 넣습니다(아래 3. 빌드 참고).
 - 공개 저장소·공개 릴리즈에는 보안 비밀(`GOCSPX-…`)과 사는 곳(동네 이름·좌표)을 넣지 않습니다.
 - 앱 삭제 시 기기 내 기록도 함께 사라지므로, 삭제 전 `JSON 내보내기` 또는 `드라이브 백업` 을 권합니다.
+
+## 5-21. v1.5.5 변경 (2026-12-07)
+
+**앱이 스스로 새 버전을 확인하고, 한 번 눌러 업데이트합니다.** (사용자 요청: "다이어리도 자동업데이트기능추가해주면 안되나 불편하네")
+
+1. **공통 화면** — 설정 → 앱 정보에 지금 버전과 **[🔄 업데이트 확인]** 단추를 두었습니다. 앱을 열면 4.5초 뒤 **조용히 한 번** GitHub 최신 릴리즈를 확인해, 새 버전이 있으면 화면 위에 `새 버전 v1.5.6 · [업데이트]` 배너를 띄웁니다. `✕` 로 닫은 버전은 다시 띄우지 않고(다음 버전은 다시 알림), 오프라인이거나 GitHub 에 닿지 못하면 조용히 넘어갑니다. 직접 누른 확인은 `지금 최신 버전입니다`·`새 버전 v…이 있습니다`·`인터넷에 연결되지 않았습니다` 처럼 한국어로 결과를 알려 줍니다. 내려받는 동안에는 배너에 진행 막대와 %가 보입니다.
+2. **Windows PC 자동 업데이트** — `ju78young/Diary` 의 `releases/latest` 를 보고, **설치형은 `Nurungji-Diary-PC-Setup-v*.exe`, 포터블은 `Nurungji-Diary-PC-v*.zip`** 을 `%TEMP%\NurungjiDiary-update` 로 내려받습니다. 릴리즈의 **크기·SHA-256(asset digest)** 과 맞지 않으면 설치하지 않습니다. 설치 폴더 **밖의 PowerShell 도우미**가 **오직 다이어리 자신의 PID 하나만** 기다렸다가 `/VERYSILENT /NOCLOSEAPPLICATIONS /SUPPRESSMSGBOXES /NORESTART` 로 덮어 설치하고 **앱을 다시 켭니다**. `taskkill`·`Stop-Process` 처럼 다른 프로세스를 일괄 종료하는 명령은 쓰지 않으며, 설치 파일은 설치 폴더 밖 `%TEMP%` 에 받고 설치 뒤 도우미와 함께 스스로 정리합니다. 설치 파일이 `config.json` 을 덮어써도 **구글 클라이언트 보안 비밀과 데이터 폴더는 되살려/그대로** 두어 폰↔PC 동기화가 끊기지 않습니다. 인증서는 certifi 가 있으면 그 CA, 없으면 윈도우 인증서 저장소를 씁니다.
+3. **Android APK 인앱 업데이트** — `REQUEST_INSTALL_PACKAGES` 권한과 `FileProvider`(`cache/update/`)를 추가하고, 네이티브 `UpdateChecker` 가 최신 APK 를 **진행률과 함께** 받아 크기·SHA-256 을 확인한 뒤 시스템 설치 화면(`application/vnd.android.package-archive` · `FLAG_GRANT_READ_URI_PERMISSION`)을 엽니다. 사용자는 **[업데이트]** 한 번만 누르면 됩니다. 같은 패키지(`com.nurungji.weeklydiary`)·같은 디버그 서명 키(SHA-256 `c852875f…`)로 빌드해 **기록·사진·동기화 설정이 그대로** 남습니다. `알 수 없는 앱 설치` 권한이 없으면 그 설정 화면을 먼저 열어 안내합니다. 개인용 APK 에 박아 둔 구글 보안 비밀은 업데이트 전에 설정(localStorage)으로 옮겨 두어, 공개 APK 로 바뀌어도 동기화가 이어집니다.
+4. **아이패드 웹(PWA)** — v1.5.4 의 `sw.js` `skipWaiting`·`clients.claim` 과 `새 버전이 준비되었습니다 · 새로고침` 배너를 그대로 유지합니다. 웹은 GitHub 릴리즈 대신 서비스 워커가 새 판을 받아 두는 방식입니다.
+5. **점검** — 새 `tools/test_v155_update.py` **69/69**: 버전 비교·릴리즈 정규화(digest→SHA-256)·설치형/포터블/APK 자산 선택·주소 검증·크기/해시 거절·압축 경로 탈출 방지, 포터블 도우미가 데이터·config.json 을 지키고 새 판을 덮어쓴 뒤 앱을 다시 켜는지, 실제 `server.py /api/update/check` 응답(가짜 GitHub), 화면의 [업데이트 확인]·배너·닫기·진행률·PC 설치 준비·Android 진행률/설치 안내, 그리고 **설치기가 다른 프로세스를 일괄 종료하지 않는지**(`/NOCLOSEAPPLICATIONS`·`taskkill`/`Stop-Process` 없음·자기 PID 하나만 대기·도우미와 설치 파일 자기 정리). 새 Gradle `UpdateCheckerTest` **7/7** 포함 단위 테스트 **55/55**.
+   함께 통과: `test_v154_edge_cases` **57/57** · `test_v153_memo_sketchbook` **54/54** · `test_v152_zoom_free` **44/44** · `test_week_v140` **43/43** · `test_week_v141` **37/37** · `test_v141_checklist` **47/47** · `test_week_photo_v1312` **24/24** · `test_account_strip` **40/40** · `test_pdf_quality` **43/43** · `test_web_ipad` 모두 통과 · `test_web_oauth` 모두 통과 · `test_sync_roundtrip` 모두 통과 · `test_photo_lightbox` **38/38** · `test_photo_ratio` **34/34**.
+6. versionCode **38** · versionName **1.5.5**, 서비스 워커 캐시 `nurungji-diary-1.5.5`.
 
 ## 5-20. v1.5.4 변경 (2026-12-06)
 

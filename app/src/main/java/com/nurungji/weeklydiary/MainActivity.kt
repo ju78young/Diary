@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.OpenableColumns
@@ -21,6 +23,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import java.io.File
 
 /**
@@ -326,6 +329,41 @@ class MainActivity : ComponentActivity() {
                 openDoc.launch(intent)
             } catch (t: Throwable) {
                 bridge.onPickDone(id, false, t.message ?: "파일 창을 열 수 없습니다", 0L)
+            }
+        }
+    }
+
+    /**
+     * 내려받은 APK 의 안드로이드 설치 화면을 연다 (v1.5.5).
+     * [알 수 없는 앱 설치] 권한이 없으면 그 설정 화면을 먼저 열고, 허용한 뒤 다시 누르면 된다.
+     * 덮어설치라 기록·사진·구글 동기화 설정은 그대로 남는다(같은 패키지·같은 서명 키).
+     */
+    fun openUpdateInstaller(id: String, file: File) {
+        runOnUiThread {
+            if (!file.isFile) {
+                bridge.onInstallResult(id, false, "내려받은 파일이 없습니다")
+                return@runOnUiThread
+            }
+            if (!packageManager.canRequestPackageInstalls()) {
+                bridge.onInstallResult(id, false, "permission")
+                Toast.makeText(this, "설정에서 이 앱의 [알 수 없는 앱 설치]를 허용해 주세요", Toast.LENGTH_LONG).show()
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                } catch (t: Throwable) {
+                    // 설정 화면이 없는 기기는 매니저가 안내를 띄운다
+                }
+                return@runOnUiThread
+            }
+            try {
+                val uri = FileProvider.getUriForFile(this, "$packageName.photo", file)
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+                bridge.onInstallResult(id, true, "")
+            } catch (t: Throwable) {
+                bridge.onInstallResult(id, false, t.message ?: "설치 화면을 열지 못했습니다")
             }
         }
     }

@@ -32,7 +32,7 @@ _CANDIDATES = [
     HERE.parent / "weekly-diary-app" / "app" / "src" / "main" / "assets" / "www",
 ]
 DEFAULT_WWW = next((c for c in _CANDIDATES if (c / "app.js").exists()), _CANDIDATES[-1])
-VERSION = "1.5.4"
+VERSION = "1.5.5"
 FOLDER = "누룽지 다이어리 PC"
 
 
@@ -102,6 +102,12 @@ def readme(client_id):
     `clientSecret`(GOCSPX-…) 값을 한 번만 붙여넣으면 폰도 연결됩니다.
     ※ 이 config.json 은 이 PC 안에만 두세요. 공개된 곳(깃허브 등)에 올리면 안 됩니다.
 
+■ 업데이트
+  · 앱을 열면 새 버전이 있는지 조용히 한 번 확인하고, 있으면 위쪽에 [업데이트] 배너를 띄웁니다.
+  · 설정 화면 맨 아래 [🔄 업데이트 확인] 으로 직접 확인할 수도 있습니다.
+  · 내려받은 파일은 릴리즈의 크기·SHA-256 과 맞는지 확인한 뒤에만 설치하며,
+    다이어리를 닫고 새 판으로 바꾼 뒤 스스로 다시 열립니다. 기록과 구글 동기화 설정은 그대로입니다.
+
 ■ 알아 두기
   · 계좌 캡처의 금액 자동 읽기(OCR)는 폰 앱에서만 됩니다. PC 에서는 직접 입력해 주세요.
   · PDF 저장은 브라우저 인쇄 창에서 'PDF로 저장'을 고르면 됩니다.
@@ -145,6 +151,8 @@ def build(args):
     (out_root / "www" / "sync.js").write_text(sync_text, encoding="utf-8")
 
     shutil.copy2(SRC / "server.py", out_root / "server.py")
+    # v1.5.5 — 자동 업데이트(확인·내려받기·설치 도우미)도 함께 넣는다
+    shutil.copy2(SRC / "updater.py", out_root / "updater.py")
     # server.py 의 APP_VERSION · sync.js 의 VERSION 도 이 파일의 VERSION 하나로 맞춘다
     srv = out_root / "server.py"
     srv.write_text(patch_server_py(srv.read_text(encoding="utf-8")), encoding="utf-8")
