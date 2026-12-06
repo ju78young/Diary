@@ -292,16 +292,21 @@ def log(base, text):
 def alive(pid):
     if pid <= 0:
         return False
+    if os.name != "nt":
+        # 점검 환경(리눅스) — 좀비는 이미 끝난 것으로 본다
+        try:
+            with open("/proc/%d/stat" % pid, "r") as f:
+                state = f.read().rsplit(")", 1)[-1].split()[0]
+            return state != "Z"
+        except Exception:
+            return False
     try:
         out = subprocess.check_output(["tasklist", "/FI", "PID eq %d" % pid],
                                       creationflags=0x08000000, timeout=15)
-        return str(pid) in out.decode("cp949", "replace") or str(pid) in out.decode("utf-8", "replace")
+        text = out.decode("cp949", "replace") + out.decode("utf-8", "replace")
+        return str(pid) in text and "No tasks" not in text
     except Exception:
-        try:
-            os.kill(pid, 0)
-            return True
-        except Exception:
-            return False
+        return False
 
 def start_app(base, python, server):
     try:

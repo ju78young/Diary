@@ -6778,7 +6778,7 @@
   const UPDATE_REPO = 'ju78young/Diary';
   const UPDATE_API = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`;
   const UPDATE_DISMISS_KEY = 'nurungji.update.dismissed';
-  const updateState = { info: null, busy: false, dismissed: '', progress: null, done: false };
+  const updateState = { info: null, busy: false, dismissed: '', progress: null, done: false, started: false };
   const updatePending = new Map();
   let updateSeq = 0;
   let updateBanner = null;
@@ -6855,6 +6855,8 @@
   function showUpdateAvailable(info) {
     updateState.info = info;
     updateState.done = false;
+    // 이미 내려받기·설치를 시작했으면 진행 안내를 덮어쓰지 않는다
+    if (updateState.started) return;
     if (updateState.dismissed === info.latest) return;
     setBanner(`새 버전 v${info.latest}`, '업데이트');
   }
@@ -6934,6 +6936,7 @@
       return;
     }
     if (updateState.done) return;
+    updateState.started = true;
     if (isAndroidUpdate()) {
       await startAndroidUpdate(info);
       return;
@@ -6973,6 +6976,7 @@
       setBanner(`설치 화면에서 [업데이트]를 눌러 주세요`, '');
       updateStatus('설치 화면이 열렸습니다 — [업데이트]를 누르면 기록 그대로 새 버전이 됩니다.', 'new');
     } catch (e) {
+      updateState.started = false;
       setBanner('업데이트를 마치지 못했어요', '다시 시도', { error: true });
       updateStatus('업데이트 실패 — ' + e.message, 'err');
     }
@@ -6991,6 +6995,7 @@
       res = { ok: false, error: e.message };
     }
     if (!res || !res.ok) {
+      updateState.started = false;
       setBanner('업데이트를 시작하지 못했어요', '다시 시도', { error: true });
       updateStatus('업데이트 실패 — ' + ((res && res.error) || '알 수 없는 오류'), 'err');
       return;
@@ -7001,6 +7006,7 @@
       try { st = await (await fetch('/api/update/status', { cache: 'no-store' })).json(); } catch (e) { /* 잠깐 끊김 */ }
       if (!st) { updatePollTimer = setTimeout(poll, 900); return; }
       if (st.stage === 'error') {
+        updateState.started = false;
         setBanner('업데이트를 마치지 못했어요', '다시 시도', { error: true });
         updateStatus('업데이트 실패 — ' + (st.error || '알 수 없는 오류'), 'err');
         return;
@@ -8111,7 +8117,7 @@
       connected: updateBanner.isConnected
     } : null,
     updateDismiss: () => { hideUpdateBanner(); updateState.dismissed = (updateState.info || {}).latest || ''; },
-    updateReset: () => { hideUpdateBanner(); updateState.info = null; updateState.busy = false; updateState.done = false;
+    updateReset: () => { hideUpdateBanner(); updateState.info = null; updateState.busy = false; updateState.done = false; updateState.started = false;
       try { localStorage.removeItem(UPDATE_DISMISS_KEY); } catch (e) { /* 무시 */ } updateState.dismissed = ''; },
     versionCompare: (a, b) => verNewer(a, b),
     platformKind: () => (hasBridge ? 'android' : IS_PC ? 'pc' : IS_WEBAPP ? 'web' : 'preview')
