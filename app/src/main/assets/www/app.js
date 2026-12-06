@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.5.0';
-    } catch (e) { return '1.5.0'; }
+      return v || '1.5.1';
+    } catch (e) { return '1.5.1'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1683,9 +1683,11 @@
     const page = $('#wdPage');
     const scroll = $('#wdScroll');
     const room = Math.max(240, (scroll ? scroll.clientWidth : 392) - 12);
-    // v1.4.0 — 폰 세로 화면에서도 종이를 화면 폭에 억지로 끼워 맞추지 않는다.
-    //   종이 폭은 늘 읽을 수 있는 WD_PAPER_W(900px) 이상이고, 화면보다 넓으면 좌우로 밀어 본다.
-    //   (예전엔 가로/넓은 화면에서 room 에 맞춰 줄여 4열이 다 들어가며 숫자가 잘렸다)
+    // v1.5.1 — 기준점은 폰이다 (사용자 제안 2026-12-06).
+    //   종이가 종이에 그려지는 ‘배치 폭’은 언제나 폰에서 쓰는 WD_PAPER_PX_W(A4 가로 본문) 하나뿐이고,
+    //   화면이 넓으면 칸 폭·글자 크기를 다시 흘리지 않고 종이 전체를 zoom 으로만 키워 보여 준다.
+    //   그래서 폰·아이패드(768·1024·1366)·PC 어디서 봐도 줄바꿈·사진 자리·계좌 카드 좌표가 같은 비율로 겹치고,
+    //   PDF(같은 종이 폭으로 찍는다)와도 1px 안에서 맞는다. width 는 절대 건드리지 않는다.
     let base = Math.max(WD_PAPER_W, room);
     // 화면과 몇 px 차이(가로 화면 7px 등)는 종이를 줄여 맞춘다 — 그 정도로는 글자가 그대로다
     if (room >= WD_PAPER_W - 12 && room < WD_PAPER_W) base = room;

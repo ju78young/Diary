@@ -13,6 +13,10 @@
      다음 글꼴로 넘겨, 빈 네모나 여백으로 찍히지 않게 한다 */
   unicode-range:U+0020-007E, U+300C-300F, U+3131-318E, U+AC00-D7A3;
 }
+/* v1.5.1 — 아이폰·아이패드 Safari 가 작은 글자를 제멋대로 키우지 않게 한다.
+   기기마다 글자 크기가 달라지면 900px 종이의 줄바꿈도 달라지므로, 글자 크기는
+   이 앱이 정한 값(CSS px)만 따르게 한다. 폰·아이패드·PC 가 같은 종이를 그리는 기준. */
+html{-webkit-text-size-adjust:100%;-moz-text-size-adjust:100%;text-size-adjust:100%}
 :root{
   --paper:#FBF6EC;
   --paper-2:#F6EFE1;

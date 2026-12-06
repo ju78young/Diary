@@ -5,13 +5,16 @@
 
     python3 tools/test_web_ipad.py
 
-확인하는 것 (v1.5.0)
+확인하는 것 (v1.5.0 · v1.5.1)
   1. 웹 판으로 열린다 — 주소가 localhost 가 아니면 NurungjiSync.platform = 'web',
      body.web-mode, 설정의 폰 전용 '구글 계정 연결' 카드는 숨고 동기화 카드는 웹 모양
   2. PWA 준비물 — manifest.webmanifest · apple-touch-icon · 홈 화면 메타태그 · sw.js
   3. 화면 — 가로 넘침 없음, 상단 바·버튼이 손가락 크기, 주간 종이 폭 900px 과 확대,
      설정 창이 화면 안에 들어옴
   4. 일간·주간·목록·월별 메모 네 화면이 아이패드 크기에서 넘치지 않는다
+  5. (v1.5.1) 기준점은 폰 — 폰 360 · 아이패드 768·1024·1366 · PC 1920 에서 주간 종이의
+     배치 폭이 똑같고, 같은 날의 줄 수·사진 자리·계좌 카드 좌표가 같은 비율로 겹친다.
+     사진 배치 중과 PDF(인쇄 장)도 같은 자리다.
 """
 import functools
 import http.server
@@ -93,6 +96,63 @@ STATE_JS = r"""() => {
     syncedText: (q('#syncState') || {}).textContent || '',
     connectBtn: (q('#syncConnect') || {}).textContent || ''
   };
+}"""
+
+GEOM_JS = r"""() => {
+  const paper = document.querySelector('#wdPage');
+  const pr = paper.getBoundingClientRect();
+  const rel = el => { if (!el) return null; const b = el.getBoundingClientRect();
+    return { x:+((b.x-pr.x)/pr.width).toFixed(4), y:+((b.y-pr.y)/pr.width).toFixed(4),
+             w:+(b.width/pr.width).toFixed(4), h:+(b.height/pr.width).toFixed(4) }; };
+  const lines = el => { if (!el) return 0; let n = 0, last = null;
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let t;
+    while ((t = w.nextNode())) { if (!t.textContent.trim()) continue;
+      const r = document.createRange();
+      for (let i = 0; i < t.textContent.length; i++) {
+        r.setStart(t, i); r.setEnd(t, i + 1); const b = r.getBoundingClientRect();
+        if (!b.width && !b.height) continue;
+        const top = Math.round(b.top * 10) / 10;
+        if (last === null || Math.abs(last - top) > 1.5) { n++; last = top; }
+      } }
+    return n; };
+  const days = ['2026-11-29','2026-11-30','2026-12-01','2026-12-03','2026-12-05'];
+  const out = { layoutW: Math.round(paper.offsetWidth), layoutH: Math.round(paper.offsetHeight),
+                displayW: Math.round(pr.width), zoom: +(parseFloat(paper.style.zoom) || 1).toFixed(4),
+                cells: {} };
+  for (const ds of days) {
+    const c = document.querySelector('.wd-cell.wd-day[data-date="' + ds + '"]');
+    if (!c) continue;
+    const acc = c.querySelector('.accq');
+    out.cells[ds] = {
+      cell: rel(c), lines: lines(c.querySelector('.wd-dinner')),
+      inner: rel(c.querySelector('.wd-dinner')), ph: rel(c.querySelector('.wd-pharea')),
+      acc: rel(acc), dbody: rel(c.querySelector('.wd-dbody')),
+      fs: acc ? Array.from(acc.querySelectorAll('.accq-v,.accq-s'))
+        .map(e => +parseFloat(getComputedStyle(e).fontSize).toFixed(2)) : []
+    };
+  }
+  return out;
+}"""
+
+PDF_GEOM_JS = r"""() => {
+  const page = document.querySelector('#yearPrint .year-page');
+  if (!page) return null;
+  const pr = page.getBoundingClientRect();
+  const days = ['2026-11-29','2026-11-30','2026-12-01','2026-12-03','2026-12-05'];
+  const out = { pageW: Math.round(pr.width), cells: {} };
+  for (const ds of days) {
+    const c = page.querySelector('.yw-day[data-date="' + ds + '"]');
+    if (!c) continue;
+    const cr = c.getBoundingClientRect();
+    const frac = el => { if (!el) return null; const b = el.getBoundingClientRect();
+      return { y: +((b.y - cr.y) / cr.height).toFixed(4),
+               bottom: +((b.bottom - cr.y) / cr.height).toFixed(4),
+               h: +(b.height / cr.height).toFixed(4) }; };
+    out.cells[ds] = { ph: frac(c.querySelector('.yw-pharea')),
+                      acc: frac(c.querySelector('.yw-acc-line')),
+                      dbody: frac(c.querySelector('.yw-dbody')) };
+  }
+  return out;
 }"""
 
 
@@ -287,7 +347,7 @@ def main():
 
             ctx = browser.new_context(viewport={"width": 390, "height": 844})
             page = ctx.new_page()
-            page.add_init_script("window.NurungjiBridge = { appVersion: () => '1.5.0', "
+            page.add_init_script("window.NurungjiBridge = { appVersion: () => '1.5.1', "
                                  "googleConnected: () => false, googleConnect: () => {}, "
                                  "googleDisconnect: () => {} };")
             av_err = []
@@ -304,6 +364,120 @@ def main():
                  str(card))
             c.ok(not av_err, "폰 판 스크립트 오류 없음", str(av_err[:2]))
             ctx.close()
+
+            # ---- 7. 폰 기준 고정 종이 — 기기별 같은 줄바꿈·사진·계좌 좌표 (v1.5.1) ----
+            print("\n7. 폰 기준 고정 종이 — 360 · 768 · 1024 · 1366 · 1920")
+
+            def load(w, h):
+                c2 = browser.new_context(viewport={"width": w, "height": h},
+                                         device_scale_factor=2 if w < 900 else 1)
+                pg = c2.new_page()
+                pg.add_init_script(FIXED_DATE)
+                pg.goto(BASE + "index.html", wait_until="load")
+                pg.wait_for_selector("#wdPage .wd-grid", timeout=20000)
+                pg.evaluate(SEED)
+                pg.evaluate(EXTRA_SEED)
+                pg.reload(wait_until="load")
+                pg.wait_for_selector("#wdPage .wd-grid", timeout=20000)
+                pg.wait_for_timeout(900)
+                return c2, pg
+
+            geoms = {}
+            for w, h, tag in [(360, 780, "폰360"), (768, 1024, "아이패드768"), (1024, 1366, "아이패드1024"),
+                              (1366, 1024, "아이패드1366"), (1920, 1080, "PC1920")]:
+                c2, pg = load(w, h)
+                g = pg.evaluate(GEOM_JS)
+                pg.evaluate("() => document.querySelector('#wzPhoto').click()")
+                pg.wait_for_timeout(550)
+                gm = pg.evaluate(GEOM_JS)
+                pg.evaluate("() => document.querySelector('#wzPhoto').click()")
+                pg.wait_for_timeout(300)
+                geoms[tag] = (g, gm)
+                pg.screenshot(path=str(SHOT / ("v151_fixed_%s.png" % tag)))
+                c2.close()
+            ref = geoms["폰360"][0]
+            c.ok(ref["displayW"] >= 892, "폰 360 에서 종이 900px", str(ref["displayW"]))
+            for tag, (g, gm) in geoms.items():
+                c.ok(abs(g["layoutW"] - ref["layoutW"]) <= 1 and abs(g["layoutH"] - ref["layoutH"]) <= 1,
+                     "%s 종이 배치 폭이 폰과 같다 (재흐름 없음)" % tag,
+                     "layout %s×%s vs 폰 %s×%s" % (g["layoutW"], g["layoutH"], ref["layoutW"], ref["layoutH"]))
+                c.ok(abs(g["displayW"] - g["layoutW"] * g["zoom"]) <= 2,
+                     "%s 표시는 확대(zoom)일 뿐" % tag,
+                     "display %s · layout %s × %.3f" % (g["displayW"], g["layoutW"], g["zoom"]))
+                bad = []
+                for ds, rc in ref["cells"].items():
+                    gc = g["cells"].get(ds)
+                    if not gc:
+                        bad.append("%s 없음" % ds)
+                        continue
+                    if gc["lines"] != rc["lines"]:
+                        bad.append("%s 줄 %s≠%s" % (ds, gc["lines"], rc["lines"]))
+                    for key in ("cell", "inner", "ph", "acc"):
+                        a, b = gc.get(key), rc.get(key)
+                        if (a is None) != (b is None):
+                            bad.append("%s %s 유무" % (ds, key))
+                            continue
+                        if a is None:
+                            continue
+                        for k in ("x", "y", "w", "h"):
+                            if abs(a[k] - b[k]) > 0.006:
+                                bad.append("%s %s.%s %+.3f" % (ds, key, k, a[k] - b[k]))
+                    if gc["fs"] and rc["fs"] and len(gc["fs"]) == len(rc["fs"]):
+                        if any(abs(x - y) > 0.06 for x, y in zip(gc["fs"], rc["fs"])):
+                            bad.append("%s 계좌 글자 %s vs %s" % (ds, gc["fs"], rc["fs"]))
+                c.ok(not bad, "%s 줄바꿈·사진·계좌 좌표가 폰과 같다" % tag, "; ".join(bad[:4]))
+                moved = []
+                for ds, rc in g["cells"].items():
+                    a = rc.get("ph")
+                    b = gm["cells"].get(ds, {}).get("ph")
+                    if a is None or b is None:
+                        continue
+                    for k in ("x", "y", "w", "h"):
+                        if abs(a[k] - b[k]) > 0.004:
+                            moved.append("%s %s %+.3f" % (ds, k, b[k] - a[k]))
+                c.ok(not moved, "%s 사진 배치 중에도 사진 영역이 같은 자리" % tag, "; ".join(moved[:4]))
+
+            # ---- 8. PDF(인쇄 장)도 화면과 같은 자리 ----
+            print("\n8. PDF 인쇄 장 — 화면과 같은 자리")
+            for tag in ("폰360", "아이패드1366"):
+                w, h = {"폰360": (360, 780), "아이패드1366": (1366, 1024)}[tag]
+                c2, pg = load(w, h)
+                g = pg.evaluate(GEOM_JS)
+                pg.evaluate("async () => { await window.NurungjiTest.buildWeekPrintHere(); }")
+                pg.wait_for_timeout(500)
+                pg.evaluate("() => document.body.classList.add('year-preview')")
+                pg.wait_for_timeout(700)
+                pdfg = pg.evaluate(PDF_GEOM_JS)
+                c.ok(pdfg is not None, "%s 인쇄 장을 그렸다" % tag, str(pdfg))
+                if pdfg:
+                    c.ok(abs(pdfg["pageW"] - 1069.6) <= 2, "%s 인쇄 장 폭이 화면 종이와 같다" % tag,
+                         str(pdfg["pageW"]))
+                    bad = []
+                    for ds, rc in g["cells"].items():
+                        pc = pdfg["cells"].get(ds)
+                        if not pc:
+                            bad.append("%s 없음" % ds)
+                            continue
+                        for key in ("ph", "acc"):
+                            a, b = rc.get(key), pc.get(key)
+                            if (a is None) != (b is None):
+                                bad.append("%s %s 유무" % (ds, key))
+                                continue
+                            if a is None:
+                                continue
+                            ay = (a["y"] - rc["cell"]["y"]) / rc["cell"]["h"]
+                            ah = a["h"] / rc["cell"]["h"]
+                            if abs(ay - b["y"]) > 0.008 or abs(ah - b["h"]) > 0.008:
+                                bad.append("%s %s y %.3f≠%.3f" % (ds, key, ay, b["y"]))
+                    c.ok(not bad, "%s PDF 사진·계좌 자리가 화면과 같다" % tag, "; ".join(bad[:4]))
+                    close = []
+                    for ds, pc in pdfg["cells"].items():
+                        if pc["ph"] and pc["acc"] and abs(pc["ph"]["bottom"] - pc["acc"]["y"]) > 0.01:
+                            close.append("%s %.3f≠%.3f" % (ds, pc["ph"]["bottom"], pc["acc"]["y"]))
+                    c.ok(not close, "%s PDF 사진 바닥이 계좌 카드에 붙는다" % tag, "; ".join(close[:3]))
+                pg.evaluate("() => { window.NurungjiTest.clearYearPrint(); document.body.classList.remove('year-preview'); }")
+                pg.wait_for_timeout(300)
+                c2.close()
             browser.close()
     finally:
         httpd.shutdown()
