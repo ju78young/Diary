@@ -147,8 +147,9 @@ def test_updater(c):
         c.ok(not (pathlib.Path(d) / "escape.txt").exists(), "폴더 밖으로 나가는 경로는 건너뛴다")
 
     ps = updater.PS_APPLY_SCRIPT
-    c.ok("/VERYSILENT" in ps and "/NOCLOSEAPPLICATIONS" in ps, "윈도우 설치 도우미 — 조용한 덮어설치, 다른 프로세스는 닫지 않음")
-    c.ok("/CLOSEAPPLICATIONS'" not in ps, "설치기가 설치 폴더 프로세스를 일괄로 닫지 않는다 (/CLOSEAPPLICATIONS 없음)")
+    c.ok("ArgumentList '/S'" in ps, "윈도우 설치 도우미 — NSIS 조용한 설치(/S)")
+    c.ok("/VERYSILENT" not in ps and "CLOSEAPPLICATIONS" not in ps,
+         "Inno Setup 방식(/VERYSILENT·/CLOSEAPPLICATIONS)을 쓰지 않는다")
     c.ok("taskkill" not in ps.lower() and "Stop-Process" not in ps, "프로세스를 일괄 종료(taskkill/Stop-Process)하지 않는다")
     c.ok("Get-Process -Id $ProcessId" in ps, "오직 이 다이어리 PID 하나만 기다린다")
     c.ok("Remove-Item -LiteralPath $PSCommandPath" in ps, "도우미 스크립트가 끝나면 스스로 정리된다")

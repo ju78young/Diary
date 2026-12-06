@@ -328,9 +328,9 @@ def main():
     time.sleep(1.0)
     if mode == "installer":
         try:
-            # /CLOSEAPPLICATIONS 를 쓰지 않는다 — 다른 프로세스를 닫지 않고, 이미 이 앱만 기다린 뒤 덮어쓴다.
-            r = subprocess.run([file, "/VERYSILENT", "/NOCLOSEAPPLICATIONS", "/SUPPRESSMSGBOXES",
-                                "/NORESTART"], timeout=600)
+            # NSIS 설치 파일 — 조용한 설치는 /S 하나뿐이다(Inno 의 /VERYSILENT 아님).
+            # 다른 프로세스를 닫지 않고, 이미 이 앱만 기다린 뒤 덮어쓴다.
+            r = subprocess.run([file, "/S"], timeout=600)
             log(base, "설치 프로그램 종료 코드 %s" % r.returncode)
             if r.returncode == 0:
                 try:
@@ -385,8 +385,8 @@ if __name__ == "__main__":
 
 PS_APPLY_SCRIPT = r'''# -*- coding: utf-8 -*-
 # 누룽지 다이어리 업데이트 도우미 (v1.5.5) — 다이어리가 끝난 뒤 설치하고 다시 켠다.
-# 설치 폴더 밖(임시 폴더)에서 도는 PowerShell 이라, 설치 프로그램의 /CLOSEAPPLICATIONS 에
-# 자기 자신이 닫히지 않는다.
+# 설치 폴더 밖(임시 폴더)에서 도는 PowerShell 이라, 설치 프로그램이 설치 폴더의
+# 프로세스를 정리하더라도 자기 자신이 함께 닫히지 않는다.
 param([string]$Base, [string]$Python, [string]$Server, [int]$ProcessId, [string]$Mode,
       [string]$Target, [string]$Config, [string]$Log, [string]$Extract)
 $ErrorActionPreference = 'Continue'
@@ -402,9 +402,11 @@ while ((Get-Date) -lt $end) {
 Start-Sleep -Seconds 1
 if ($Mode -eq 'installer') {
   try {
-    # /CLOSEAPPLICATIONS 를 쓰지 않는다 — 설치기가 설치 폴더의 다른 프로세스까지 닫는 일을 막고,
-    # 오직 이 다이어리(server.py)가 끝나기를 기다린 뒤 덮어쓴다.
-    $p = Start-Process -FilePath $Target -ArgumentList '/VERYSILENT','/NOCLOSEAPPLICATIONS','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+    # 이 앱의 설치 파일은 NSIS 다 — 조용한 설치는 /S 하나뿐이다(대문자).
+    # 다른 설치기(Inno)의 조용한 스위치를 쓰면 NSIS 가 알아듣지 못해 설치 창이 뜨거나
+    # 다른 프로세스를 닫는 일이 생길 수 있어 쓰지 않는다.
+    # 오직 이 다이어리(server.py)가 끝나기를 기다린 뒤 /S 로 덮어쓴다.
+    $p = Start-Process -FilePath $Target -ArgumentList '/S' -Wait -PassThru
     Write-Log ("설치 프로그램 종료 코드 {0}" -f $p.ExitCode)
     if ($p.ExitCode -eq 0) {
       try { Remove-Item -LiteralPath $Target -Force; Write-Log '내려받은 설치 파일을 정리했습니다' } catch { }
