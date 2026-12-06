@@ -20,7 +20,7 @@
                           localStorage 에 1시간짜리로 둔다 (클라이언트 보안 비밀 불필요).
    ============================================================ */
 (function () {
-  const VERSION = '1.5.3';
+  const VERSION = '1.5.4';
   const HAS_BRIDGE = !!window.NurungjiBridge;
   /* 웹(아이패드 Safari·브라우저)인지 — 안드로이드 브리지도, PC 로컬 서버도 없는 http(s) 페이지.
      PC 판은 늘 http://127.0.0.1 에서 열리므로 그 둘은 PC 로 본다 (v1.5.0) */
@@ -85,6 +85,7 @@
     deviceId: '', deviceName: IS_WEB ? '아이패드' : (IS_PC ? '노트북' : '폰'),
     clientId: '', clientSecret: '',
     webScope: 'file',           // 웹에서 쓸 구글 권한 (file = drive.file / full = drive)
+    folderGate: false,          // 웹: 기존 동기화 폴더를 못 찾아 '드라이브 전체 보기' 안내를 띄울 때 (v1.5.4)
     folderId: '',
     tombstones: { days: {}, months: {}, memos: {} },
     known: { days: [], months: [], memos: [] },
@@ -805,14 +806,22 @@
 
   /** 동기화 폴더가 없을 때 새로 만든다.
       웹(drive.file)은 다른 기기(폰·PC)가 만든 폴더가 보이지 않을 수 있다 — 그때
-      같은 이름의 폴더를 또 만들면 기기끼리 내용이 갈라지므로, 만들지 않고 안내한다 (v1.5.0) */
+      같은 이름의 폴더를 또 만들면 기기끼리 내용이 갈라지므로, 만들지 않고 안내한다 (v1.5.0)
+      v1.5.4 — 안내 문구만 띄우지 않고, 동기화 카드 안의 안내 판(#syncFolderGate)에서
+      '드라이브 전체 보기(drive)'로 한 번에 바꾸고 다시 연결하거나, 정말 새로 시작할 때만
+      '새 폴더 만들기'를 고르게 한다. */
   async function createSyncFolder() {
     if (IS_WEB && settings.webScope !== 'full') {
-      // 고급 설정의 권한 칸을 바로 보여 준다 — 두 번에 한 번에 고칠 수 있게 (v1.5.0)
+      settings.folderGate = true;
+      save();
+      paint();
+      // 고급 설정의 권한 칸도 함께 보여 준다 — 두 곳 어디서든 고칠 수 있게
       const box = $('#syncClientBox');
       if (box) box.open = true;
-      throw new Error("드라이브에서 '누룽지 다이어리 동기화' 폴더를 찾지 못했습니다 — 고급 설정의 드라이브 권한을 '드라이브 전체 보기'로 바꾸고 다시 연결해 주세요");
+      throw new Error("드라이브에서 '누룽지 다이어리 동기화' 폴더를 찾지 못했습니다 — 권한을 '드라이브 전체 보기'로 바꾸고 다시 연결해 주세요");
     }
+    settings.folderGate = false;
+    save();
     return await drive.createFolder();
   }
 
@@ -828,7 +837,9 @@
     running = (async () => {
       try {
         setStatus('동기화 중…');
-        const folderId = (await drive.folder()) || (await createSyncFolder());
+        const found = await drive.folder();
+        if (found && settings.folderGate) { settings.folderGate = false; save(); }
+        const folderId = found || (await createSyncFolder());
         const files = await drive.listFolder(folderId);
         const syncFile = files.find(f => f.name === SYNC_NAME) || null;
         let remote = { days: [], months: [], memos: [] };
@@ -1212,6 +1223,18 @@
           <button class="btn ghost" id="syncOffBtn">연결 해제</button>
         </div>
         <div class="field-note" id="syncInfo">아직 동기화한 적 없음</div>
+        <div class="sync-gate hidden" id="syncFolderGate" role="alert">
+          <div class="sg-head">🔗 기존 폰·PC 동기화 폴더를 찾지 못했습니다</div>
+          <p class="sg-body">웹은 기본 권한(<b>앱이 만든 파일만</b>)으로는 다른 기기(폰·PC)가 만든
+            <b>누룽지 다이어리 동기화</b> 폴더가 보이지 않습니다. 기존 기록과 이어 쓰려면 권한을
+            <b>드라이브 전체 보기(drive)</b>로 바꾸고 다시 연결해 주세요. 지금 새 폴더를 만들면
+            기록이 두 갈래로 나뉩니다.</p>
+          <div class="btn-row">
+            <button class="btn solid" id="syncScopeFix">권한을 '드라이브 전체 보기'로 바꾸고 다시 연결</button>
+            <button class="btn ghost" id="syncNewFolder">처음부터 — 새 폴더 만들기</button>
+          </div>
+          <div class="field-note">기존 폴더가 정말 없거나 웹에서 새로 시작할 때만 새 폴더를 만드세요.</div>
+        </div>
         <div class="btn-row pc-only-row">
           <button class="btn ghost" id="pcQuitBtn">⏻ 다이어리 끄기</button>
         </div>
@@ -1286,6 +1309,35 @@
       const ok = window.confirm('구글 동기화 연결을 해제할까요?\n기록과 사진은 이 기기에 그대로 남습니다.');
       if (ok) await disconnect();
     });
+    // v1.5.4 — 기존 폰·PC 동기화 폴더를 못 찾았을 때의 두 갈래 길
+    //   · 권한을 '드라이브 전체 보기'로 바꾸고 바로 다시 연결 (기존 기록과 이어짐)
+    //   · 정말 새로 시작할 때만 새 폴더를 만든다 (기존 기록과 갈라진다는 것을 확인받는다)
+    const scopeFix = $('#syncScopeFix');
+    if (scopeFix) scopeFix.addEventListener('click', () => {
+      settings.webScope = 'full';
+      settings.folderGate = false;
+      settings.lastError = '';
+      WEB = { token: '', expiresAt: 0, email: WEB.email || '', scope: '', at: WEB.at || 0 };
+      webSave();
+      save();
+      paint();
+      toast("권한을 '드라이브 전체 보기'로 바꿉니다 — 구글 승인 화면에서 한 번 더 허용해 주세요", 4600);
+      connect();
+    });
+    const newFolder = $('#syncNewFolder');
+    if (newFolder) newFolder.addEventListener('click', async () => {
+      const ok = window.confirm("기존 폰·PC 동기화 폴더와 따로 새 폴더를 만들까요?\n\n기존 기록이 있는 폴더와는 이어지지 않고, 이 웹의 기록만 새 폴더에 쌓입니다.");
+      if (!ok) return;
+      settings.folderGate = false;
+      save();
+      paint();
+      try {
+        await drive.createFolder();
+        await runSync({});
+      } catch (e) {
+        toast('새 폴더를 만들지 못했습니다: ' + (e.message || e), 4400);
+      }
+    });
     // v1.5.3 — 클라이언트 ID 는 붙여넣는 즉시(input) 이 기기에 남긴다. 창을 닫거나
     //   앱이 꺼져 change 가 오지 않아도 다시 열면 그 값으로 승인할 수 있게.
     $('#syncClientId').addEventListener('input', e => {
@@ -1308,6 +1360,7 @@
         scope.value = settings.webScope === 'full' ? 'full' : 'file';
         scope.addEventListener('change', e => {
           settings.webScope = e.target.value === 'full' ? 'full' : 'file';
+          settings.folderGate = false;
           save();
           // 권한이 바뀌면 이전 승인은 쓸 수 없다 — 다시 승인받는다
           if (WEB.token) {
@@ -1368,6 +1421,15 @@
       note.textContent = IS_WEB
         ? (idTxt ? '이 아이패드 클라이언트 ID · ' + idTxt : '아직 없음 — 웹 애플리케이션 클라이언트 ID를 넣어 주세요')
         : (idTxt ? '이 기기 클라이언트 ID · ' + idTxt : '아직 없음');
+    }
+    const gate = $('#syncFolderGate');
+    if (gate) {
+      const showGate = !!(IS_WEB && settings.folderGate);
+      gate.classList.toggle('hidden', !showGate);
+      if (showGate) {
+        const sel = $('#syncWebScope');
+        if (sel) sel.value = settings.webScope === 'full' ? 'full' : 'file';
+      }
     }
     const scopes = $('#syncScopes');
     if (scopes && IS_WEB) {
@@ -1523,6 +1585,69 @@
     return false;
   }
 
+  /* ---------------- 웹(PWA) 새 버전 — skipWaiting + 새로고침 배너 (v1.5.4) ----------------
+     sw.js 가 새 껍데기를 받아 두면(install) 기다리지 않고 바로 활성화되고(skipWaiting),
+     이 페이지를 넘겨받는다(clients.claim). 그러면 여기서 '새 버전이 준비되었습니다 · 새로고침'
+     배너를 띄워, 아이패드 홈 화면 앱을 껐다 켜지 않아도 새 버전으로 넘어가게 한다. */
+  let swReg = null, swReloading = false, swBanner = null, swLastCheck = 0;
+
+  function showSwBanner() {
+    if (!document.body) return;
+    if (swBanner && swBanner.isConnected) return;
+    hideSwBanner();
+    swBanner = document.createElement('div');
+    swBanner.className = 'sw-update';
+    swBanner.setAttribute('role', 'status');
+    swBanner.innerHTML = '<span class="swu-text">새 버전이 준비되었습니다</span>' +
+      '<button type="button" class="swu-btn">새로고침</button>';
+    const btn = swBanner.querySelector('.swu-btn');
+    if (btn) btn.addEventListener('click', activateNewVersion);
+    document.body.appendChild(swBanner);
+  }
+  function hideSwBanner() {
+    if (swBanner && swBanner.parentNode) swBanner.parentNode.removeChild(swBanner);
+    swBanner = null;
+  }
+  /** 새 워커에게 '기다리지 말고 활성화'를 보내고 새로고침한다 (보내지 못해도 새로고침은 한다) */
+  function activateNewVersion() {
+    try { if (swReg && swReg.waiting) swReg.waiting.postMessage('SKIP_WAITING'); } catch (e) { /* 무시 */ }
+    swReloading = true;
+    hideSwBanner();
+    setTimeout(() => { try { location.reload(); } catch (e) { /* 무시 */ } }, 700);
+  }
+  function watchServiceWorker(reg) {
+    swReg = reg;
+    if (!reg || !('addEventListener' in reg)) return;
+    const check = () => { if (reg.waiting && navigator.serviceWorker.controller) showSwBanner(); };
+    check();
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      if (!w) return;
+      w.addEventListener('statechange', () => {
+        // 새 워커가 준비됨 — 이미 이 페이지를 굴리고 있는 워커가 있으면(=업데이트) 배너를 띄운다
+        if (w.state === 'installed' && navigator.serviceWorker.controller) showSwBanner();
+      });
+    });
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (swReloading) { try { location.reload(); } catch (e) { /* 무시 */ } }
+    });
+    // 홈 화면 앱은 다시 열어도 새로고침이 없을 수 있어, 보일 때마다(10분에 한 번) 새 버전을 확인한다
+    const tick = () => {
+      if (!reg || document.visibilityState !== 'visible') return;
+      if (Date.now() - swLastCheck < 10 * 60 * 1000) return;
+      swLastCheck = Date.now();
+      try { reg.update().catch(() => { /* 오프라인 등 */ }); } catch (e) { /* 무시 */ }
+    };
+    document.addEventListener('visibilitychange', tick);
+    setInterval(tick, 5 * 60 * 1000);
+  }
+  function setupServiceWorker() {
+    if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+      .then(reg => watchServiceWorker(reg))
+      .catch(() => { /* 파일로 열었거나 시크릿 모드 — 인터넷이 되면 그때 된다 */ });
+  }
+
   /* ---------------- 시작 ---------------- */
   async function boot() {
     wrapBridge();
@@ -1545,12 +1670,8 @@
     }
     if (IS_WEB) {
       document.body.classList.add('web-mode');
-      // 홈 화면에 추가한 뒤에도 열리도록 앱 껍데기를 미리 받아 둔다 (실패해도 그냥 지나간다)
-      try {
-        if ('serviceWorker' in navigator && /^https:$/.test(location.protocol)) {
-          navigator.serviceWorker.register('./sw.js').catch(() => {});
-        }
-      } catch (e) { /* 무시 */ }
+      // 홈 화면에 추가한 뒤에도 열리도록 앱 껍데기를 미리 받아 두고, 새 버전이 오면 배너로 알린다
+      setupServiceWorker();
     }
     ensureCard();
     paint();
@@ -1597,6 +1718,14 @@
     setClient: (id, secret) => { settings.clientId = id || ''; if (secret !== undefined) settings.clientSecret = secret || ''; save(); paint(); if (IS_PC) pushPcConfig(); },
     localBackup: () => pcLocalBackup('manual'),
     isConnected,
+    // 미리보기·점검용 (v1.5.4) — 새 버전 배너
+    sw: {
+      bannerVisible: () => !!swBanner,
+      showBanner: () => showSwBanner(),
+      hideBanner: () => hideSwBanner(),
+      activate: () => activateNewVersion(),
+      watch: reg => watchServiceWorker(reg)
+    },
     web: {
       redirectUri: webRedirectUri,
       scopes: webScopes,

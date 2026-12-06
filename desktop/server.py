@@ -49,7 +49,7 @@ DATA = os.path.join(HERE, "데이터")
 CONFIG_PATH = os.path.join(HERE, "config.json")
 TOKEN_PATH = os.path.join(DATA, "구글토큰.json")
 BACKUP_PATH = os.path.join(DATA, "누룽지_다이어리_로컬백업.json")
-APP_VERSION = "1.5.3"
+APP_VERSION = "1.5.4"
 
 SCOPE = ("openid https://www.googleapis.com/auth/userinfo.email "
          "https://www.googleapis.com/auth/drive.file")

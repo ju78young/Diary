@@ -519,7 +519,110 @@ def main():
             c.ok(len(drive.folders) == 1, "같은 이름의 폴더를 또 만들지 않는다", str(drive.folders))
             c.ok("드라이브 전체 보기" in st["info"], "권한을 바꾸라는 안내를 띄운다", st["info"])
 
+            # v1.5.4 — 안내 판: 원클릭 권한 전환 + '정말 새로 시작할 때만' 새 폴더
+            page.evaluate("() => document.querySelector('#settingsBtn').click()")
+            page.wait_for_timeout(700)
+            gate = page.evaluate("""() => {
+              const g = document.querySelector('#syncFolderGate');
+              return { exists: !!g, shown: !!g && !g.classList.contains('hidden'),
+                       text: g ? g.textContent.replace(/\\s+/g, ' ').trim() : '',
+                       fix: !!(g && g.querySelector('#syncScopeFix')),
+                       fresh: !!(g && g.querySelector('#syncNewFolder')),
+                       fixText: g && g.querySelector('#syncScopeFix') ? g.querySelector('#syncScopeFix').textContent.trim() : '' };
+            }""")
+            c.ok(gate["exists"] and gate["shown"], "설정 화면에 '기존 동기화 폴더를 찾지 못했습니다' 안내 판이 뜬다",
+                 json.dumps(gate, ensure_ascii=False)[:120])
+            c.ok("드라이브 전체 보기" in gate["text"] and "기존" in gate["text"],
+                 "권한을 '드라이브 전체 보기'로 바꾸라고 안내한다", gate["text"][:70])
+            c.ok(gate["fix"] and gate["fresh"] and "드라이브 전체 보기" in gate["fixText"],
+                 "원클릭 권한 전환과 '새 폴더 만들기'를 함께 고를 수 있다", gate["fixText"])
+            c.ok(len(drive.folders) == 1, "안내만으로는 빈 폴더를 만들지 않는다", str(len(drive.folders)))
+            page.screenshot(path=str(SHOT / "web_folder_gate.png"))
+            ctx.close()
+
+            # ---- 5-1. 원클릭으로 '드라이브 전체 보기' 로 바꾸고 다시 연결 ----
+            print("\n5-1. 원클릭 '드라이브 전체 보기' 전환")
+            drive_f = FakeDrive(scope="file")
+            drive_f.add_folder(foreign=True)
+            auth = []
+            ctx_f = browser.new_context(viewport={"width": 768, "height": 1024}, has_touch=True)
+            ctx_f.route("https://www.googleapis.com/**", drive_f.handle)
+            ctx_f.route("https://accounts.google.com/**",
+                        lambda route: (auth.append(route.request.url), route.abort()))
+            page_f = ctx_f.new_page()
+            page_f.add_init_script(FIXED_DATE)
+            page_f.goto(BASE + "index.html", wait_until="load")
+            page_f.wait_for_selector("#wdPage .wd-grid", timeout=20000)
+            page_f.evaluate(SETTINGS_JS, {"clientId": CLIENT_ID, "webScope": "file", "auto": False})
+            page_f.evaluate(WEB_TOKEN_JS, "tok-G")
+            page_f.reload(wait_until="load")
+            page_f.wait_for_selector("#wdPage .wd-grid", timeout=20000)
+            page_f.wait_for_timeout(600)
+            page_f.evaluate("() => NurungjiSync.sync({silent: true})")
+            page_f.wait_for_timeout(1200)
+            page_f.evaluate("() => document.querySelector('#settingsBtn').click()")
+            page_f.wait_for_timeout(700)
+            page_f.evaluate("() => document.querySelector('#syncScopeFix').click()")
+            wait_for(page_f, lambda: bool(auth), 8)
+            url = auth[0] if auth else ""
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            scopes = (qs.get("scope") or [""])[0].split()
+            c.ok(url.startswith("https://accounts.google.com/"), "단추를 누르면 구글 승인 화면으로 간다", url[:60])
+            c.ok("https://www.googleapis.com/auth/drive" in scopes and
+                 "https://www.googleapis.com/auth/drive.file" not in scopes,
+                 "승인 주소가 '드라이브 전체 보기(drive)' 권한을 요청한다", " ".join(scopes))
+            # 승인 화면으로 넘어간 뒤에는 그 문서에서 localStorage 를 읽을 수 없다 —
+            # 같은 브라우저 저장소를 쓰는 새 탭으로 돌아와 확인한다 (앱이 남긴 설정 그대로)
+            page_f2 = ctx_f.new_page()
+            page_f2.goto(BASE + "index.html", wait_until="load")
+            page_f2.wait_for_selector("#wdPage .wd-grid", timeout=20000)
+            cfg_f = page_f2.evaluate("() => JSON.parse(localStorage.getItem('nurungji.sync.v1') || '{}')")
+            tok_f = page_f2.evaluate("() => JSON.parse(localStorage.getItem('nurungji.sync.web.v1') || '{}')")
+            c.ok(cfg_f.get("webScope") == "full", "권한 설정이 '드라이브 전체 보기'로 저장된다", str(cfg_f.get("webScope")))
+            c.ok(not cfg_f.get("folderGate"), "권한을 바꾸면 안내 판은 내려간다", str(cfg_f.get("folderGate")))
+            c.ok(not tok_f.get("token"), "권한이 바뀌면 예전 승인(1시간 토큰)을 지우고 다시 승인받는다",
+                 str(tok_f.get("token"))[:20])
+            ctx_f.close()
+
+            # ---- 5-2. '새 폴더 만들기' 는 확인을 받은 뒤에만 ----
+            print("\n5-2. '처음부터 — 새 폴더 만들기'")
+            drive_n = FakeDrive(scope="file")
+            foreign = drive_n.add_folder(foreign=True)
+            ctx_n = browser.new_context(viewport={"width": 768, "height": 1024}, has_touch=True)
+            ctx_n.route("https://www.googleapis.com/**", drive_n.handle)
+            page_n = ctx_n.new_page()
+            page_n.add_init_script(FIXED_DATE)
+            page_n.goto(BASE + "index.html", wait_until="load")
+            page_n.wait_for_selector("#wdPage .wd-grid", timeout=20000)
+            page_n.evaluate(SETTINGS_JS, {"clientId": CLIENT_ID, "webScope": "file", "auto": False})
+            page_n.evaluate(WEB_TOKEN_JS, "tok-H")
+            page_n.reload(wait_until="load")
+            page_n.wait_for_selector("#wdPage .wd-grid", timeout=20000)
+            page_n.wait_for_timeout(600)
+            page_n.evaluate("() => NurungjiSync.sync({silent: true})")
+            page_n.wait_for_timeout(1200)
+            page_n.evaluate("() => document.querySelector('#settingsBtn').click()")
+            page_n.wait_for_timeout(700)
+            c.ok(len(drive_n.folders) == 1, "새 폴더 단추를 누르기 전에는 폴더가 하나뿐", str(len(drive_n.folders)))
+            page_n.on("dialog", lambda d: d.accept())
+            page_n.evaluate("() => document.querySelector('#syncNewFolder').click()")
+            made = wait_for(page_n, lambda: len(drive_n.folders) >= 2, 10)
+            c.ok(bool(made), "확인을 받으면 새 폴더를 만든다", str(len(drive_n.folders)))
+            new_files = [v for v in drive_n.files.values() if v["name"] == SYNC_NAME]
+            c.ok(len(new_files) == 1 and new_files[0]["parents"] != foreign,
+                 "새 폴더에 이 웹의 기록을 올린다 (기존 폰·PC 폴더는 그대로)",
+                 str([(v["name"], v["parents"]) for v in drive_n.files.values()]))
+            c.ok(len([f for f in drive_n.folders.values() if not f["foreign"]]) == 1,
+                 "새 폴더는 한 번만 만든다", str(drive_n.folders))
+            ctx_n.close()
+
             # 권한을 '드라이브 전체 보기'로 바꾸고 다시 동기화 → 폰이 만든 기록을 받는다
+            ctx = browser.new_context(viewport={"width": 768, "height": 1024}, has_touch=True)
+            ctx.route("https://www.googleapis.com/**", drive.handle)
+            page = ctx.new_page()
+            page.add_init_script(FIXED_DATE)
+            page.goto(BASE + "index.html", wait_until="load")
+            page.wait_for_selector("#wdPage .wd-grid", timeout=20000)
             page.evaluate(SETTINGS_JS, {"webScope": "full"})
             page.evaluate(WEB_TOKEN_JS, "tok-C")
             page.reload(wait_until="load")

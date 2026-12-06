@@ -272,8 +272,9 @@ def main():
             m = page.evaluate(MEASURE)
             c.ok("추가 한 줄" in (m["value"] or ""), "앱을 다시 열어도 메모 글이 남아 있다",
                  repr((m["value"] or "")[-16:]))
-            # 사진을 톡 누르면 크게 보기 — 그리고 닫으면 다시 조작된다
-            page.locator("#wdPage .wd-wm .wd-ph").first.click()
+            # 사진을 크게 보는 단추(🔍)를 누르면 크게 보기 — 그리고 닫으면 다시 조작된다
+            # (v1.5.4 부터 사진 몸통은 글 수정이 먼저라, 사진 우상단 🔍 로만 연다)
+            page.locator("#wdPage .wd-wm-zoom").first.click()
             page.wait_for_timeout(600)
             c.ok(page.evaluate("() => !document.querySelector('#lightbox').classList.contains('hidden')"),
                  "사진을 누르면 크게 보기(라이트박스)가 열린다")
@@ -470,7 +471,7 @@ def main():
             print("\nF. 지우기 — 라이트박스 🗑 로 메모 사진을 지운다")
             page3.evaluate("() => NurungjiTest.setPhotoMode(false)")
             page3.wait_for_timeout(200)
-            page3.locator("#wdPage .wd-wm .wd-ph").first.click()
+            page3.locator("#wdPage .wd-wm-zoom").first.click()
             page3.wait_for_timeout(500)
             page3.locator("#lbDelete").click()
             page3.wait_for_timeout(1400)

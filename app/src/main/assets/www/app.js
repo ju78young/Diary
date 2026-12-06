@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.5.3';
-    } catch (e) { return '1.5.3'; }
+      return v || '1.5.4';
+    } catch (e) { return '1.5.4'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1329,18 +1329,35 @@
       화면(wd-)은 입력칸(textarea)+사진 레이어, PDF(yw-)는 같은 글·사진을 종이에 찍는다.
       v1.5.3 — 날짜 칸과 똑같은 스케치북이다. 사진 레이어가 글 입력칸까지 덮는 MEMO 칸 본문
       전체에 깔려(전용 사진 영역 없음) 사진을 글 위·옆·아래 어디든 놓을 수 있고, 자리·크기는
-      날짜 칸과 같은 ‘칸 폭 기준’ 좌표로 저장되어 화면·확대·PDF 가 같은 자리에 찍는다. */
+      날짜 칸과 같은 ‘칸 폭 기준’ 좌표로 저장되어 화면·확대·PDF 가 같은 자리에 찍는다.
+      v1.5.4 — 일반 모드(사진 배치 OFF)에서 사진이 글자를 가로채지 않는다.
+        · 사진은 글 입력칸 아래 레이어에 깔려 글자가 늘 위에 선명하게 보인다(사진 위에 글자가 읽힌다)
+        · 사진은 pointer-events:none 이라 사진 위를 눌러도 그 자리에서 글을 고친다
+        · 크게 보기는 사진 우상단의 작은 🔍 로만 연다 (사진 배치 ON 이면 🔍 는 숨고 사진을 직접 끈다)
+      연말·연초 경계 — 메모가 담긴 일요일 기록은 넘겨받은 범위(days)에 없어도 날짜 키로 직접 찾는다. */
   async function weekMemoCellHtml(wk, days, prefix, urlFn) {
     const ds = ymd(wk.start);
-    const day = days[ds] || emptyDay(ds);
+    // v1.5.4 — 한 달·1년 PDF 는 그 달/해의 날만 읽어 오므로, 12월 마지막 주처럼 일요일이
+    //   범위 밖으로 걸친 주는 메모가 통째로 빠졌다. 날짜 키(weekMemo)로 한 번 더 찾아 채운다.
+    const day = days[ds] || await getDay(ds);
     const wm = normalizeWeekMemo((day && day.weekMemo) || { note: '', photos: [] });
-    const photos = (wm.photos && wm.photos.length)
+    const hasPhoto = (wm.photos || []).length > 0;
+    const photos = hasPhoto
       ? await photoLayerHtml({ date: weekMemoKeyOf(ds), photos: wm.photos }, prefix, urlFn)
+      : '';
+    const bodyCls = 'wd-wm-body' + (hasPhoto ? ' wm-has-photo' : '');
+    const pdfBodyCls = 'yw-wm-body' + (hasPhoto ? ' wm-has-photo' : '');
+    // 🔍 는 글 입력칸(z-index 2)보다 위(z-index 3)에 따로 얹는다 — 사진 위에 있어도 눌린다
+    const zooms = (prefix === 'wd' && hasPhoto)
+      ? `<div class="wd-wm-zooms">${wm.photos.map(p =>
+          `<button type="button" class="wd-wm-zoom" data-pid="${esc(p.id)}"` +
+          ` data-date="${weekMemoKeyOf(ds)}" aria-label="메모 사진 크게 보기" title="크게 보기">🔍</button>`
+        ).join('')}</div>`
       : '';
     if (prefix === 'yw') {
       return `<div class="yw-cell yw-fill yw-wm">
           <div class="yw-memo-head">MEMO</div>
-          <div class="yw-ruled yw-memo-body yw-wm-body">
+          <div class="yw-ruled yw-memo-body ${pdfBodyCls}">
             <div class="yw-wm-note">${esc(wm.note || '')}</div>
             ${photos}
           </div>
@@ -1349,10 +1366,11 @@
     return `<div class="wd-cell wd-fill wd-wm" data-week="${ds}">
         <div class="wd-memo-head"><span class="wd-wm-title">MEMO</span>
           <button type="button" class="wd-wm-add" aria-label="이번 주 메모에 사진 추가">＋ 사진</button></div>
-        <div class="wd-memo-body wd-wm-body">
+        <div class="wd-memo-body ${bodyCls}">
           <textarea class="wd-wm-input" rows="1" maxlength="4000" spellcheck="false"
             placeholder="이번 주 메모…" aria-label="이번 주 메모">${esc(wm.note || '')}</textarea>
           ${photos}
+          ${zooms}
         </div>
       </div>`;
   }
@@ -1922,6 +1940,22 @@
     el.style.top = topPct.toFixed(2) + '%';
     el.style.width = wPct.toFixed(2) + '%';
     el.style.height = hPct.toFixed(2) + '%';
+    paintWeekMemoZoom(el, leftPct, topPct, wPct);
+  }
+  /** 주간 MEMO 칸 사진 우상단의 작은 🔍 — 글 입력칸 위(z-index 3) 레이어에 같은 자리로 놓는다.
+      사진 자리·크기가 바뀔 때마다(paintFreePhoto) 같이 따라간다 (v1.5.4). */
+  function paintWeekMemoZoom(el, leftPct, topPct, wPct) {
+    const body = el && el.closest ? el.closest('.wd-wm-body') : null;
+    if (!body) return;
+    const layer = body.querySelector('.wd-wm-zooms');
+    if (!layer) return;
+    const pid = String(el.dataset.pid || '');
+    if (!pid) return;
+    const b = Array.from(layer.querySelectorAll('.wd-wm-zoom')).find(x => x.dataset.pid === pid);
+    if (!b) return;
+    b.style.left = (leftPct + wPct).toFixed(2) + '%';
+    b.style.top = topPct.toFixed(2) + '%';
+    b.style.display = 'block';
   }
   /** 한 칸(레이어)의 사진을 지금 크기에 다시 앉힌다 — 저장된 자리 + 기본(자동) 배치 */
   function repaintPhotoLayer(layer) {
@@ -4971,6 +5005,11 @@
         (s.time ? s.time + ' ' : '') + title, { schedId: s.id || '' });
     });
     add('memo', '메모', day.memo);
+    // v1.5.4 — 주간 종이 왼쪽 위 MEMO 칸의 글도 찾는다 (사진 자리 좌표는 글자가 아니라 검색 대상이 아니다)
+    if (day.weekMemo && typeof day.weekMemo === 'object') {
+      const wmNote = normalizeWeekMemo(day.weekMemo).note;
+      if (wmNote) add('weekmemo', '주간 메모', wmNote);
+    }
     MEAL_KEYS.forEach(k => {
       if (day.meals && day.meals[k]) add('meal', SEARCH_MEAL_LABEL[k] || '식단', day.meals[k]);
     });
@@ -5011,10 +5050,41 @@
     const d = parseYmd(dateStr);
     return `${dateStr} (${WEEKDAYS[d.getDay()]})`;
   }
+  /** 그 일요일 키가 속한 ‘주’의 해 — 주간 장의 연도 색인(목요일 기준)과 같은 잣대.
+      연말·연초 경계 주는 일요일의 해와 주의 해가 다를 수 있어 검색·조회에서 둘 다 본다 (v1.5.4). */
+  function weekYearOfDate(dateStr) {
+    const d = parseYmd(String(dateStr || ''));
+    if (!d || isNaN(d.getTime())) return 0;
+    return addDays(d, 4).getFullYear();
+  }
+  /** 그 날짜 기록이 그 해 검색에 들어가는가 — 날짜의 해, 또는 그 기록이 가진 주간 메모의 주(週) 해 */
+  function dayInSearchYear(day, year) {
+    const y = String((day && day.date) || '').slice(0, 4);
+    if (y === String(year)) return true;
+    const wm = day && day.weekMemo;
+    if (!wm || typeof wm !== 'object') return false;
+    const has = (String(wm.note || '').trim().length > 0) || ((wm.photos || []).length > 0);
+    return has && String(weekYearOfDate(day.date)) === String(year);
+  }
   function searchMonthLabel(month) {
     const ym = memoYearMonth(month);
     const nowYear = new Date().getFullYear();
     return (ym.year === nowYear ? '' : ym.year + '년 ') + ym.month + '월 메모';
+  }
+
+  /** 지금 검색 화면의 상태 — 점검용 (v1.5.4: NurungjiTest.search 가 늘 이 함수를 쓴다) */
+  function searchSnapshot() {
+    return {
+      q: searchState.q, scope: searchState.scope, year: searchState.year,
+      groups: $$('#searchResults .sr-group').length,
+      rows: $$('#searchResults .sr-row').length,
+      meta: $('#searchMeta') ? $('#searchMeta').textContent : '',
+      yearOptions: $$('#searchYear option').map(o => o.value),
+      yearValue: $('#searchYear') ? $('#searchYear').value : '',
+      marks: $$('#searchResults .sr-text mark').length,
+      first: $$('#searchResults .sr-row').slice(0, 4).map(r => r.textContent.replace(/\s+/g, ' ').trim()),
+      kinds: $$('#searchResults .sr-row').map(r => r.dataset.kind)
+    };
   }
 
   async function runSearch(explicit) {
@@ -5041,13 +5111,15 @@
     if (seq !== searchState.seq) return;
     if (!terms.length) {
       host.innerHTML = '';
-      meta.textContent = `${searchState.year || viewYear()}년 기록 ${days.filter(d => String(d.date).slice(0, 4) === String(searchState.year || viewYear())).length}일에서 찾습니다 · ` + SEARCH_META_DEFAULT;
+      meta.textContent = `${searchState.year || viewYear()}년 기록 ${days.filter(d => dayInSearchYear(d, searchState.year || viewYear())).length}일에서 찾습니다 · ` + SEARCH_META_DEFAULT;
       return;
     }
     meta.textContent = '찾는 중…';
     const year = String(searchState.year || viewYear());
     const inYear = s => String(s || '').slice(0, 4) === year;
-    const allDays = days.filter(d => inYear(d.date));
+    // v1.5.4 — 12월 마지막 주(일요일이 12월, 주의 목요일이 다음 해)처럼 연도가 걸친 주는
+    //   양쪽 해 어느 쪽에서 찾아도 그 주의 주간 메모가 나오게 한다.
+    const allDays = days.filter(d => dayInSearchYear(d, year));
     const allMemos = memos.filter(m => inYear(m.month));
     days = searchState.scope === 'memo' ? [] : allDays;
     memos = searchState.scope === 'day' ? [] : allMemos;
@@ -5146,6 +5218,17 @@
       return;
     }
     if (!ds.date) return;
+    // v1.5.4 — 주간 메모에서 찾은 글은 그 주 종이(주간 다이어리)로 넘어가 MEMO 칸을 짚어 준다
+    if (ds.kind === 'weekmemo') {
+      state.weekStart = weekStartOfDate(parseYmd(ds.date));
+      state.weekMode = 'diary';
+      state.diaryPage = 'week';
+      paintWeekMode();
+      await setView('week', { silent: true });
+      await new Promise(r => setTimeout(r, 350));
+      flashEl($('#wdPage .wd-wm-input'));
+      return;
+    }
     await openDay(ds.date);
     let el = null;
     if (ds.sched && ds.kind !== 'memo') {
@@ -5645,7 +5728,8 @@
     const days = month
       ? await getDaysRange(ymd(addDays(new Date(year, month - 1, 1), -7)),
                            ymd(addDays(new Date(year, month, 0), 7)))
-      : await getDaysRange(ymd(addDays(new Date(year, 0, 1), -7)), `${year}-12-31`);
+      // v1.5.4 — 52번째 주가 다음 해 1월로 걸치면 그 1월 날들의 기록·사진도 찍히게 뒤로 7일 더 읽는다.
+      : await getDaysRange(ymd(addDays(new Date(year, 0, 1), -7)), ymd(addDays(new Date(year, 11, 31), 7)));
     const legacyRecs = {};
     (await getAllMonths()).forEach(m => { legacyRecs[m.month] = m; });
     // 전날 대비를 한 줄에 넣기 위해 날짜별 직전 계좌 합계를 미리 계산해 둔다
@@ -6842,6 +6926,16 @@
         if (state.photoMode) return;
         const t = ev.target;
         if (!t || !t.closest) return;
+        // v1.5.4 — 주간 MEMO 칸 사진은 🔍 로만 크게 본다. 사진이 글자를 가로채지 않게
+        //   사진 자체는 pointer-events:none 이고, 이 작은 단추만 눌린다.
+        const wmZoom = t.closest('#wdPage .wd-wm-zoom');
+        if (wmZoom) {
+          ev.preventDefault(); ev.stopPropagation();
+          const list = weekMemoPhotos(wmZoom.dataset.date);
+          const idx = Math.max(0, list.findIndex(x => x.id === wmZoom.dataset.pid));
+          if (list.length) openLightbox(list, idx, 'week', { date: weekMemoDateOf(wmZoom.dataset.date) });
+          return;
+        }
         const memoPh = t.closest('#wmsStage .wms-item.wms-photo');
         if (memoPh) {
           ev.preventDefault(); ev.stopPropagation();
@@ -7515,6 +7609,23 @@
       return { note: wm.note || '', photos: (wm.photos || []).map(p => ({ id: p.id, w: p.w, h: p.h, layout: p.layout || null })) };
     },
     weekMemoAdd: async (dateKey, files) => await addWeekMemoPhotos(dateKey, files),
+    // 미리보기·점검용 (v1.5.4) — 그 주 일요일 기록이 조회 범위(days)에 없어도 메모를 찾아 그리는지
+    weekMemoCellProbe: async sundayDate => {
+      const ds = String(sundayDate || '');
+      const d0 = parseYmd(ds);
+      if (!d0 || isNaN(d0.getTime())) return null;
+      const wk = { no: 1, year: addDays(d0, 4).getFullYear(), start: d0, end: addDays(d0, 6) };
+      const html = await weekMemoCellHtml(wk, {}, 'wd', id => photoUrl(id, true));
+      const host = document.createElement('div');
+      host.innerHTML = html;
+      const ta = host.querySelector('.wd-wm-input');
+      return {
+        date: ds, note: ta ? ta.value : '',
+        photos: host.querySelectorAll('.wd-ph').length,
+        zooms: host.querySelectorAll('.wd-wm-zoom').length,
+        hasPhotoClass: !!host.querySelector('.wd-wm-body.wm-has-photo')
+      };
+    },
     dayPhotoLists: async date => {
       const d = await getDay(date);
       const wm = normalizeWeekMemo((d && d.weekMemo) || { note: '', photos: [] });
@@ -7640,18 +7751,9 @@
     // 미리보기·점검용: 내용 검색 (v1.3.1)
     openSearch,
     closeSearch,
-    search: async q => { await runSearch(typeof q === 'string' ? q : searchState.q); return searchDebug(); },
+    search: async q => { await runSearch(typeof q === 'string' ? q : searchState.q); return searchSnapshot(); },
     jumpFromSearch,
-    searchDebug: () => ({
-      q: searchState.q, scope: searchState.scope, year: searchState.year,
-      groups: $$('#searchResults .sr-group').length,
-      rows: $$('#searchResults .sr-row').length,
-      meta: $('#searchMeta') ? $('#searchMeta').textContent : '',
-      yearOptions: $$('#searchYear option').map(o => o.value),
-      yearValue: $('#searchYear') ? $('#searchYear').value : '',
-      marks: $$('#searchResults .sr-text mark').length,
-      first: $$('#searchResults .sr-row').slice(0, 4).map(r => r.textContent.replace(/\s+/g, ' ').trim())
-    }),
+    searchDebug: () => searchSnapshot(),
     goWeek: async mode => {
       state.weekMode = mode === 'list' ? 'list' : 'diary';
       paintWeekMode();

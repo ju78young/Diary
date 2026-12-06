@@ -1,6 +1,6 @@
 'use strict';
 /* ============================================================
-   누룽지 위클리 다이어리 · 아이패드 웹(PWA) 껍데기 캐시 (v1.5.3)
+   누룽지 위클리 다이어리 · 아이패드 웹(PWA) 껍데기 캐시 (v1.5.4)
 
    홈 화면에 추가한 뒤나 인터넷이 잠깐 끊겼을 때도 다이어리가 열리도록
    화면 파일만 미리 받아 둔다. 기록(IndexedDB)·구글 동기화는 건드리지 않는다.
@@ -8,8 +8,11 @@
    · 화면(index.html)은 늘 새것을 먼저 받아 보고, 안 되면 받아 둔 것을 연다
    · css·js·글꼴·아이콘은 받아 둔 것을 먼저 주고 뒤에서 새것으로 바꾼다
    · 버전(CACHE)이 바뀌면 예전 캐시는 지운다
+   v1.5.4 — 새 버전이 준비되면 기다리지 않고 바로 활성화한다 (skipWaiting + clients.claim).
+     페이지가 'SKIP_WAITING' 메시지를 보내도 그 자리에서 활성화한다 — 앱이 띄우는
+     '새 버전이 준비되었습니다 · 새로고침' 배너의 단추가 이 메시지를 보낸다.
    ============================================================ */
-const CACHE = 'nurungji-diary-1.5.3';
+const CACHE = 'nurungji-diary-1.5.4';
 const SHELL = [
   './',
   './index.html',
@@ -30,6 +33,11 @@ self.addEventListener('install', e => {
     await Promise.all(SHELL.map(u => c.add(new Request(u, { cache: 'reload' })).catch(() => {})));
     self.skipWaiting();
   })());
+});
+
+// 새 버전을 기다리지 않고 활성화 — 페이지가 '새로고침'을 누르면 바로 넘겨받는다 (v1.5.4)
+self.addEventListener('message', e => {
+  if (e && e.data === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', e => {
