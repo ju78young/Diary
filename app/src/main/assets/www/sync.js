@@ -1047,20 +1047,25 @@
   /** 승인하고 돌아온 주소(#access_token=…) 를 처리한다 — 처리했으면 true */
   async function handleWebReturn() {
     const hash = location.hash || '';
-    if (hash.length < 2) return false;
-    let p;
-    try { p = new URLSearchParams(hash.slice(1)); } catch (e) { return false; }
+    const search = location.search || '';
+    const readParams = s => { try { return new URLSearchParams(s); } catch (e) { return null; } };
+    const hp = hash.length > 1 ? readParams(hash.slice(1)) : null;
+    const sp = /[?&](error|code|access_token)=/.test(search) ? readParams(search) : null;
+    const p = (hp && (hp.get('access_token') || hp.get('error'))) ? hp : sp;
+    if (!p) return false;
     const err = p.get('error');
     if (!p.get('access_token') && !err) return false;
-    // 주소창에서 토큰을 지운다 (기록·북마크에 남지 않게)
-    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* 무시 */ }
+    // 주소창에서 토큰·오류값을 지운다 (기록·북마크에 남지 않게)
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* 무시 */ }
     const pending = readJSON(localStorage.getItem(WEB_PENDING)) || {};
     try { localStorage.removeItem(WEB_PENDING); } catch (e) { /* 무시 */ }
     if (err) {
-      const msg = err === 'access_denied' ? '구글 승인을 취소하셨습니다' : ('구글 승인 실패 — ' + err);
+      const msg = err === 'access_denied' ? '구글 승인을 취소하셨습니다'
+        : err === 'unsupported_response_type' ? "구글 승인 형식이 맞지 않습니다 — 클라이언트 유형이 '웹 애플리케이션'인지 확인해 주세요"
+          : ('구글 승인 실패 — ' + err);
       settings.lastError = '';
       save(); paint();
-      toast(msg, 4500);
+      toast(msg, 5200);
       setStatus(msg, 'warn');
       return true;
     }
