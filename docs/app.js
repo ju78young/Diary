@@ -6862,14 +6862,14 @@
   }
 
   /* ----- 확인 ----- */
-  function bridgeUpdateCall(fn) {
+  function bridgeUpdateCall(fn, timeout) {
     return new Promise((resolve, reject) => {
       const id = 'up' + (++updateSeq);
       updatePending.set(id, { resolve, reject });
       try { fn(id); } catch (e) { updatePending.delete(id); reject(e); }
       setTimeout(() => {
         if (updatePending.has(id)) { updatePending.delete(id); reject(new Error('응답 시간 초과')); }
-      }, 180000);
+      }, timeout || 180000);
     });
   }
   async function checkForUpdate(opts) {
@@ -6970,7 +6970,7 @@
     updateStatus(`새 버전 v${info.latest} 내려받는 중… (설치 화면이 곧 열립니다)`);
     try {
       const res = await bridgeUpdateCall(id =>
-        Bridge.updateDownload(id, info.asset.url, info.asset.name, Number(info.asset.size) || 0, info.asset.sha256 || ''));
+        Bridge.updateDownload(id, info.asset.url, info.asset.name, Number(info.asset.size) || 0, info.asset.sha256 || ''), 600000);
       if (!res || !res.ok) throw new Error((res && res.error) || '내려받지 못했습니다');
       updateState.done = true;
       setBanner(`설치 화면에서 [업데이트]를 눌러 주세요`, '');
@@ -7001,10 +7001,20 @@
       return;
     }
     clearTimeout(updatePollTimer);
+    let misses = 0;
     const poll = async () => {
       let st = null;
-      try { st = await (await fetch('/api/update/status', { cache: 'no-store' })).json(); } catch (e) { /* 잠깐 끊김 */ }
-      if (!st) { updatePollTimer = setTimeout(poll, 900); return; }
+      try { st = await (await fetch('/api/update/status', { cache: 'no-store' })).json(); misses = 0; } catch (e) { /* 잠깐 끊김 */ }
+      if (!st) {
+        misses++;
+        if (misses >= 8) {   // 서버가 이미 끝나고 다이어리가 다시 열리는 중
+          updateState.done = true;
+          setBanner('다시 열리는 중…', '', { lock: true });
+          updateStatus('다이어리가 다시 열리고 있습니다. 잠시만 기다려 주세요.', 'new');
+          return;
+        }
+        updatePollTimer = setTimeout(poll, 900); return;
+      }
       if (st.stage === 'error') {
         updateState.started = false;
         setBanner('업데이트를 마치지 못했어요', '다시 시도', { error: true });
