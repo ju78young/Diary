@@ -62,6 +62,29 @@ def make_icon(path):
     print("  아이콘:", path)
 
 
+def ensure_pth_parent(py):
+    """내장 파이썬의 *._pth 에 '..'(설치 폴더) 를 넣는다 (v1.5.6).
+
+    python312._pth 가 있으면 스크립트($INSTDIR\\server.py)가 있는 폴더는 sys.path 에
+    자동으로 들어가지 않는다 → `import updater` 가 ModuleNotFoundError 로 죽고,
+    pythonw.exe 에서는 아무 표시 없이 종료됐다. server.py 도 직접 sys.path 에 넣지만
+    설치본 쪽에도 이중 안전장치를 둔다. 이미 있으면 건드리지 않는다.
+    """
+    changed = []
+    for pth in sorted(pathlib.Path(py).glob("*._pth")):
+        text = pth.read_text(encoding="utf-8", errors="replace")
+        lines = [ln.strip() for ln in text.replace("\r\n", "\n").split("\n")]
+        if ".." in lines:
+            continue
+        if text and not text.endswith("\n"):
+            text += "\n"
+        text += "..\n"
+        pth.write_text(text, encoding="utf-8")
+        changed.append(pth.name)
+        print("  sys.path 보강:", pth.name, "← ..")
+    return changed
+
+
 def prepare_payload(client_id, client_secret, www=None):
     if BUILD.exists():
         shutil.rmtree(BUILD)
@@ -84,6 +107,7 @@ def prepare_payload(client_id, client_secret, www=None):
     py = PAYLOAD / "python"
     with zipfile.ZipFile(embed) as z:
         z.extractall(py)
+    ensure_pth_parent(py)
     print("  내장 파이썬:", len(list(py.iterdir())), "개 파일")
     # 3) 아이콘
     make_icon(PAYLOAD / "diary.ico")

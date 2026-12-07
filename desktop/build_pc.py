@@ -32,7 +32,7 @@ _CANDIDATES = [
     HERE.parent / "weekly-diary-app" / "app" / "src" / "main" / "assets" / "www",
 ]
 DEFAULT_WWW = next((c for c in _CANDIDATES if (c / "app.js").exists()), _CANDIDATES[-1])
-VERSION = "1.5.5"
+VERSION = "1.5.6"
 FOLDER = "누룽지 다이어리 PC"
 
 

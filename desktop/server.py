@@ -31,11 +31,18 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import updater
+# ── v1.5.6 ── 이 파일이 있는 폴더를 sys.path 에 먼저 넣는다.
+#   Windows 내장 파이썬(python-embed)은 python312._pth 가 있으면 스크립트가 있는 폴더를
+#   sys.path 에 넣지 않는다. 그래서 아래 `import updater` 가 ModuleNotFoundError 로 죽었고,
+#   pythonw.exe(검은 창 없는 실행)라 화면·로그도 없이 아무 반응 없이 사라졌다 (v1.5.5 PC 설치형).
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
-# pythonw.exe(검은 창 없는 실행)에서는 stdout/stderr 가 없다 → 로그 파일로 돌린다
+# pythonw.exe 에서는 stdout/stderr 가 없다 → 로그 파일로 돌린다.
+# 위 import 들보다 먼저 해 두어야 이후 어떤 import·초기화 오류도 실행로그.txt 에 남는다.
 if sys.stdout is None or sys.stderr is None:
-    _logdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "데이터")
+    _logdir = os.path.join(HERE, "데이터")
     try:
         os.makedirs(_logdir, exist_ok=True)
         _log = open(os.path.join(_logdir, "실행로그.txt"), "a", encoding="utf-8", buffering=1)
@@ -45,14 +52,22 @@ if sys.stdout is None or sys.stderr is None:
     except Exception:
         pass
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+try:
+    import updater            # 같은 폴더의 업데이트 모듈 (v1.5.5)
+except Exception as _e:       # 업데이트 모듈이 없거나 깨져도 다이어리 자체는 열린다
+    import traceback
+    print("[업데이트 모듈 불러오기 실패] %s" % _e)
+    traceback.print_exc()
+    updater = None
+
 WWW = os.path.join(HERE, "www")
 DATA = os.path.join(HERE, "데이터")
 CONFIG_PATH = os.path.join(HERE, "config.json")
 TOKEN_PATH = os.path.join(DATA, "구글토큰.json")
 BACKUP_PATH = os.path.join(DATA, "누룽지_다이어리_로컬백업.json")
-APP_VERSION = "1.5.5"
-updater.CURRENT_FALLBACK = APP_VERSION
+APP_VERSION = "1.5.6"
+if updater is not None:
+    updater.CURRENT_FALLBACK = APP_VERSION
 
 SCOPE = ("openid https://www.googleapis.com/auth/userinfo.email "
          "https://www.googleapis.com/auth/drive.file")
@@ -300,7 +315,13 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"error": "없는 경로"}, 404)
 
     # --- 업데이트 (v1.5.5)
+    def _update_unavailable(self):
+        return self._json({"ok": False, "current": APP_VERSION, "installed": False,
+                           "error": "업데이트 모듈을 불러오지 못했습니다 — 설치 폴더의 '데이터/실행로그.txt'를 확인해 주세요"})
+
     def _update_check(self):
+        if updater is None:
+            return self._update_unavailable()
         installed = updater.is_installed(HERE)
         try:
             info = updater.fetch_latest()
@@ -318,6 +339,8 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def _update_apply(self):
+        if updater is None:
+            return self._update_unavailable()
         try:
             req = json.loads(self._body().decode("utf-8") or "{}")
         except Exception:

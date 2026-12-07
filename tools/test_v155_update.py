@@ -43,28 +43,44 @@ SHOT = ROOT / "preview_run" / "v155"
 PORT = 8975
 FAKE_GH = 8976
 
+
+def _versions():
+    """지금 빌드 버전(server.py)과 가짜 릴리즈 버전(한 단계 위) — 버전이 올라가도 점검이 그대로 맞는다."""
+    src = (DESKTOP / "server.py").read_text(encoding="utf-8")
+    v = re.search(r'APP_VERSION = "([^"]+)"', src).group(1)
+    a, b, c = (int(x) for x in v.split("."))
+    return v, "%d.%d.%d" % (a, b, c + 1)
+
+
+CUR, NEW = _versions()
+
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(DESKTOP))
 import updater  # noqa: E402
 
-FAKE_RELEASE = {
-    "tag_name": "v1.5.6",
-    "name": "v1.5.6 — 테스트 릴리즈",
-    "body": "새 버전 안내\n둘째 줄",
-    "html_url": "https://github.com/ju78young/Diary/releases/tag/v1.5.6",
-    "published_at": "2026-12-07T00:00:00Z",
-    "assets": [
-        {"name": "Nurungji-Diary-PC-Setup-v1.5.6.exe",
-         "browser_download_url": "https://github.com/ju78young/Diary/releases/download/v1.5.6/Nurungji-Diary-PC-Setup-v1.5.6.exe",
-         "size": 9778677, "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"},
-        {"name": "Nurungji-Diary-PC-v1.5.6.zip",
-         "browser_download_url": "https://github.com/ju78young/Diary/releases/download/v1.5.6/Nurungji-Diary-PC-v1.5.6.zip",
-         "size": 644248, "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
-        {"name": "Nurungji-Weekly-Diary-v1.5.6-debug.apk",
-         "browser_download_url": "https://github.com/ju78young/Diary/releases/download/v1.5.6/Nurungji-Weekly-Diary-v1.5.6-debug.apk",
-         "size": 22464562, "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"},
-    ],
-}
+def _fake_release(ver):
+    base = "https://github.com/ju78young/Diary/releases/download/v%s/" % ver
+    return {
+        "tag_name": "v" + ver,
+        "name": "v" + ver + " — 테스트 릴리즈",
+        "body": "새 버전 안내\n둘째 줄",
+        "html_url": "https://github.com/ju78young/Diary/releases/tag/v" + ver,
+        "published_at": "2026-12-07T00:00:00Z",
+        "assets": [
+            {"name": "Nurungji-Diary-PC-Setup-v%s.exe" % ver,
+             "browser_download_url": base + "Nurungji-Diary-PC-Setup-v%s.exe" % ver,
+             "size": 9778677, "digest": "sha256:" + "1" * 64},
+            {"name": "Nurungji-Diary-PC-v%s.zip" % ver,
+             "browser_download_url": base + "Nurungji-Diary-PC-v%s.zip" % ver,
+             "size": 644248, "digest": "sha256:" + "2" * 64},
+            {"name": "Nurungji-Weekly-Diary-v%s-debug.apk" % ver,
+             "browser_download_url": base + "Nurungji-Weekly-Diary-v%s-debug.apk" % ver,
+             "size": 22464562, "digest": "sha256:" + "3" * 64},
+        ],
+    }
+
+
+FAKE_RELEASE = _fake_release(NEW)
 
 
 class Checker:
@@ -107,29 +123,29 @@ def test_updater(c):
     c.ok(not updater.is_newer("", "1.5.5"), "빈 버전은 새 버전 아님")
 
     info = updater.normalize(FAKE_RELEASE)
-    c.ok(info["version"] == "1.5.6" and info["tag"] == "v1.5.6", "릴리즈 정규화 — 버전", info["version"])
+    c.ok(info["version"] == NEW and info["tag"] == "v" + NEW, "릴리즈 정규화 — 버전", info["version"])
     a = updater.pick_asset(info["assets"], installed=True)
-    c.ok(a and a["name"].endswith("Setup-v1.5.6.exe"), "설치형은 Setup.exe 를 고른다", (a or {}).get("name", "없음"))
+    c.ok(a and a["name"].endswith("Setup-v%s.exe" % NEW), "설치형은 Setup.exe 를 고른다", (a or {}).get("name", "없음"))
     c.ok((a or {}).get("sha256") == "1" * 64, "digest → SHA-256", (a or {}).get("sha256", "")[:12])
     b = updater.pick_asset(info["assets"], installed=False)
-    c.ok(b and b["name"] == "Nurungji-Diary-PC-v1.5.6.zip", "포터블은 zip 을 고른다", (b or {}).get("name", "없음"))
+    c.ok(b and b["name"] == "Nurungji-Diary-PC-v%s.zip" % NEW, "포터블은 zip 을 고른다", (b or {}).get("name", "없음"))
     c.ok(updater.pick_apk(info["assets"])["size"] == 22464562, "안드로이드는 APK 를 고른다")
 
-    c.ok(updater.url_allowed("https://github.com/ju78young/Diary/releases/download/v1.5.6/Nurungji-Diary-PC-Setup-v1.5.6.exe", "installer"),
+    c.ok(updater.url_allowed("https://github.com/ju78young/Diary/releases/download/v%s/Nurungji-Diary-PC-Setup-v%s.exe" % (NEW, NEW), "installer"),
          "이 저장소 릴리즈 주소는 허용")
     c.ok(not updater.url_allowed("https://evil.example/x.exe", "installer"), "다른 주소는 거절")
-    c.ok(not updater.url_allowed("https://github.com/ju78young/Diary/releases/download/v1.5.6/other.exe", "installer"),
+    c.ok(not updater.url_allowed("https://github.com/ju78young/Diary/releases/download/v%s/other.exe" % NEW, "installer"),
          "이름이 맞지 않으면 거절")
 
     with tempfile.TemporaryDirectory() as d:
-        exe = pathlib.Path(d) / "Nurungji-Diary-PC-Setup-v1.5.6.exe"
+        exe = pathlib.Path(d) / ("Nurungji-Diary-PC-Setup-v%s.exe" % NEW)
         exe.write_bytes(b"MZ" + b"0" * 100)
         sha = updater.sha256_file(str(exe))
         c.ok(updater.verify_file(str(exe), 102, sha, "installer")[0], "크기·SHA-256 이 맞으면 통과")
         c.ok(not updater.verify_file(str(exe), 103, sha, "installer")[0], "크기가 다르면 거절")
         c.ok(not updater.verify_file(str(exe), 102, "0" * 64, "installer")[0], "SHA-256 이 다르면 거절")
         c.ok(not updater.verify_file(str(exe), 0, "", "installer")[0], "확인 기록이 없으면 거절")
-        zipf = pathlib.Path(d) / "Nurungji-Diary-PC-v1.5.6.zip"
+        zipf = pathlib.Path(d) / ("Nurungji-Diary-PC-v%s.zip" % NEW)
         zipf.write_bytes(b"PK" + b"0" * 100)
         c.ok(not updater.verify_file(str(zipf), 102, updater.sha256_file(str(zipf)), "installer")[0],
              "설치형 자리에 zip 이 오면 거절")
@@ -186,7 +202,7 @@ def test_apply_helper(c):
         (extracted / "데이터").mkdir()
         (extracted / "데이터" / "빈.txt").write_text("new-data", encoding="utf-8")
 
-        zipf = work / "Nurungji-Diary-PC-v1.5.6.zip"
+        zipf = work / ("Nurungji-Diary-PC-v%s.zip" % NEW)
         zipf.write_bytes(b"PK")
         ok, why = updater.prepare_apply("portable", str(zipf), str(base), 999999, "")
         c.ok(ok, "설치 도우미를 띄운다", why)
@@ -263,10 +279,10 @@ def test_server(c):
         c.ok(bool(data), "서버가 /api/update/check 에 답한다")
         if data:
             c.ok(data.get("ok"), "ok=true", json.dumps(data, ensure_ascii=False)[:160])
-            c.ok(data.get("current") == "1.5.5", "현재 버전 1.5.5", str(data.get("current")))
-            c.ok(data.get("latest") == "1.5.6" and data.get("newer") is True, "새 버전 1.5.6 · newer=true")
+            c.ok(data.get("current") == CUR, "현재 버전 %s" % CUR, str(data.get("current")))
+            c.ok(data.get("latest") == NEW and data.get("newer") is True, "새 버전 %s · newer=true" % NEW)
             c.ok(data.get("mode") == "portable", "파이썬 내장이 없으면 포터블로 본다", str(data.get("mode")))
-            c.ok((data.get("asset") or {}).get("name") == "Nurungji-Diary-PC-v1.5.6.zip", "zip 자산을 준다")
+            c.ok((data.get("asset") or {}).get("name") == "Nurungji-Diary-PC-v%s.zip" % NEW, "zip 자산을 준다")
         # 주소 검증 — 다른 곳의 exe 는 400
         req = urllib.request.Request("http://127.0.0.1:%d/api/update/apply" % port,
                                      data=json.dumps({"url": "https://evil.example/a.exe", "size": 1}).encode(),
@@ -305,28 +321,28 @@ def serve_www():
 
 
 FAKE_INFO = {
-    "ok": True, "current": "1.5.5", "latest": "1.5.6", "tag": "v1.5.6",
-    "name": "v1.5.6 — 자동 업데이트 점검", "notes": "새 버전 안내", "newer": True,
-    "mode": "portable", "page": "https://github.com/ju78young/Diary/releases/tag/v1.5.6",
-    "asset": {"name": "Nurungji-Diary-PC-v1.5.6.zip",
-              "url": "https://github.com/ju78young/Diary/releases/download/v1.5.6/Nurungji-Diary-PC-v1.5.6.zip",
+    "ok": True, "current": CUR, "latest": NEW, "tag": "v" + NEW,
+    "name": "v%s — 자동 업데이트 점검" % NEW, "notes": "새 버전 안내", "newer": True,
+    "mode": "portable", "page": "https://github.com/ju78young/Diary/releases/tag/v" + NEW,
+    "asset": {"name": "Nurungji-Diary-PC-v%s.zip" % NEW,
+              "url": "https://github.com/ju78young/Diary/releases/download/v%s/Nurungji-Diary-PC-v%s.zip" % (NEW, NEW),
               "size": 644248, "sha256": "2" * 64},
 }
 
-FAKE_BRIDGE = r"""
+FAKE_BRIDGE = """
 window.__fakeUpdate = { checkCalls: 0, downloadCalls: 0, progress: 0 };
 window.NurungjiBridge = {
-  appVersion: () => '1.5.5',
+  appVersion: () => '%s',
   platform: () => 'android',
   googleState: () => '{}',
   toast: () => {},
   updateCheck(id) {
     window.__fakeUpdate.checkCalls++;
     setTimeout(() => window.NurungjiUpdate.onCheck(id, JSON.stringify({
-      ok: true, current: '1.5.5', latest: '1.5.6', tag: 'v1.5.6',
-      name: 'v1.5.6 — 안드로이드 점검', newer: true,
-      asset: { name: 'Nurungji-Weekly-Diary-v1.5.6-debug.apk',
-               url: 'https://github.com/ju78young/Diary/releases/download/v1.5.6/app.apk',
+      ok: true, current: '%s', latest: '%s', tag: 'v%s',
+      name: 'v%s — 안드로이드 점검', newer: true,
+      asset: { name: 'Nurungji-Weekly-Diary-v%s-debug.apk',
+               url: 'https://github.com/ju78young/Diary/releases/download/v%s/app.apk',
                size: 22464562, sha256: '3'.repeat(64) }
     })), 30);
   },
@@ -339,7 +355,7 @@ window.NurungjiBridge = {
   },
   updateInstall() {}
 };
-"""
+""" % (CUR, CUR, NEW, NEW, NEW, NEW, NEW)
 
 
 def test_ui(c):
@@ -392,10 +408,10 @@ def test_ui(c):
             page.click("#updateCheckBtn")
             page.wait_for_timeout(500)
             state = page.locator("#updateState").inner_text()
-            c.ok("1.5.6" in state, "직접 확인 — 새 버전 안내", state)
+            c.ok(NEW in state, "직접 확인 — 새 버전 안내", state)
             btn = page.evaluate("() => NurungjiTest.updateBannerState()")
             c.ok(btn and btn["connected"], "새 버전이 있으면 배너가 뜬다")
-            c.ok(btn and "1.5.6" in btn["text"], "배너에 새 버전이 보인다", str(btn and btn["text"]))
+            c.ok(btn and NEW in btn["text"], "배너에 새 버전이 보인다", str(btn and btn["text"]))
             c.ok(btn and btn["btn"] == "업데이트" and not btn["btnHidden"], "배너에 [업데이트] 단추")
             page.screenshot(path=str(SHOT / "banner_new_version.png"))
 
@@ -441,7 +457,7 @@ def test_ui(c):
             page.click("#updateCheckBtn")
             page.wait_for_timeout(700)
             state = page.locator("#updateState").inner_text()
-            c.ok("1.5.6" in state, "Android — 새 버전 안내", state)
+            c.ok(NEW in state, "Android — 새 버전 안내", state)
             c.ok(page.evaluate("() => window.__fakeUpdate.checkCalls") == 1, "네이티브 updateCheck 를 불렀다")
             page.evaluate("() => document.querySelector('.app-update .au-btn').click()")
             page.wait_for_timeout(900)

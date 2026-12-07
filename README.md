@@ -7,18 +7,18 @@
 - 앱 이름: **누룽지 다이어리**
 - 패키지: `com.nurungji.weeklydiary`
 - 최소 지원: Android 8.0(API 26) / 대상: Android 14(API 34)
-- 버전: 1.5.5 (versionCode 38)
+- 버전: 1.5.6 (versionCode 39)
 
 ---
 
-## 💻 Windows PC 판 (v1.5.5)
+## 💻 Windows PC 판 (v1.5.6)
 
 폰과 같은 화면을 Windows 노트북에서도 쓰고, 구글 드라이브로 **폰 ↔ PC 기록을 서로 맞춥니다.**
 
 | 배포 파일 | 설명 |
 |---|---|
-| `Nurungji-Diary-PC-Setup-v1.5.5.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
-| `Nurungji-Diary-PC-v1.5.5.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
+| `Nurungji-Diary-PC-Setup-v1.5.6.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
+| `Nurungji-Diary-PC-v1.5.6.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
 
 - PC 판 소스·빌드 도구는 [`desktop/`](desktop/) 에 있습니다(`server.py`, `sync.js`, `pc.css`, `build_pc.py`, `build_setup.py`).
 - 화면은 폰과 같은 `assets/www` 한 벌이고, PC 에서는 `pc.css` 로 넓은 화면 배치만 더합니다.
@@ -346,6 +346,16 @@ python3 desktop/build_setup.py  --client-id … --client-secret GOCSPX-…   # P
 - ☁️ 날씨 가져오기만 Open-Meteo(무료)에 **날짜·좌표**를 보냅니다. 공개 소스의 기본 좌표는 **서울**이고, 개인용 빌드는 빌드할 때 실제 사는 곳으로 바꿔 넣습니다(아래 3. 빌드 참고).
 - 공개 저장소·공개 릴리즈에는 보안 비밀(`GOCSPX-…`)과 사는 곳(동네 이름·좌표)을 넣지 않습니다.
 - 앱 삭제 시 기기 내 기록도 함께 사라지므로, 삭제 전 `JSON 내보내기` 또는 `드라이브 백업` 을 권합니다.
+
+## 5-22. v1.5.6 변경 (2026-12-07)
+
+**Windows PC 설치형이 실행해도 아무 반응 없이 사라지던 문제를 고쳤습니다.** (v1.5.5 PC 설치형)
+
+1. **원인** — 설치본은 `python\pythonw.exe server.py` 로 뜨는데, 내장 파이썬의 `python312._pth` 가 있으면 스크립트가 있는 폴더가 `sys.path` 에 자동으로 들어가지 않습니다. v1.5.5 에서 위쪽에 생긴 `import updater` 가 `ModuleNotFoundError` 로 죽었고, 로그 리다이렉트보다 위라 화면도 로그도 없이 종료됐습니다.
+2. **`server.py`** — 파일 맨 위에서 `HERE` 를 `sys.path` 에 넣고, `pythonw.exe` 로그(`데이터/실행로그.txt`) 연결을 모든 로컬 모듈 import 보다 위로 옮겼습니다. `import updater` 는 감싸 두어 업데이트 모듈이 깨져도 다이어리는 열리고, [업데이트 확인] 은 실행로그를 확인하라고 안내합니다.
+3. **설치본** — `desktop/build_setup.py` 가 `*._pth` 에 `..`(설치 폴더) 를 넣습니다(이미 있으면 그대로). 이중 안전장치입니다.
+4. **점검** — 새 `tools/test_v156_embed_path.py` **31/31**(순서·`python -I` 격리 실행·pythonw 무출력 로그·payload `._pth`), `test_v155_update` **69/69**(지금 버전을 `server.py` 에서 읽어 가짜 릴리즈를 한 단계 위로 만드는 방식으로 바꿈), Gradle **55/55**, 나머지 화면 점검 전부 통과.
+5. versionCode **39** · versionName **1.5.6** · 서비스 워커 캐시 `nurungji-diary-1.5.6`.
 
 ## 5-21. v1.5.5 변경 (2026-12-07)
 
