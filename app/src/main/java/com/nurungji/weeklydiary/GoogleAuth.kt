@@ -128,7 +128,8 @@ class GoogleAuth(private val activity: Activity) {
                     "code_challenge_method" to "S256",
                     "access_type" to "offline",
                     "prompt" to "consent",
-                    "include_granted_scopes" to "true",
+                    // include_granted_scopes 는 넣지 않는다 (v1.5.6b) — 같은 OAuth 클라이언트로
+                    // 이미 승인된 youtube.upload 까지 함께 요청되어 구글이 400 invalid_request 로 막는다.
                     "state" to state
                 ).joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
                 val authUrl = "https://accounts.google.com/o/oauth2/v2/auth?$query"

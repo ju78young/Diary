@@ -618,7 +618,8 @@ class Handler(BaseHTTPRequestHandler):
             "code_challenge_method": "S256",
             "access_type": "offline",
             "prompt": "consent",
-            "include_granted_scopes": "true",
+            # include_granted_scopes 는 넣지 않는다 (v1.5.6b) — 같은 OAuth 클라이언트로 이미 승인된
+            # youtube.upload 까지 함께 요청되어 구글이 400 invalid_request 로 막는다.
             "state": state,
         }
         # 데스크톱 앱이라도 '승인 화면' 주소에는 client_secret 을 넣으면 안 된다

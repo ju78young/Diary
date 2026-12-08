@@ -1037,7 +1037,9 @@
       response_type: 'token',
       scope: webScopes(),
       state,
-      include_granted_scopes: 'true',
+      /* include_granted_scopes 는 넣지 않는다 (v1.5.6b)
+         같은 OAuth 클라이언트로 다른 앱(쇼츠메이커의 youtube.upload 등)까지 승인해 두면
+         '이미 받은 권한까지 함께' 요청하게 되어 구글이 400 invalid_request 로 막는다. */
       prompt: 'select_account'
     });
     return 'https://accounts.google.com/o/oauth2/v2/auth?' + p.toString();

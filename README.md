@@ -347,6 +347,17 @@ python3 desktop/build_setup.py  --client-id … --client-secret GOCSPX-…   # P
 - 공개 저장소·공개 릴리즈에는 보안 비밀(`GOCSPX-…`)과 사는 곳(동네 이름·좌표)을 넣지 않습니다.
 - 앱 삭제 시 기기 내 기록도 함께 사라지므로, 삭제 전 `JSON 내보내기` 또는 `드라이브 백업` 을 권합니다.
 
+## 5-23. v1.5.6b 웹 핫픽스 (2026-12-08)
+
+**아이패드 웹에서 `[연결 (구글 승인)]` 을 누르면 구글이 400 으로 막던 문제를 고쳤습니다.**
+
+1. **증상** — 승인 화면으로 넘어가지도 못하고 `This request contains scopes that cannot be requested together: [drive.file, youtube.upload]` (`invalid_request`).
+2. **원인** — `sync.js` 의 승인 주소에 `include_granted_scopes=true` 가 있었습니다. 같은 OAuth 클라이언트(`334647469588-…`)로 쇼츠메이커가 `youtube.upload` 를 승인해 둔 상태라, 구글이 **이미 받은 권한까지 함께** 요청한다고 보고 `drive.file` 과 `youtube.upload` 를 한 요청에 묶어 거절했습니다.
+3. **수정** — 승인 주소에서 `include_granted_scopes` 를 **넣지 않습니다**. 요청하는 권한(`openid`·`userinfo.email`·`drive.file` 또는 `drive`)은 그대로입니다. 웹(`docs/sync.js`)뿐 아니라 앱 안 웹(`app/src/main/assets/www/sync.js`)·PC(`desktop/sync.js`)·안드로이드 네이티브(`GoogleAuth.kt`)·PC 로컬 서버(`server.py`)의 승인 주소에서도 함께 뺐습니다 — 같은 클라이언트를 쓰므로 같은 400 이 날 수 있었습니다.
+4. **캐시** — `sw.js` 캐시를 `nurungji-diary-1.5.6b` 로 올리고 `index.html` 이 `sync.js?v=1.5.6b` 로 부르게 해, 아이패드 홈 화면 앱도 예전 `sync.js` 를 계속 쓰지 않습니다.
+5. **점검** — `tools/test_web_oauth.py` 모두 통과(승인·재승인·권한 전환·취소·해제). 실제 브라우저에서 승인 주소를 뽑아 **`include_granted_scopes` 없음**·권한 문자열 그대로임을 확인.
+6. 앱 버전(Android/PC **1.5.6**)은 올리지 않았습니다 — 웹 파일만 바뀐 핫픽스입니다.
+
 ## 5-22. v1.5.6 변경 (2026-12-07)
 
 **Windows PC 설치형이 실행해도 아무 반응 없이 사라지던 문제를 고쳤습니다.** (v1.5.5 PC 설치형)
