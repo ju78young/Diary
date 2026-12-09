@@ -40,6 +40,8 @@ import time
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+APPVER = re.search(r'APP_VERSION = "([\d.]+)"',
+                    (ROOT / "desktop" / "server.py").read_text(encoding="utf-8")).group(1)
 DESKTOP = ROOT / "desktop"
 sys.path.insert(0, str(DESKTOP))
 
@@ -102,7 +104,7 @@ def check_server_order(c):
          "log=%d updater=%d" % (i_log, i_updater))
     c.ok("실행로그.txt" in src[i_logcond:i_updater or len(src)][:800],
          "리다이렉트가 '데이터/실행로그.txt' 로 간다")
-    c.ok('APP_VERSION = "1.5.6"' in src, "server.py APP_VERSION 이 1.5.6")
+    c.ok(APPVER in src, "server.py APP_VERSION " + APPVER)
 
     # HERE 정의가 import updater 보다 앞이고, 뒤에서 다시 덮어쓰지 않는다
     c.ok(src.count("HERE = os.path.dirname(os.path.abspath(__file__))") == 1,
@@ -161,8 +163,8 @@ def check_isolated_server(c):
                 time.sleep(0.3)
         c.ok(status == 200, "격리 모드에서 server.py 가 실제로 떠서 HTTP 로 답한다",
              "status=%s log=%s" % (status, line["v"][-300:]))
-        c.ok("NurungjiDiary/1.5.6" in (headers.get("Server") or ""),
-             "서버 헤더가 NurungjiDiary/1.5.6", str(headers.get("Server")))
+        c.ok(("NurungjiDiary/" + APPVER) in (headers.get("Server") or ""),
+             "서버 헤더가 NurungjiDiary/" + APPVER, str(headers.get("Server")))
         try:
             data = json.loads(body)
         except Exception:
@@ -280,7 +282,7 @@ def check_real_payload(c):
     c.ok(".." in lines, "payload 의 ._pth 에 '..' 가 들어간다", str(lines))
     server = payload / "server.py"
     srv = server.read_text(encoding="utf-8") if server.exists() else ""
-    c.ok('APP_VERSION = "1.5.6"' in srv, "payload 의 server.py 가 1.5.6", srv[:80])
+    c.ok(('APP_VERSION = "' + APPVER + '"') in srv, "payload 의 server.py 가 " + APPVER, srv[:80])
     c.ok((payload / "updater.py").exists(), "payload 에 updater.py 가 함께 들어간다")
     c.ok(server.exists() and "sys.path.insert(0, HERE)" in srv,
          "payload 의 server.py 에 sys.path 보강이 들어 있다")
