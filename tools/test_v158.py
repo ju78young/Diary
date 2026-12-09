@@ -156,7 +156,7 @@ SEED = r"""async () => {
   st.put(mk('2026-12-08', { memo: '점검용 하루 메모' }));
   st.put(mk('2026-12-09', { memo: '오늘 메모',
     schedules: [{ id: 's1', time: '09:00', title: '점검', done: false }],
-    photos: [{ id: 'pseed1', w: 320, h: 200, ts: Date.now() }] }));
+    photos: [{ id: 'pseed1', w: 320, h: 200, ts: Date.now(), layout: { x: 8, y: 10, w: 42, h: 18, u: 'w' } }] }));
   await new Promise(r => { tx.oncomplete = r; });
   return true;
 }"""
@@ -292,6 +292,9 @@ def main():
                 c.ok(saved["draw"]["p"] >= 6 and saved["draw"]["p"] % 3 == 0, "획은 x,y,압력 세트", str(saved["draw"]["p"]))
                 c.ok(saved["draw"]["in01"], "좌표가 0~1 로 정규화된다")
                 c.ok(0.5 < saved["draw"]["ar"] < 1.2, "ar 이 칸 가로:세로", str(saved["draw"]["ar"]))
+            # 보고용 사진 — 종이를 처음 자리로 되돌려 놓고 찍는다
+            pg.evaluate("(() => { const s = document.querySelector('#wdScroll'); if (s) { s.scrollTop = 0; s.scrollLeft = 0; } })()")
+            pg.wait_for_timeout(300)
             pg.screenshot(path=str(SHOT / "11_ink_day.png"))
 
             # ---- B3. 펜슬만 — 손가락은 긋지 않고, 터치 스크롤이 살아 있다
@@ -363,6 +366,8 @@ def main():
             c.ok(sunday and sunday["memoDraw"] and sunday["memoDraw"]["n"] == 1,
                  "주 일요일 기록 weekMemo.draw 에 담긴다", json.dumps(sunday, ensure_ascii=False))
             c.ok(pg.evaluate("window.NurungjiTest.penInkInk('m:2026-12-06')") > 0, "MEMO 칸에도 잉크가 보인다")
+            pg.evaluate("(() => { const s = document.querySelector('#wdScroll'); if (s) { s.scrollTop = 0; s.scrollLeft = 0; } })()")
+            pg.wait_for_timeout(300)
             pg.screenshot(path=str(SHOT / "13_memo_ink.png"))
 
             # ---- B7. 완료 → 다시 켜기 · 새로고침 유지
