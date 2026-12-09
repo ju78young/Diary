@@ -20,7 +20,7 @@
                           localStorage 에 1시간짜리로 둔다 (클라이언트 보안 비밀 불필요).
    ============================================================ */
 (function () {
-  const VERSION = '1.5.6';
+  const VERSION = '1.5.7';
   const HAS_BRIDGE = !!window.NurungjiBridge;
   /* 웹(아이패드 Safari·브라우저)인지 — 안드로이드 브리지도, PC 로컬 서버도 없는 http(s) 페이지.
      PC 판은 늘 http://127.0.0.1 에서 열리므로 그 둘은 PC 로 본다 (v1.5.0) */
@@ -262,16 +262,40 @@
       shopping: d.shopping || [],
       account: acctRecord(d.account),
       weekMemo: weekMemoRecord(d.weekMemo),
+      draw: drawRecord(d.draw),                 // ✍️ 손글씨 (v1.5.7)
       updatedAt: d.updatedAt || 0
     };
+  }
+  /* ✍️ 손글씨 (v1.5.7) — 벡터 획을 그대로 싣는다.
+     좌표는 칸 대비 0~1, 굵기는 칸 폭 %, 압력 0~1 이라 기기·화면·PDF 칸이 달라도 같은 자리에 찍힌다.
+     좌표를 소수 넷째 자리로 줄여 JSON 을 가볍게 한다(칸 폭 200px 에서 0.02px 차이). */
+  function drawRecord(draw) {
+    if (!draw || typeof draw !== 'object' || !Array.isArray(draw.strokes)) return null;
+    const strokes = [];
+    for (const s of draw.strokes) {
+      if (!s || !Array.isArray(s.p) || s.p.length < 6) continue;
+      const p = [];
+      for (const v of s.p) { const n = Number(v); if (Number.isFinite(n)) p.push(Math.round(n * 10000) / 10000); }
+      if (p.length < 6) continue;
+      strokes.push({
+        m: (s.m === 'hi' || s.m === 'er') ? s.m : 'pen',
+        c: String(s.c || '#1F1B16').slice(0, 9),
+        s: Number(s.s) || 1,
+        p: p
+      });
+    }
+    if (!strokes.length) return null;
+    const ar = Number(draw.ar);
+    return { v: 1, ar: (ar > 0.1 && ar < 10) ? ar : 0.68, strokes: strokes, ts: Number(draw.ts) || 0 };
   }
   /** 주간 종이 MEMO 칸 (v1.4.0) — 그 주 일요일 기록에 담긴 글·사진 */
   function weekMemoRecord(wm) {
     if (!wm || typeof wm !== 'object') return null;
     const photos = (wm.photos || []).map(photoMeta);
     const note = String(wm.note || '');
-    if (!note && !photos.length) return null;
-    return { note: note, photos: photos };
+    const draw = drawRecord(wm.draw);
+    if (!note && !photos.length && !draw) return null;
+    return { note: note, photos: photos, draw: draw };
   }
   function monthRecord(m) {
     return {
@@ -691,9 +715,10 @@
       if (rec.weekMemo && typeof rec.weekMemo === 'object') {
         rec.weekMemo = {
           note: String(rec.weekMemo.note || ''),
-          photos: (rec.weekMemo.photos || []).map(p => ({ id: p.id, w: p.w || 0, h: p.h || 0, ts: p.ts || 0, layout: p.layout || null }))
+          photos: (rec.weekMemo.photos || []).map(p => ({ id: p.id, w: p.w || 0, h: p.h || 0, ts: p.ts || 0, layout: p.layout || null })),
+          draw: drawRecord(rec.weekMemo.draw)          // ✍️ MEMO 칸 손글씨 (v1.5.7)
         };
-        if (!rec.weekMemo.note && !rec.weekMemo.photos.length) delete rec.weekMemo;
+        if (!rec.weekMemo.note && !rec.weekMemo.photos.length && !rec.weekMemo.draw) delete rec.weekMemo;
         else if (rec.weekMemo.photos.every(p => !p.layout)) rec.weekMemo.photos.forEach(p => delete p.layout);
       }
       await storePut('days', rec);

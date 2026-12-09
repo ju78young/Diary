@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
-<link rel="stylesheet" href="styles.css?v=1.5.6">
+<link rel="stylesheet" href="styles.css?v=1.5.7">
 <style id="pageRule"></style>
 </head>
 <body>
@@ -64,6 +64,8 @@
         <button class="mini-btn solid wz-btn" id="wzIn" aria-label="확대">확대 ＋</button>
         <button class="mini-btn wz-btn wz-photo-btn" id="wzPhoto" aria-pressed="false"
           title="사진 크기·위치를 바꿉니다" aria-label="사진 배치">🖼️ 사진 배치</button>
+        <button class="mini-btn wz-btn wz-pen-btn" id="wzPen" aria-pressed="false"
+          title="날짜 칸·MEMO 칸에 애플 펜슬로 쓰고 그립니다" aria-label="손글씨">✍️ 손글씨</button>
       </div>
     </div>
 
@@ -165,6 +167,7 @@
             <span class="card-label">날씨</span>
             <span class="card-head-right">
               <span class="card-hint" id="tempState">기온 메모</span>
+              <button type="button" class="mini-btn" id="weatherPlaceBtn" title="날씨 지역을 바꿉니다">📍 서울</button>
               <button type="button" class="mini-btn" id="weatherFetch" title="이 날짜의 날씨·기온을 인터넷에서 가져옵니다">☁️ 날씨 가져오기</button>
             </span>
           </div>
@@ -247,7 +250,21 @@
           <input type="file" id="photoInput" accept="image/*" multiple hidden>
         </div>
 
-        <!-- 계좌 현황: 평일 장 열리는 날에만 자동 표시 -->
+        <div class="card">
+        <div class="card-head">
+          <span class="card-label">✍️ 손글씨 · 그림</span>
+          <span class="card-head-right">
+            <span class="card-hint" id="dayDrawState">없음</span>
+            <button type="button" class="mini-btn" id="dayDrawBtn">✍️ 그리기</button>
+          </span>
+        </div>
+        <div class="day-draw-wrap" id="dayDrawWrap">
+          <canvas class="day-draw" id="dayDrawCanvas" aria-hidden="true"></canvas>
+          <div class="day-draw-empty" id="dayDrawEmpty">＋ 눌러서 오늘 칸에 손글씨·그림<br><span>주간 종이의 그날 칸과 같은 그림으로 찍힙니다</span></div>
+        </div>
+      </div>
+
+      <!-- 계좌 현황: 평일 장 열리는 날에만 자동 표시 -->
         <div class="card account-card hidden" id="accountCard">
           <div class="card-head">
             <span class="card-label">📊 오늘의 내 계좌 현황</span>
@@ -426,6 +443,15 @@
         </section>
 
         <section class="sect">
+          <div class="sect-title">☁️ 날씨 지역</div>
+          <p class="sect-desc">[날씨 가져오기]는 여기에서 고른 지역의 그날 날씨(최저·최고)를 채웁니다. 기본값은 서울이고, 사는 곳은 코드에 넣지 않습니다 — 기기마다 한 번만 골라 두면 됩니다.</p>
+          <div class="field-note" id="weatherPlaceNote">지금은 ‘서울’ 날씨를 받습니다</div>
+          <div class="btn-row">
+            <button class="btn" id="weatherPlaceBtn2">📍 날씨 지역 바꾸기</button>
+          </div>
+        </section>
+
+        <section class="sect">
           <div class="sect-title">PDF로 저장</div>
           <p class="sect-desc">지금 보고 있는 화면(일간·주간·월별 메모)을 종이 다이어리처럼 PDF로 저장합니다. 안드로이드에서는 시스템 ‘PDF로 저장’ 창이 열립니다.</p>
           <div class="btn-row">
@@ -567,6 +593,89 @@
     </div>
   </div>
 
+  <!-- ============ 날씨 지역 고르기 (v1.5.7) ============ -->
+  <div class="modal-backdrop hidden" id="weatherPlaceModal">
+    <div class="sheet small wp-sheet" role="dialog" aria-modal="true" aria-labelledby="wpTitle">
+      <div class="sheet-head">
+        <h3 id="wpTitle">📍 날씨 지역</h3>
+        <button class="icon-btn small" data-close="weatherPlaceModal">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div class="wp-current"><span class="wp-current-k">지금 지역</span><span id="wpCurrent">서울</span></div>
+        <div class="wp-search">
+          <input type="text" id="wpQuery" class="text-input" maxlength="40" placeholder="지역 이름 (예: 부산, 울산, 제주)" aria-label="지역 이름">
+          <button type="button" class="btn solid" id="wpSearch">찾기</button>
+        </div>
+        <div class="field-note" id="wpNote">지역 이름을 넣고 [찾기]를 누르거나, 아래에서 고르세요.</div>
+        <div class="wp-results" id="wpResults"></div>
+        <div class="wp-presets" id="wpPresets">
+          <span class="wp-presets-k">빠른 선택</span>
+          <div class="wp-chip-row">
+            <button type="button" class="wp-chip" data-preset="서울">서울</button>
+            <button type="button" class="wp-chip" data-preset="부산">부산</button>
+            <button type="button" class="wp-chip" data-preset="울산">울산</button>
+            <button type="button" class="wp-chip" data-preset="대구">대구</button>
+            <button type="button" class="wp-chip" data-preset="인천">인천</button>
+            <button type="button" class="wp-chip" data-preset="대전">대전</button>
+            <button type="button" class="wp-chip" data-preset="광주">광주</button>
+            <button type="button" class="wp-chip" data-preset="세종">세종</button>
+            <button type="button" class="wp-chip" data-preset="수원">수원</button>
+            <button type="button" class="wp-chip" data-preset="춘천">춘천</button>
+            <button type="button" class="wp-chip" data-preset="청주">청주</button>
+            <button type="button" class="wp-chip" data-preset="전주">전주</button>
+            <button type="button" class="wp-chip" data-preset="창원">창원</button>
+            <button type="button" class="wp-chip" data-preset="포항">포항</button>
+            <button type="button" class="wp-chip" data-preset="강릉">강릉</button>
+            <button type="button" class="wp-chip" data-preset="제주">제주</button>
+            <button type="button" class="wp-chip" data-preset="서귀포">서귀포</button>
+          </div>
+        </div>
+        <div class="wp-foot">
+          <button type="button" class="btn" id="wpHere">📡 현재 위치로 잡기</button>
+          <button type="button" class="btn ghost" id="wpClose">닫기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ ✍️ 손글씨 판 (v1.5.7) ============ -->
+  <div class="dp-sheet hidden" id="drawPad" role="dialog" aria-modal="true" aria-label="손글씨 그리기">
+    <div class="dp-top">
+      <span class="dp-title" id="dpTitle">손글씨</span>
+      <button type="button" class="mini-btn" id="dpUndo" title="방금 그은 획을 지웁니다">↩ 되돌리기</button>
+      <button type="button" class="mini-btn danger" id="dpClear">🗑 전체 지우기</button>
+      <button type="button" class="mini-btn" id="dpPenOnly" aria-pressed="false">✏️ 펜슬만</button>
+      <button type="button" class="mini-btn" id="dpClose">닫기</button>
+      <button type="button" class="mini-btn solid" id="dpSave">저장</button>
+    </div>
+    <div class="dp-stage" id="dpStage">
+      <div class="dp-box" id="dpBox">
+        <div class="dp-bg" id="dpBg" aria-hidden="true"></div>
+        <canvas id="dpCanvas" class="dp-canvas"></canvas>
+      </div>
+    </div>
+    <div class="dp-foot">
+      <div class="dp-tools" id="dpTools">
+        <button type="button" class="mini-btn dp-tool on" data-tool="pen">✒️ 펜</button>
+        <button type="button" class="mini-btn dp-tool" data-tool="hi">🖍 형광펜</button>
+        <button type="button" class="mini-btn dp-tool" data-tool="er">🧽 지우개</button>
+      </div>
+      <div class="dp-colors" id="dpColors">
+        <button type="button" class="dp-color on" data-color="#1F1B16" style="--c:#1F1B16" aria-label="검정"></button>
+        <button type="button" class="dp-color" data-color="#C0392B" style="--c:#C0392B" aria-label="빨강"></button>
+        <button type="button" class="dp-color" data-color="#2F6FB0" style="--c:#2F6FB0" aria-label="파랑"></button>
+        <button type="button" class="dp-color" data-color="#E8B21A" style="--c:#E8B21A" aria-label="노랑"></button>
+        <button type="button" class="dp-color" data-color="#3E8E5A" style="--c:#3E8E5A" aria-label="초록"></button>
+      </div>
+      <div class="dp-sizes" id="dpSizes">
+        <button type="button" class="mini-btn dp-size" data-size="0.55">가늘게</button>
+        <button type="button" class="mini-btn dp-size on" data-size="1">보통</button>
+        <button type="button" class="mini-btn dp-size" data-size="1.9">굵게</button>
+      </div>
+      <span class="dp-hint" id="dpHint">애플 펜슬로 그립니다</span>
+    </div>
+  </div>
+
   <!-- ============ 공통 ============ -->
   <div class="toast hidden" id="toast"></div>
   <div class="modal-backdrop hidden" id="confirmModal">
@@ -623,7 +732,7 @@
 <!-- 1년 다이어리 인쇄 전용 영역 — 화면에는 보이지 않고 인쇄에만 쓰인다(#app 밖에 둬야 인쇄에서 숨김에 걸리지 않는다) -->
 <div id="yearPrint" class="year-print hidden" aria-hidden="true"></div>
 
-<script src="app.js?v=1.5.6"></script>
-<script src="sync.js?v=1.5.6b"></script>
+<script src="app.js?v=1.5.7"></script>
+<script src="sync.js?v=1.5.7"></script>
 </body>
 </html>

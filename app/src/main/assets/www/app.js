@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.5.6';
-    } catch (e) { return '1.5.6'; }
+      return v || '1.5.7';
+    } catch (e) { return '1.5.7'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -218,10 +218,73 @@
   /* ---------------- ☁️ 날씨 가져오기 (Open-Meteo · 무료) ----------------
      지금 보고 있는 날짜의 날씨 아이콘과 최저/최고 기온을 채운다.
      채운 뒤에도 날씨 버튼·기온 칸은 그대로 손으로 고칠 수 있다.
-     (v1.3.9) 공개 소스에는 사는 곳을 넣지 않는다 — 기본값은 서울이고,
-     개인용 APK·PC 빌드는 빌드할 때 이 세 값을 실제 사는 곳 이름·좌표로 바꿔 넣는다. */
-  const WEATHER_PLACE = '서울';
-  const WEATHER_LAT = 37.5665, WEATHER_LON = 126.978;
+     (v1.3.9) 공개 소스에는 사는 곳을 넣지 않는다 — 기본값은 서울.
+     (v1.5.7) 이제 사는 곳을 코드에 박지 않고, 설정에서 지역을 골라 저장한다.
+        · 저장 위치: localStorage 설정(weatherPlace) — 기기마다 한 번만 고르면 된다
+        · 지역명 검색(Open-Meteo Geocoding) + 주요 도시 빠른 선택 + 현재 위치
+        · 저장된 이름·좌표로 그 날짜의 날씨를 받고, 안내 문구에도 그 지역 이름이 나온다 */
+  const WEATHER_DEFAULT = { name: '서울', lat: 37.5665, lon: 126.978 };
+  const WEATHER_PLACE = WEATHER_DEFAULT.name, WEATHER_LAT = WEATHER_DEFAULT.lat, WEATHER_LON = WEATHER_DEFAULT.lon;
+  /* 빠른 선택 — 시·도 청사 소재지와 큰 도시. 검색(Open-Meteo)이 한국 지명을 잘 못 찾을 때
+     한 번에 고를 수 있게 둔다. 좌표는 소수 넷째 자리까지(약 10m)면 날씨에 충분하다. */
+  const WEATHER_PRESETS = [
+    { name: '서울', lat: 37.5665, lon: 126.9780 },
+    { name: '부산', lat: 35.1796, lon: 129.0756 },
+    { name: '대구', lat: 35.8714, lon: 128.6014 },
+    { name: '인천', lat: 37.4563, lon: 126.7052 },
+    { name: '광주', lat: 35.1595, lon: 126.8526 },
+    { name: '대전', lat: 36.3504, lon: 127.3845 },
+    { name: '울산', lat: 35.5384, lon: 129.3114 },
+    { name: '세종', lat: 36.4800, lon: 127.2890 },
+    { name: '수원', lat: 37.2636, lon: 127.0286 },
+    { name: '춘천', lat: 37.8813, lon: 127.7300 },
+    { name: '청주', lat: 36.6424, lon: 127.4890 },
+    { name: '전주', lat: 35.8242, lon: 127.1480 },
+    { name: '창원', lat: 35.2280, lon: 128.6811 },
+    { name: '포항', lat: 36.0190, lon: 129.3435 },
+    { name: '강릉', lat: 37.7519, lon: 128.8761 },
+    { name: '제주', lat: 33.4996, lon: 126.5312 },
+    { name: '서귀포', lat: 33.2541, lon: 126.5601 }
+  ];
+  /** 지금 쓰는 날씨 지역 — 설정에 저장된 값이 있으면 그것, 없으면 기본값(서울) */
+  function weatherPlace() {
+    const w = settings && settings.weatherPlace;
+    if (w && typeof w === 'object' && w.name && Number.isFinite(Number(w.lat)) && Number.isFinite(Number(w.lon))) {
+      return { name: String(w.name).slice(0, 30), lat: Number(w.lat), lon: Number(w.lon) };
+    }
+    return { name: WEATHER_PLACE, lat: WEATHER_LAT, lon: WEATHER_LON };
+  }
+  /** 받침에 따라 ‘로/으로’ — 지역 이름 뒤에 붙인다 */
+  function josaRo(word) {
+    const c = String(word == null ? '' : word).trim().slice(-1);
+    const code = c ? c.charCodeAt(0) : 0;
+    if (code < 0xac00 || code > 0xd7a3) return '로';
+    return ((code - 0xac00) % 28 !== 0) ? '으로' : '로';
+  }
+  function setWeatherPlace(place, opts) {
+    const p = place && place.name && Number.isFinite(Number(place.lat)) && Number.isFinite(Number(place.lon))
+      ? { name: String(place.name).slice(0, 30), lat: Number(place.lat), lon: Number(place.lon) }
+      : null;
+    if (!p) return false;
+    settings.weatherPlace = p;
+    saveSettings();
+    paintWeatherPlace();
+    if (!(opts && opts.silent)) toast(`날씨 지역을 ‘${p.name}’${josaRo(p.name)} 바꿨습니다`, 2800);
+    return true;
+  }
+  /** 날씨 카드·설정 칸에 지금 지역 이름을 보여 준다 */
+  function paintWeatherPlace() {
+    const p = weatherPlace();
+    const btn = $('#weatherPlaceBtn');
+    if (btn) {
+      btn.textContent = '📍 ' + p.name;
+      btn.title = `날씨 지역: ${p.name} (${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}) — 눌러서 바꿉니다`;
+    }
+    const cur = $('#wpCurrent');
+    if (cur) cur.textContent = `${p.name} · 위도 ${p.lat.toFixed(3)} · 경도 ${p.lon.toFixed(3)}`;
+    const note = $('#weatherPlaceNote');
+    if (note) note.textContent = `지금은 ‘${p.name}’ 날씨를 받습니다 · 기기마다 한 번만 고르면 됩니다`;
+  }
   const WMO_KEY = {
     0: 'sunny', 1: 'cloud', 2: 'cloud', 3: 'overcast', 45: 'overcast', 48: 'overcast',
     51: 'rain', 53: 'rain', 55: 'rain', 56: 'rain', 57: 'rain',
@@ -231,24 +294,21 @@
     95: 'rain', 96: 'rain', 99: 'rain'
   };
   function weatherKeyOf(code) { return WMO_KEY[Number(code)] || null; }
-  /** 인터넷에서 글자 받기 — 폰은 네이티브 브리지, PC 는 fetch */
+  /** 인터넷에서 글자 받기 — 폰은 네이티브 브리지, PC 는 로컬 서버 대행, 웹은 fetch */
   async function getText(url) {
-    if (hasBridge) {
-      const r = await netRequest('', 'GET', url, {});
-      return { status: r.status, text: r.body || '' };
-    }
-    const r = await fetch(url);
-    return { status: r.status, text: await r.text() };
+    const r = await netRequest('', 'GET', url, {});
+    return { status: r.status, text: r.body || '' };
   }
   async function fillWeatherForDay(day) {
     if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day.date || '')) return false;
-    const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + WEATHER_LAT +
-      '&longitude=' + WEATHER_LON +
+    const place = weatherPlace();
+    const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + place.lat +
+      '&longitude=' + place.lon +
       '&daily=weathercode,temperature_2m_max,temperature_2m_min' +
       '&timezone=Asia%2FSeoul&past_days=7&forecast_days=16';
     const btn = $('#weatherFetch');
     if (btn) btn.disabled = true;
-    busy(true, '☁️ ' + WEATHER_PLACE + ' 날씨를 가져오는 중…');
+    busy(true, '☁️ ' + place.name + ' 날씨를 가져오는 중…');
     try {
       const r = await getText(url);
       if (r.status !== 200) throw new Error('날씨 서버 응답 ' + r.status);
@@ -270,13 +330,145 @@
       await putDay(day);
       await renderDay();
       const label = key && WEATHERS.find(w => w.k === key) ? WEATHERS.find(w => w.k === key).label : '';
-      toast(WEATHER_PLACE + ' 날씨 · ' + (label || '—') + (day.temp ? ' · ' + day.temp : '') + ' (직접 고칠 수 있어요)', 3600);
+      toast(place.name + ' 날씨 · ' + (label || '—') + (day.temp ? ' · ' + day.temp : '') + ' (직접 고칠 수 있어요)', 3600);
       return true;
     } catch (e) {
       toast('날씨를 가져오지 못했습니다: ' + (e.message || e), 4200);
       return false;
     } finally {
       busy(false);
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* ---------------- 📍 날씨 지역 고르기 (v1.5.7) ----------------
+     두 가지 방법을 함께 둔다.
+       ① 이름으로 찾기 — Open-Meteo Geocoding(무료·키 없음). 한국 지명은 잘 못 찾는 일이 있어
+          결과에 시·도 이름을 같이 보여 주고, 못 찾으면 아래 빠른 선택을 안내한다.
+       ② 현재 위치 — 브라우저 위치(아이패드 Safari·PC). 안드로이드 앱·거부·실패 때는
+          검색을 안내한다(설정을 망가뜨리지 않는다).
+     고른 지역은 설정(localStorage)에 저장되고, 화면·안내 문구에 그 이름이 나온다. */
+  const wpState = { results: [], busy: false };
+  function openWeatherPlace() {
+    const m = $('#weatherPlaceModal');
+    if (!m) return;
+    wpState.results = [];
+    const q = $('#wpQuery');
+    if (q) q.value = '';
+    paintWeatherPlace();
+    paintWpResults();
+    const note = $('#wpNote');
+    if (note) note.textContent = '지역 이름을 한글로 넣고 [찾기]를 누르거나, 아래에서 고르세요. 날씨는 Open-Meteo(무료)에서 받습니다.';
+    m.classList.remove('hidden');
+    setTimeout(() => { if (q) q.focus(); }, 60);
+  }
+  function closeWeatherPlace() {
+    const m = $('#weatherPlaceModal');
+    if (m) m.classList.add('hidden');
+  }
+  function paintWpResults() {
+    const host = $('#wpResults');
+    if (!host) return;
+    if (!wpState.results.length) {
+      host.innerHTML = '';
+      const presets = $('#wpPresets');
+      if (presets) presets.classList.remove('hidden');
+      return;
+    }
+    host.innerHTML = wpState.results.map((r, i) =>
+      `<button type="button" class="wp-item" data-wp="${i}">
+        <span class="wp-name">${esc(r.name)}</span>
+        <span class="wp-sub">${esc(r.sub || '')}</span>
+      </button>`).join('');
+    $$('#wpResults .wp-item').forEach(b => b.addEventListener('click', () => {
+      const r = wpState.results[Number(b.dataset.wp)];
+      if (!r) return;
+      setWeatherPlace({ name: r.label, lat: r.lat, lon: r.lon });
+      closeWeatherPlace();
+    }));
+  }
+  /** 지역 이름 검색 — Open-Meteo Geocoding */
+  async function searchWeatherPlace(query) {
+    const q = String(query == null ? ($('#wpQuery') || {}).value : query).trim();
+    const note = $('#wpNote');
+    if (!q) {
+      if (note) note.textContent = '지역 이름을 적어 주세요. 예) 부산, 울산, 제주';
+      return [];
+    }
+    if (wpState.busy) return wpState.results;
+    wpState.busy = true;
+    if (note) note.textContent = `‘${q}’ 를 찾는 중…`;
+    try {
+      const url = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(q) +
+        '&language=ko&count=8&format=json';
+      const r = await netRequest('', 'GET', url, {});
+      if (r.status !== 200) throw new Error('지역 검색 서버 응답 ' + r.status);
+      const obj = readJSON(r.body) || {};
+      const list = Array.isArray(obj.results) ? obj.results : [];
+      wpState.results = list.map(it => {
+        const name = String(it.name || '').trim();
+        const admin1 = String(it.admin1 || '').trim();
+        const country = String(it.country_code || '').toUpperCase();
+        const subs = [admin1, country && country !== 'KR' ? (it.country || country) : ''].filter(Boolean);
+        return {
+          name: name || q,
+          sub: subs.join(' · '),
+          label: (admin1 && admin1 !== name) ? (admin1 + ' ' + name) : name,
+          lat: Number(it.latitude), lon: Number(it.longitude)
+        };
+      }).filter(x => Number.isFinite(x.lat) && Number.isFinite(x.lon));
+      paintWpResults();
+      if (note) {
+        note.textContent = wpState.results.length
+          ? '찾은 곳을 누르면 그 지역으로 저장합니다.'
+          : `‘${q}’ 로는 찾지 못했습니다 — 아래 빠른 선택에서 고르거나, 더 짧게(예: 부산) 넣어 보세요.`;
+      }
+      return wpState.results;
+    } catch (e) {
+      if (note) note.textContent = '지역을 찾지 못했습니다(' + (e.message || e) + ') · 인터넷 연결을 확인하거나 아래에서 골라 주세요.';
+      return [];
+    } finally {
+      wpState.busy = false;
+    }
+  }
+  /** 현재 위치로 잡기 — 위치를 받고, 가능하면 동네 이름까지 찾아 저장한다 */
+  async function useCurrentWeatherPlace() {
+    const note = $('#wpNote');
+    const btn = $('#wpHere');
+    if (!navigator.geolocation) {
+      if (note) note.textContent = '이 기기에서는 현재 위치를 쓸 수 없습니다 — 위에서 이름으로 찾아 주세요.';
+      return null;
+    }
+    if (btn) btn.disabled = true;
+    if (note) note.textContent = '현재 위치를 확인하는 중…';
+    try {
+      const pos = await new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject,
+          { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 });
+      });
+      const lat = Number(pos.coords.latitude), lon = Number(pos.coords.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error('위치 값을 읽지 못했습니다');
+      let name = '현재 위치';
+      try {
+        const r = await netRequest('', 'GET',
+          `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=ko`, {});
+        if (r.status === 200) {
+          const j = readJSON(r.body) || {};
+          const parts = [j.city || j.principalSubdivision || '', j.locality || ''].filter(Boolean);
+          const uniq = parts.filter((v, i, a) => a.indexOf(v) === i);
+          if (uniq.length) name = uniq.join(' ');
+        }
+      } catch (e) { /* 이름을 못 찾아도 좌표로는 날씨를 받을 수 있다 */ }
+      setWeatherPlace({ name, lat, lon });
+      closeWeatherPlace();
+      return { name, lat, lon };
+    } catch (e) {
+      const why = (e && e.code === 1) ? '위치 권한이 꺼져 있습니다'
+        : (e && e.code === 3) ? '위치 확인이 시간을 넘었습니다'
+        : (e && e.message) ? e.message : '위치를 읽지 못했습니다';
+      if (note) note.textContent = `${why} — 위에서 지역 이름으로 찾아 주시면 바로 됩니다.`;
+      return null;
+    } finally {
       if (btn) btn.disabled = false;
     }
   }
@@ -383,6 +575,8 @@
     if (!Array.isArray(d.photos)) d.photos = [];
     // 주간 종이 MEMO 칸 (v1.4.0) — 그 주 일요일 기록에 담는다
     if (d.weekMemo && typeof d.weekMemo === 'object') normalizeWeekMemo(d.weekMemo);
+    // ✍️ 손글씨·그림 (v1.5.7) — 벡터 획. 모양이 깨졌으면 없는 것으로 둔다
+    if (d.draw) d.draw = normalizeDraw(d.draw) || null;
     if (!d.account || typeof d.account !== 'object') d.account = { amount: '', profit: '', pension: '', isa: '', note: '', photos: [], index: null };
     ['amount', 'profit', 'pension', 'isa', 'note'].forEach(k => { if (typeof d.account[k] !== 'string') d.account[k] = ''; });
     if (!Array.isArray(d.account.photos)) d.account.photos = [];
@@ -591,6 +785,7 @@
     calClientId: '', driveClientId: '', clientSecret: '',
     googleNative: false, googleEmail: '', googleExpiresAt: 0, googleScopes: [],
     accountMode: 'auto',              // auto | off | always
+    weatherPlace: null,               // ☁️ 날씨 지역 { name, lat, lon } — 비어 있으면 서울 (v1.5.7)
     lastExportAt: 0, lastBackupAt: 0, lastSyncAt: 0
   }, readJSON(localStorage.getItem(SETTINGS_KEY)) || {});
   function saveSettings() { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
@@ -643,8 +838,36 @@
 
   /* ---------------- 네트워크 ---------------- */
   const memTokens = {};
+  /* v1.5.7 — PC 판은 127.0.0.1 의 작은 서버가 화면을 보내 준다. 네이버 금융처럼
+     다른 사이트에 문을 열어 주지 않는(CORS 헤더 없음) 주소는 브라우저가 직접 부르면
+     'Failed to fetch' 로 끝난다(안드로이드는 네이티브가 대신 불러 문제 없었음).
+     아래 주소들만 PC 서버(/api/net)에 대신 불러 달라고 한다 — 구글 주소는 지금처럼 직접.
+     허용 주소는 desktop/server.py 의 NET_ALLOWED 와 같아야 한다. */
+  const PC_PROXY_HOSTS = [
+    'https://api.finance.naver.com/',
+    'https://polling.finance.naver.com/',
+    'https://m.stock.naver.com/',
+    'https://api.open-meteo.com/',
+    'https://geocoding-api.open-meteo.com/',
+    'https://api.bigdatacloud.net/'
+  ];
+  function pcProxyFor(url) {
+    return IS_PC && PC_PROXY_HOSTS.some(h => String(url || '').indexOf(h) === 0);
+  }
   async function netRequest(clientId, method, url, headers, body) {
     if (hasBridge) return await bridgeCall(id => Bridge.http(id, clientId || '', method, url, JSON.stringify(headers || {}), body || ''));
+    if (pcProxyFor(url)) {
+      const res = await fetch('/api/net', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url, method: method || 'GET', headers: headers || {} })
+      });
+      let j = null;
+      try { j = await res.json(); } catch (e) { j = null; }
+      if (!j) throw new Error('PC 서버가 응답하지 않습니다');
+      if (j.error) throw new Error(j.error);
+      return { status: Number(j.status) || 0, body: j.body || '' };
+    }
     const h = Object.assign({}, headers);
     if (clientId && memTokens[clientId]) h.Authorization = 'Bearer ' + memTokens[clientId];
     const res = await fetch(url, { method, headers: h, body: body || undefined });
@@ -825,6 +1048,7 @@
     weekMode: 'diary',          // 'diary' | 'list' — 주간 탭은 다이어리 보기가 기본
     weekZoom: 1,                // 다이어리 보기 확대 배율 (1 = 화면 폭 맞춤)
     photoMode: false,           // 사진 배치 모드 (v1.1.8) — 날짜 칸 사진을 끌어 옮긴다
+    penMode: false,             // ✍️ 손글씨 모드 (v1.5.7) — 칸을 누르면 그 칸에 쓰고 그린다
     photoPrep: false,           // 네이티브가 고른 사진을 줄이는 중 (v1.1.9)
     photoSel: null,             // 고른 사진 { date, pid }
     weekDays: null,             // 지금 그린 주의 날짜별 기록 (사진 배치 저장용)
@@ -1128,6 +1352,7 @@
     // v1.4.1 — ○월 메모 장에서는 주간 도구(다이어리/목록·확대·사진 배치)를 보이지 않는다
     const onMemoSheet = diary && state.diaryPage === 'memo';
     if (!diary && state.photoMode) setPhotoMode(false);
+    if (!diary && state.penMode) setPenMode(false);
     if (view !== 'memo' && state.memo.photoMode) setMemoPhotoMode(false);   // 월별 메모를 떠나면 종이 보기로 돌아간다 (v1.2.2)
     $('#weekBar').classList.toggle('hidden', view !== 'week' || onMemoSheet);
     $('#weekView').classList.toggle('hidden', view !== 'week' || diary);
@@ -1349,6 +1574,8 @@
       : '';
     const bodyCls = 'wd-wm-body' + (hasPhoto ? ' wm-has-photo' : '');
     const pdfBodyCls = 'yw-wm-body' + (hasPhoto ? ' wm-has-photo' : '');
+    // ✍️ MEMO 칸 손글씨 (v1.5.7) — 화면·PDF 같은 canvas
+    const wmDraw = drawHasInk(wm.draw) ? (drawMap.set('m:' + ds, wm.draw), drawCanvasHtml(prefix, 'm:' + ds)) : '';
     // 🔍 는 글 입력칸(z-index 2)보다 위(z-index 3)에 따로 얹는다 — 사진 위에 있어도 눌린다
     const zooms = (prefix === 'wd' && hasPhoto)
       ? `<div class="wd-wm-zooms">${wm.photos.map(p =>
@@ -1362,6 +1589,7 @@
           <div class="yw-ruled yw-memo-body ${pdfBodyCls}">
             <div class="yw-wm-note">${esc(wm.note || '')}</div>
             ${photos}
+            ${wmDraw}
           </div>
         </div>`;
     }
@@ -1373,6 +1601,7 @@
             placeholder="이번 주 메모…" aria-label="이번 주 메모">${esc(wm.note || '')}</textarea>
           ${photos}
           ${zooms}
+          ${wmDraw}
         </div>
       </div>`;
   }
@@ -1390,6 +1619,8 @@
       // 사진은 날짜 칸 본문(계좌 줄 위)에 백분율 좌표로 놓는다 — PDF와 같은 좌표계
       // 처음엔 썸네일로 곧바로 그리고, 원본(또는 2000px 사본)이 준비되는 대로 갈아 끼운다 (v1.3.12)
       const photos = await photoLayerHtml(day, 'wd', id => photoUrl(id, true));
+      // ✍️ 손글씨 (v1.5.7) — 그 날 칸의 그림을 canvas 로 얹는다 (칸 위·사진 위에 잉크)
+      const drawCv = drawHasInk(day.draw) ? (drawMap.set('d:' + ds, day.draw), drawCanvasHtml('wd', 'd:' + ds)) : '';
       // 말일 칸에는 그 달 ⚡ 전기차 충전 합계를 머리줄에 함께 보여 준다
       const evSum = isMonthEnd(ds) ? await evMonthSum(d.getFullYear(), d.getMonth() + 1) : null;
       cells.push(`<button type="button" class="wd-cell wd-day${ds === tstr ? ' today' : ''}" data-date="${ds}"
@@ -1403,6 +1634,7 @@
             </div>
             ${accountOneLine(day, prevMap[ds], 'wd-acc-line')}
             ${photos}
+            ${drawCv}
           </div>
         </button>`);
     }
@@ -1445,16 +1677,22 @@
     state.weekDays = days;
     $$('#wdPage .wd-day').forEach(b => b.addEventListener('click', () => {
       if (state.photoMode) return;          // 사진 배치 중에는 일간으로 넘어가지 않는다
+      if (state.penMode) {                  // ✍️ 손글씨 모드 — 그 칸에 바로 쓰고 그린다 (v1.5.7)
+        openDrawPad('day', b.dataset.date, b.querySelector('.wd-dbody'));
+        return;
+      }
       openDay(b.dataset.date);
     }));
     applyWeekZoom();                       // 칸 폭을 먼저 확정한 뒤에 사진을 앉힌다
     syncPhotoHeights(host);
+    paintDrawCanvases(host);               // ✍️ 손글씨를 지금 칸 크기에 맞춰 그린다 (v1.5.7)
     watchPhotoLayers(host);
     // 칸에 앉힌 사진을 원본 화질로 올린다 — 준비되는 대로 같은 자리에서 갈아 끼운다 (v1.3.12)
     upgradeWeekPhotoQuality(host).catch(() => { /* 썸네일로 남아도 화면은 된다 */ });
     $$('#wdPage .wd-tab').forEach(b => b.addEventListener('click', () => { goDiaryMonth(b.dataset.m); }));
     bindWeekMemoCell();
     paintPhotoMode();
+    paintPenMode();
     updateHeader();
   }
 
@@ -1473,6 +1711,11 @@
       // 칸의 빈 종이 자리를 눌러도 그 자리에서 바로 쓴다 (사진·버튼은 제외)
       body.addEventListener('click', ev => {
         if (state.photoMode) return;
+        if (state.penMode) {              // ✍️ 손글씨 모드 — MEMO 칸도 바로 그린다 (v1.5.7)
+          ev.preventDefault(); ev.stopPropagation();
+          openDrawPad('wm', key, body);
+          return;
+        }
         const t = ev.target;
         if (!t || t === ta) return;
         if (t.closest && t.closest('.wd-ph, button, textarea')) return;
@@ -1764,6 +2007,10 @@
     }
     if (state.photoMode) {
       hint.textContent = '사진을 눌러 선택한 뒤 끌어 옮기고, 모서리를 끌거나 아래 버튼으로 크기를 바꿉니다 · 이 자리 그대로 PDF에 찍힙니다';
+      return;
+    }
+    if (state.penMode) {
+      hint.textContent = '날짜 칸·MEMO 칸을 누르면 그 칸의 글 위에 손글씨·그림을 그립니다 · 애플 펜슬은 손바닥을 피해 펜으로만 그립니다';
       return;
     }
     hint.textContent = isWideLayout()
@@ -2104,6 +2351,8 @@
     if (typeof wm.note !== 'string') wm.note = '';
     if (!Array.isArray(wm.photos)) wm.photos = [];
     wm.photos = wm.photos.filter(p => p && p.id);
+    // ✍️ MEMO 칸 손글씨 (v1.5.7)
+    if (wm.draw) wm.draw = normalizeDraw(wm.draw) || null;
     return wm;
   }
   function weekMemoOf(day) {
@@ -2476,6 +2725,7 @@
   function setPhotoMode(on) {
     const next = !!on;
     state.photoMode = next;
+    if (next && state.penMode) { state.penMode = false; paintPenMode(); }   // 두 모드는 함께 켜지 않는다
     if (!next) state.photoSel = null;
     paintPhotoMode();            // 클래스·단추·플로팅 바를 한 곳에서 맞춘다
     // 배치를 켜고 끌 때 사진을 지금 칸 크기에 다시 앉힌다
@@ -2484,8 +2734,7 @@
     if (next) toast('사진을 눌러 선택한 뒤 끌어 옮기고, 모서리를 끌거나 아래 버튼으로 크기를 바꾸세요', 3800);
   }
   /** 다시 그린 뒤 모드 표시만 되살린다 */
-  function paintPhotoMode() {
-    const host = $('#weekDiary');
+  function paintPhotoMode() {    const host = $('#weekDiary');
     if (host) host.classList.toggle('photo-mode', !!state.photoMode);
     const btn = $('#wzPhoto');
     if (btn) {
@@ -2495,6 +2744,27 @@
     }
     markPhotoSelection();
     paintPhotoBar();
+    paintWeekHint();
+  }
+
+  /* ---------------- ✍️ 손글씨 모드 (v1.5.7)
+     켜면 주간 종이의 날짜 칸·MEMO 칸을 누를 때 손글씨 판이 열린다.
+     사진 배치와는 함께 켜지지 않는다(한 번에 하나만). */
+  function setPenMode(on) {
+    state.penMode = !!on;
+    if (state.penMode && state.photoMode) setPhotoMode(false);
+    paintPenMode();
+    if (state.penMode) toast('날짜 칸이나 MEMO 칸을 누르면 그 칸에 쓰고 그릴 수 있습니다', 3600);
+  }
+  function paintPenMode() {
+    const host = $('#weekDiary');
+    if (host) host.classList.toggle('pen-mode', !!state.penMode);
+    const btn = $('#wzPen');
+    if (btn) {
+      btn.setAttribute('aria-pressed', state.penMode ? 'true' : 'false');
+      btn.classList.toggle('solid', !!state.penMode);
+      btn.textContent = state.penMode ? '✍️ 쓰는 중' : '✍️ 손글씨';
+    }
     paintWeekHint();
   }
 
@@ -3378,8 +3648,33 @@
     memo.style.height = Math.max(150, memo.scrollHeight + 4) + 'px';
 
     await renderPhotoGrid(day);
+    paintDayDraw(day);                     // ✍️ 손글씨 카드 (v1.5.7)
     $('#memoState').textContent = day.updatedAt ? '자동 저장 · ' + timeAgo(day.updatedAt) : '자동 저장';
     updateHeader();
+  }
+  /** 일간 화면의 손글씨 카드 — 주간 종이의 그날 칸과 같은 그림을 보여 준다 (v1.5.7) */
+  function paintDayDraw(day) {
+    const cv = $('#dayDrawCanvas');
+    if (!cv) return;
+    const wrap = $('#dayDrawWrap');
+    const empty = $('#dayDrawEmpty');
+    const stateEl = $('#dayDrawState');
+    const rec = day || state.dayData;
+    const draw = rec ? normalizeDraw(rec.draw) : null;
+    const ar = (draw && draw.ar > 0.1) ? draw.ar : 0.68;
+    const w = Math.max(160, Math.round((wrap && wrap.clientWidth) || 300) - 2);
+    // 그림이 없을 때는 작은 안내 상자만, 있을 때는 그림의 가로:세로 그대로
+    const h = draw ? Math.max(120, Math.round(w / ar)) : 132;
+    const scale = Math.min(3, Math.max(1.5, 760 / Math.max(w, h)));
+    cv.width = Math.round(w * scale);
+    cv.height = Math.round(h * scale);
+    cv.style.width = '100%';
+    cv.style.height = h + 'px';
+    renderDraw(cv.getContext('2d'), draw, cv.width, cv.height);
+    if (empty) empty.classList.toggle('hidden', !!draw);
+    const btn = $('#dayDrawBtn');
+    if (btn) btn.textContent = draw ? '✍️ 고쳐 쓰기' : '✍️ 그리기';
+    if (stateEl) stateEl.textContent = draw ? '주간 종이와 같은 그림' : '없음';
   }
   /* ---------------- 계좌 현황 ---------------- */
   const PATCH_NAME = '누룽지_다이어리_계좌패치.json';
@@ -3730,6 +4025,349 @@
       : '평일 장 열리는 날에만 자동으로 보입니다 · 설정에서 끌 수 있어요';
     await renderAccPhotos(day);
     paintOcrState(day);
+  }
+
+  /* ---------------- ✍️ 손글씨·그림 (v1.5.7 · 애플 펜슬) -------------
+     주간 종이의 날짜 칸과 MEMO 칸에 손으로 쓰고 그린다. 일간 화면의 같은 카드도 같은 그림이다.
+       · 저장 모양(벡터): day.draw = { v:1, ar, strokes:[{ m, c, s, p:[x,y,압력,…] }], ts }
+         x·y 는 칸 폭/높이 대비 0~1, 굵기 s 는 칸 폭의 % — 화면 배율·PDF 칸이 달라도 같은 자리·같은 비례로 찍힌다.
+         (그림을 벡터로 두는 이유: 되돌리기·지우기가 정확하고, 확대·인쇄에서도 깨지지 않으며,
+          투명 PNG 로 구우면 한 장에 수백 KB 라 동기화 JSON 이 무거워지기 때문)
+       · 화면: 칸 위에 겹친 투명 <canvas> (PDF 장도 같은 canvas 라 그대로 인쇄된다)
+       · 애플 펜슬: pointerType==='pen' 만 긋는다(팜 리젝션) — 아이패드에서는 기본값,
+         폰·PC 에서는 [손가락·마우스도] 로 그린다. 압력(ev.pressure)이 있으면 굵기가 따라간다. */
+  const PEN_COLORS = [
+    { c: '#1F1B16', label: '검정' },
+    { c: '#C0392B', label: '빨강' },
+    { c: '#2F6FB0', label: '파랑' },
+    { c: '#E8B21A', label: '노랑' },
+    { c: '#3E8E5A', label: '초록' }
+  ];
+  const PEN_SIZES = [{ k: 0.55, label: '가늘게' }, { k: 1.0, label: '보통' }, { k: 1.9, label: '굵게' }];
+  const PEN_HI_MUL = 3.4;                       // 형광펜은 같은 굵기 단계에서 3.4배 넓게
+  const PEN_MAX_POINTS = 4000;                  // 한 획이 지나치게 길어지지 않게 (동기화 크기 보호)
+  const drawMap = new Map();                    // 이번에 그린 종이의 그림 — canvas[data-dk] 가 찾아 쓴다
+
+  function normalizeDraw(d) {
+    if (!d || typeof d !== 'object' || !Array.isArray(d.strokes)) return null;
+    const strokes = [];
+    for (const s of d.strokes) {
+      if (!s || !Array.isArray(s.p) || s.p.length < 6) continue;
+      const p = [];
+      for (const v of s.p) { const n = Number(v); if (Number.isFinite(n)) p.push(n); }
+      if (p.length < 6 || p.length % 3) continue;
+      strokes.push({
+        m: (s.m === 'hi' || s.m === 'er') ? s.m : 'pen',
+        c: (typeof s.c === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.c)) ? s.c : '#1F1B16',
+        s: Math.min(12, Math.max(0.2, Number(s.s) || 1)),
+        p: p.slice(0, PEN_MAX_POINTS * 3)
+      });
+    }
+    if (!strokes.length) return null;
+    const ar = Number(d.ar);
+    return { v: 1, ar: (ar > 0.1 && ar < 10) ? ar : 0.68, strokes, ts: Number(d.ts) || 0 };
+  }
+  function drawHasInk(draw) { return !!(draw && draw.strokes && draw.strokes.length); }
+  /** 한 획을 그린다 — 압력이 있으면 구간마다 굵기를 다르게 */
+  function paintStroke(ctx, st, w, h) {
+    const pts = st.p;
+    const n = Math.floor(pts.length / 3);
+    if (!n) return;
+    const base = Math.max(0.55, (st.s / 100) * w);
+    const mul = st.m === 'hi' ? PEN_HI_MUL : (st.m === 'er' ? 2.5 : 1);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (st.m === 'er') {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#000';
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = st.m === 'hi' ? 0.34 : 1;
+      ctx.strokeStyle = st.c;
+    }
+    if (n === 1) {
+      const pr = pts[2] > 0 ? pts[2] : 0.5;
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.beginPath();
+      ctx.arc(pts[0] * w, pts[1] * h, base * mul * (0.55 + 0.9 * pr) * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    for (let i = 1; i < n; i++) {
+      const a = (i - 1) * 3, b = i * 3;
+      const p0 = pts[a + 2] > 0 ? pts[a + 2] : 0.5;
+      const p1 = pts[b + 2] > 0 ? pts[b + 2] : 0.5;
+      ctx.lineWidth = Math.max(0.5, base * mul * (0.55 + 0.9 * ((p0 + p1) / 2)));
+      ctx.beginPath();
+      ctx.moveTo(pts[a] * w, pts[a + 1] * h);
+      ctx.lineTo(pts[b] * w, pts[b + 1] * h);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  /** 그림 전체를 canvas 에 다시 그린다 (배경은 투명) */
+  function renderDraw(ctx, draw, w, h) {
+    ctx.clearRect(0, 0, w, h);
+    if (!draw || !Array.isArray(draw.strokes)) return;
+    for (const st of draw.strokes) paintStroke(ctx, st, w, h);
+  }
+  /** 인쇄용으로도 쓸 canvas 한 장 — 종이의 칸/PAD 안에 넣는다 */
+  function drawCanvasHtml(prefix, dk) {
+    return `<canvas class="draw-layer ${prefix}-draw" data-dk="${esc(dk)}" aria-hidden="true"></canvas>`;
+  }
+  /** 화면에 놓인 canvas[data-dk] 들을 지금 칸 크기에 맞춰 그린다 */
+  function paintDrawCanvases(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('canvas[data-dk]').forEach(cv => {
+      const box = cv.getBoundingClientRect();
+      if (!box.width || !box.height) return;          // 아직 화면에 앉지 않음 — 나중에 다시
+      const scale = Math.min(3, Math.max(1.5, 760 / Math.max(box.width, box.height)));
+      const w = Math.max(1, Math.round(box.width * scale));
+      const h = Math.max(1, Math.round(box.height * scale));
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      renderDraw(cv.getContext('2d'), drawMap.get(cv.dataset.dk), w, h);
+    });
+  }
+
+  /* ----- 손글씨 판 (전체 화면) ----- */
+  const penPad = {
+    on: false, kind: 'day', date: '', dk: '', ar: 0.68,
+    strokes: [], cur: null, dirty: false, changed: false,
+    tool: 'pen', color: PEN_COLORS[0].c, size: 1.0, pencilOnly: false,
+    canvas: null, ctx: null, last: null, pointerId: null, scale: 2
+  };
+  function padKeyOf(kind, date) { return (kind === 'wm' ? 'm:' : 'd:') + date; }
+  function padDateTitle(kind, date) {
+    const d = parseYmd(date);
+    const wd = WEEKDAYS[d.getDay()];
+    return `${d.getMonth() + 1}.${pad(d.getDate())} (${wd}) ` + (kind === 'wm' ? '주간 메모' : '손글씨');
+  }
+  function isIpadLike() {
+    try { return navigator.maxTouchPoints > 1 && /Macintosh|MacIntel|iPad|iPhone/.test(navigator.platform || ''); }
+    catch (e) { return false; }
+  }
+  /** 그 날 기록에 그림을 넣거나(스토로크가 있으면) 지운다 */
+  async function writeDraw(kind, date, draw) {
+    const day = await getDay(date);
+    if (kind === 'wm') {
+      const wm = weekMemoOf(day);
+      if (draw) wm.draw = draw; else delete wm.draw;
+    } else {
+      if (draw) day.draw = draw; else delete day.draw;
+    }
+    await putDay(day);
+    if (state.weekDays && state.weekDays[date]) state.weekDays[date] = day;
+    if (state.dayData && state.dayData.date === date) state.dayData = day;
+    drawMap.set(padKeyOf(kind, date), draw);
+    return day;
+  }
+  /** 그 날·그 칸의 지금 그림 */
+  function drawOf(kind, date) {
+    const day = (state.weekDays && state.weekDays[date]) || (state.dayData && state.dayData.date === date ? state.dayData : null);
+    if (!day) return null;
+    return kind === 'wm' ? normalizeDraw(day.weekMemo && day.weekMemo.draw) : normalizeDraw(day.draw);
+  }
+  async function openDrawPad(kind, date, sourceEl) {
+    const day = await getDay(date);
+    const draw = kind === 'wm' ? normalizeDraw(day.weekMemo && day.weekMemo.draw) : normalizeDraw(day.draw);
+    penPad.on = true;
+    penPad.kind = kind === 'wm' ? 'wm' : 'day';
+    penPad.date = date;
+    penPad.dk = padKeyOf(penPad.kind, date);
+    penPad.strokes = draw ? draw.strokes.map(s => ({ m: s.m, c: s.c, s: s.s, p: s.p.slice() })) : [];
+    penPad.cur = null; penPad.dirty = false; penPad.pointerId = null; penPad.last = null;
+    penPad.changed = false;
+    penPad.tool = 'pen';
+    penPad.pencilOnly = isIpadLike();             // 아이패드·아이폰은 펜슬 우선, 그 밖은 손가락·마우스
+    // 칸의 모양(가로:세로)을 그대로 쓴다 — 종이 칸과 같은 자리에 찍히게
+    let ar = draw ? draw.ar : 0;
+    if (!(ar > 0.1)) {
+      const box = sourceEl && sourceEl.getBoundingClientRect ? sourceEl.getBoundingClientRect() : null;
+      ar = (box && box.width && box.height) ? box.width / box.height : 0.68;
+    }
+    penPad.ar = Math.min(10, Math.max(0.1, ar));
+    const sheet = $('#drawPad');
+    sheet.classList.remove('hidden');
+    document.body.classList.add('dp-open');
+    $('#dpTitle').textContent = padDateTitle(penPad.kind, date);
+    paintPadTools();
+    buildPadBackdrop(sourceEl);
+    layoutDrawPad();
+    $('#dpHint').textContent = penPad.pencilOnly
+      ? '애플 펜슬로 그립니다 · 손가락은 긋지 않습니다(아래에서 바꿀 수 있어요)'
+      : '손가락·마우스로도 그립니다 · [되돌리기]는 이번에 그린 것부터 하나씩';
+  }
+  function buildPadBackdrop(sourceEl) {
+    const bg = $('#dpBg');
+    if (!bg) return;
+    bg.innerHTML = '';
+    if (!sourceEl || !sourceEl.cloneNode) return;
+    const box = sourceEl.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const clone = sourceEl.cloneNode(true);
+    clone.querySelectorAll('canvas, button, textarea, input, .wd-wm-zooms, .wd-ph-handle, .wd-wm-add').forEach(n => n.remove());
+    clone.classList.add('dp-clone');
+    clone.style.position = 'absolute';
+    clone.style.left = '0'; clone.style.top = '0';
+    clone.style.width = box.width + 'px';
+    clone.style.height = box.height + 'px';
+    clone.style.transformOrigin = 'top left';
+    clone.style.pointerEvents = 'none';
+    bg.appendChild(clone);
+    bg.dataset.k = String(box.width / Math.max(1, box.height));
+  }
+  function layoutDrawPad() {
+    const stage = $('#dpStage');
+    const boxEl = $('#dpBox');
+    const cv = $('#dpCanvas');
+    if (!stage || !boxEl || !cv) return;
+    const sw = Math.max(80, stage.clientWidth - 16);
+    const sh = Math.max(80, stage.clientHeight - 16);
+    let w = sw, h = w / penPad.ar;
+    if (h > sh) { h = sh; w = h * penPad.ar; }
+    w = Math.floor(w); h = Math.floor(h);
+    boxEl.style.width = w + 'px';
+    boxEl.style.height = h + 'px';
+    penPad.scale = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
+    cv.width = Math.max(1, Math.round(w * penPad.scale));
+    cv.height = Math.max(1, Math.round(h * penPad.scale));
+    cv.style.width = w + 'px';
+    cv.style.height = h + 'px';
+    penPad.canvas = cv;
+    penPad.ctx = cv.getContext('2d');
+    // 배경(같은 칸의 글·줄)을 판 크기에 맞춰 늘린다
+    const bg = $('#dpBg');
+    const clone = bg && bg.firstElementChild;
+    if (clone) {
+      const cw = parseFloat(clone.style.width) || 1;
+      const chh = parseFloat(clone.style.height) || 1;
+      const k = Math.min(w / cw, h / chh);
+      clone.style.transform = `scale(${k})`;
+    }
+    renderPad();
+  }
+  function renderPad() {
+    if (!penPad.ctx || !penPad.canvas) return;
+    renderDraw(penPad.ctx, { strokes: penPad.strokes }, penPad.canvas.width, penPad.canvas.height);
+  }
+  function closeDrawPad(opts) {
+    penPad.on = false;
+    penPad.changed = false;
+    penPad.strokes = []; penPad.cur = null; penPad.last = null; penPad.pointerId = null;
+    const sheet = $('#drawPad');
+    if (sheet) sheet.classList.add('hidden');
+    document.body.classList.remove('dp-open');
+    const bg = $('#dpBg');
+    if (bg) bg.innerHTML = '';
+    if (opts && opts.repaint) refreshDrawViews();
+  }
+  /** 그림을 저장한 뒤 화면 다시 그리기 — 처음 그린 칸은 canvas 자체가 없어 다시 그려야 한다 */
+  async function refreshDrawViews() {
+    try {
+      if (state.view === 'week' && state.weekMode === 'diary' && state.diaryPage === 'week') {
+        await renderWeekDiary();
+      } else if (state.view === 'week') {
+        await renderWeek();
+      } else if (state.view === 'day') {
+        paintDayDraw(state.dayData);
+      }
+    } catch (e) { /* 화면 갱신 실패해도 기록은 이미 저장됨 */ }
+  }
+  async function saveDrawPad() {
+    const draw = penPad.strokes.length
+      ? { v: 1, ar: penPad.ar, strokes: penPad.strokes.map(s => ({ m: s.m, c: s.c, s: s.s, p: s.p.slice() })), ts: Date.now() }
+      : null;
+    const kind = penPad.kind, date = penPad.date;
+    await writeDraw(kind, date, draw);
+    closeDrawPad({ repaint: true });
+    toast(draw ? '손글씨를 저장했습니다' : '손글씨를 지웠습니다', 2400);
+  }  function paintPadTools() {
+    $$('#dpTools .dp-tool').forEach(b => b.classList.toggle('on', b.dataset.tool === penPad.tool));
+    $$('#dpColors .dp-color').forEach(b => b.classList.toggle('on', b.dataset.color === penPad.color));
+    $$('#dpSizes .dp-size').forEach(b => b.classList.toggle('on', Number(b.dataset.size) === penPad.size));
+    const penOnly = $('#dpPenOnly');
+    if (penOnly) {
+      penOnly.textContent = penPad.pencilOnly ? '✏️ 펜슬만' : '👆 손가락·마우스도';
+      penOnly.setAttribute('aria-pressed', penPad.pencilOnly ? 'true' : 'false');
+      penOnly.classList.toggle('solid', penPad.pencilOnly);
+    }
+    const colors = $('#dpColors');
+    if (colors) colors.classList.toggle('hidden', penPad.tool === 'er');
+  }
+  /** canvas 위 포인터 → 획 */
+  function padPoint(ev) {
+    const cv = penPad.canvas;
+    const box = cv.getBoundingClientRect();
+    const x = (ev.clientX - box.left) / Math.max(1, box.width);
+    const y = (ev.clientY - box.top) / Math.max(1, box.height);
+    const pr = (typeof ev.pressure === 'number' && ev.pressure > 0) ? Math.min(1, ev.pressure) : 0.5;
+    return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)), p: pr };
+  }
+  function padDown(ev) {
+    if (!penPad.on) return;
+    if (penPad.pencilOnly && ev.pointerType !== 'pen') return;      // 팜 리젝션 — 손가락은 긋지 않는다
+    if (ev.pointerType === 'pen' && ev.button !== undefined && ev.button > 0) return;
+    if (penPad.pointerId != null) return;
+    ev.preventDefault();
+    penPad.pointerId = ev.pointerId;
+    try { penPad.canvas.setPointerCapture(ev.pointerId); } catch (e) { /* 무시 */ }
+    const pt = padPoint(ev);
+    const st = {
+      m: penPad.tool === 'hi' ? 'hi' : (penPad.tool === 'er' ? 'er' : 'pen'),
+      c: penPad.tool === 'er' ? '#000000' : penPad.color,
+      s: penPad.size, p: [pt.x, pt.y, pt.p]
+    };
+    penPad.cur = st;
+    penPad.strokes.push(st);
+    penPad.dirty = true;
+    penPad.changed = true;
+    // 점 하나는 pointerup 에서 그린다
+  }
+  function padMove(ev) {
+    if (!penPad.on || penPad.pointerId !== ev.pointerId || !penPad.cur) return;
+    ev.preventDefault();
+    const pt = padPoint(ev);
+    const p = penPad.cur.p;
+    const n = p.length;
+    const lastX = p[n - 3], lastY = p[n - 2];
+    const curW = penPad.canvas.width, curH = penPad.canvas.height;
+    if (Math.abs(pt.x - lastX) * curW < 0.7 && Math.abs(pt.y - lastY) * curH < 0.7) return;   // 너무 촘촘하면 건너뛴다
+    if (p.length >= PEN_MAX_POINTS * 3) { padUp(ev); return; }
+    p.push(pt.x, pt.y, pt.p);
+    // 방금 붙은 구간만 그린다 (전체를 다시 그리면 느리다)
+    const tmp = { m: penPad.cur.m, c: penPad.cur.c, s: penPad.cur.s, p: [lastX, lastY, p[n - 1], pt.x, pt.y, pt.p] };
+    paintStroke(penPad.ctx, tmp, curW, curH);
+  }
+  function padUp(ev) {
+    if (!penPad.on || (ev && penPad.pointerId !== ev.pointerId)) return;
+    if (penPad.cur && penPad.cur.p.length === 3) {
+      // 점 하나 — 그 자리에 작은 점을 찍는다
+      paintStroke(penPad.ctx, penPad.cur, penPad.canvas.width, penPad.canvas.height);
+    }
+    penPad.cur = null;
+    penPad.pointerId = null;
+    penPad.dirty = false;
+    paintPadTools();
+  }
+  function undoPadStep() {
+    if (!penPad.on) return;
+    if (!penPad.strokes.length) { toast('되돌릴 손글씨가 없습니다', 2000); return; }
+    penPad.strokes.pop();
+    penPad.changed = true;
+    renderPad();
+  }
+  function clearPad() {
+    if (!penPad.on) return;
+    if (!penPad.strokes.length) return;
+    confirmDialog('손글씨 모두 지우기', '이 칸에 그린 손글씨를 모두 지웁니다. [저장]을 눌러야 기록에서도 지워집니다.').then(ok => {
+      if (!ok) return;
+      penPad.strokes = [];
+      penPad.changed = true;
+      renderPad();
+    });
   }
 
   /* ---------------- 종합주가지수 (날짜 엄격 대조) ----------------
@@ -5399,6 +6037,7 @@
     host.appendChild(page);
     fitAccCards(page);                    // 칸 폭에 맞춰 3칸 카드 글자를 줄인다 (v1.3.11)
     syncPhotoHeights(page);
+    paintDrawCanvases(page);              // ✍️ 손글씨를 종이 칸에 그린다 (v1.5.7)
     watchPhotoLayers(page);
     const rule = $('#pageRule');
     if (rule) rule.textContent = '@page{size:A4 landscape;margin:7mm}';   // 가로 한 장
@@ -5675,6 +6314,8 @@
       const wd = d.getDay();
       // 앱에서 맞춰 둔 사진 자리·크기를 그대로 (같은 백분율 좌표)
       const photos = await photoLayerHtml(day, 'yw', id => yearPhotoUrl(id, photoMaxSide));
+      // ✍️ 손글씨 (v1.5.7) — PDF 장도 같은 canvas (칸 위에 그대로 인쇄된다)
+      const drawCv = drawHasInk(day.draw) ? (drawMap.set('d:' + ds, day.draw), drawCanvasHtml('yw', 'd:' + ds)) : '';
       // 말일 칸에는 그 달 ⚡ 전기차 충전 합계를 머리줄에 함께 적는다
       const evSum = isMonthEnd(ds) ? evSumOf(days, d.getFullYear(), d.getMonth() + 1) : null;
       cells.push(`<div class="yw-cell yw-day${isOut ? ' out' : ''}" data-date="${ds}">
@@ -5691,6 +6332,7 @@
             </div>
             ${accountOneLine(day, prevMap[ds], 'yw-acc-line')}
             ${photos}
+            ${drawCv}
           </div>
         </div>`);
     }
@@ -5759,6 +6401,7 @@
         host.appendChild(page);
         fitAccCards(page);               // 칸 폭에 맞춰 3칸 카드 글자를 줄인다 (v1.3.11)
         syncPhotoHeights(page);          // 사진을 사진 비율에 맞춰 칸 안에 다시 앉힌다
+        paintDrawCanvases(page);         // ✍️ 손글씨도 칸에 그린다 (v1.5.7)
         watchPhotoLayers(page);
         order.push(`week-${pad(w.no)}`);
         weekCount++;
@@ -5871,6 +6514,7 @@
         shopping: d.shopping || [],
         account: await exportAccount(d),
         weekMemo: await exportWeekMemo(d),
+        draw: normalizeDraw(d.draw),                 // ✍️ 손글씨 (v1.5.7)
         updatedAt: d.updatedAt || 0
       });
     }
@@ -5892,8 +6536,8 @@
         layout: photoLayoutOf(p)
       });
     }
-    if (!String(wm.note || '').trim() && !photos.length) return null;
-    return { note: String(wm.note || ''), photos };
+    if (!String(wm.note || '').trim() && !photos.length && !drawHasInk(normalizeDraw(wm.draw))) return null;
+    return { note: String(wm.note || ''), photos, draw: normalizeDraw(wm.draw) };
   }
 
   async function exportMonths() {
@@ -6060,9 +6704,11 @@
         photoCount++;
       }
       // 주간 MEMO 칸 (v1.4.0) — 글이 있으면 담고, 사진은 원본을 다시 담는다
+      if (normalizeDraw(d.draw)) merged.draw = normalizeDraw(d.draw);   // ✍️ 손글씨 (v1.5.7)
       if (d.weekMemo && typeof d.weekMemo === 'object') {
         const wm = weekMemoOf(merged);
         if (typeof d.weekMemo.note === 'string' && d.weekMemo.note) wm.note = d.weekMemo.note;
+        if (normalizeDraw(d.weekMemo.draw)) wm.draw = normalizeDraw(d.weekMemo.draw);
         const have = new Set(wm.photos.map(p => p.id));
         for (const p of (d.weekMemo.photos || [])) {
           const L = photoLayoutOf(p);
@@ -6081,7 +6727,7 @@
           have.add(rec.id);
           photoCount++;
         }
-        if (!wm.note && !wm.photos.length) delete merged.weekMemo;
+        if (!wm.note && !wm.photos.length && !drawHasInk(normalizeDraw(wm.draw))) delete merged.weekMemo;
       }
       await putDay(merged);
       n++;
@@ -6729,6 +7375,7 @@
     paintGoogle();
     updateSyncLabels();
     paintAccMode();
+    paintWeatherPlace();
     refreshGoogleState();
     fillYearOptions().catch(() => { /* 목록을 채우지 못해도 창은 열린다 */ });
   }
@@ -7163,6 +7810,72 @@
       }
       setPhotoMode(!state.photoMode);
     });
+    // ✍️ 손글씨 (v1.5.7) — 주간 종이의 칸을 눌러 그리는 모드
+    const wzPen = $('#wzPen');
+    if (wzPen) wzPen.addEventListener('click', async () => {
+      if (!(state.view === 'week' && state.weekMode === 'diary')) {
+        state.weekMode = 'diary';
+        paintWeekMode();
+        await setView('week', { silent: true });
+      }
+      setPenMode(!state.penMode);
+    });
+    // 손글씨 판 — 도구·색·굵기·되돌리기·저장
+    {
+      const dpCv = $('#dpCanvas');
+      $$('#dpTools .dp-tool').forEach(b => b.addEventListener('click', () => {
+        penPad.tool = b.dataset.tool;
+        paintPadTools();
+      }));
+      $$('#dpColors .dp-color').forEach(b => b.addEventListener('click', () => {
+        penPad.color = b.dataset.color;
+        if (penPad.tool === 'er') penPad.tool = 'pen';
+        paintPadTools();
+      }));
+      $$('#dpSizes .dp-size').forEach(b => b.addEventListener('click', () => {
+        penPad.size = Number(b.dataset.size) || 1;
+        paintPadTools();
+      }));
+      const penOnlyBtn = $('#dpPenOnly');
+      if (penOnlyBtn) penOnlyBtn.addEventListener('click', () => {
+        penPad.pencilOnly = !penPad.pencilOnly;
+        paintPadTools();
+        const hint = $('#dpHint');
+        if (hint) hint.textContent = penPad.pencilOnly
+          ? '애플 펜슬로 그립니다 · 손가락은 긋지 않습니다(아래에서 바꿀 수 있어요)'
+          : '손가락·마우스로도 그립니다 · [되돌리기]는 이번에 그린 것부터 하나씩';
+      });
+      const dpUndo = $('#dpUndo');
+      if (dpUndo) dpUndo.addEventListener('click', undoPadStep);
+      const dpClear = $('#dpClear');
+      if (dpClear) dpClear.addEventListener('click', clearPad);
+      const dpSave = $('#dpSave');
+      if (dpSave) dpSave.addEventListener('click', () => { saveDrawPad().catch(e => toast('손글씨를 저장하지 못했습니다: ' + e.message, 4000)); });
+      const dpClose = $('#dpClose');
+      if (dpClose) dpClose.addEventListener('click', () => {
+        if (!penPad.changed) { closeDrawPad(); return; }
+        confirmDialog('저장하지 않고 닫기', '그린 내용을 저장하지 않고 닫습니다. [저장]을 누르면 그날 칸에 남습니다.')
+          .then(ok => { if (ok) closeDrawPad(); });
+      });
+      if (dpCv) {
+        dpCv.addEventListener('pointerdown', padDown);
+        dpCv.addEventListener('pointermove', padMove);
+        dpCv.addEventListener('pointerup', padUp);
+        dpCv.addEventListener('pointercancel', padUp);
+        dpCv.addEventListener('lostpointercapture', padUp);
+        dpCv.addEventListener('contextmenu', e => e.preventDefault());
+      }
+      window.addEventListener('resize', () => { if (penPad.on) layoutDrawPad(); });
+      // 일간 화면 손글씨 카드 — 누르면 그 날 칸의 손글씨 판
+      const dayDrawOpen = async () => {
+        if (!state.dayData) return;
+        await openDrawPad('day', state.dayData.date, null);
+      };
+      const dayWrap = $('#dayDrawWrap');
+      if (dayWrap) dayWrap.addEventListener('click', dayDrawOpen);
+      const dayBtn = $('#dayDrawBtn');
+      if (dayBtn) dayBtn.addEventListener('click', e => { e.stopPropagation(); dayDrawOpen(); });
+    }
     $('#wpbSmall').addEventListener('click', () => scaleSelectedPhoto('small'));
     $('#wpbNormal').addEventListener('click', () => scaleSelectedPhoto('normal'));
     $('#wpbLarge').addEventListener('click', () => scaleSelectedPhoto('large'));
@@ -7367,6 +8080,29 @@
       if (!day) { toast('먼저 날짜를 열어 주세요'); return; }
       await fillWeatherForDay(day);
     });
+    // 📍 날씨 지역 (v1.5.7) — 카드 옆 버튼·설정 화면 버튼·고르기 창
+    ['#weatherPlaceBtn', '#weatherPlaceBtn2'].forEach(sel => {
+      const b = $(sel);
+      if (b) b.addEventListener('click', () => openWeatherPlace());
+    });
+    const wpSearchBtn = $('#wpSearch');
+    if (wpSearchBtn) wpSearchBtn.addEventListener('click', () => searchWeatherPlace());
+    const wpQuery = $('#wpQuery');
+    if (wpQuery) wpQuery.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); searchWeatherPlace(); }
+    });
+    $$('#wpPresets .wp-chip').forEach(b => b.addEventListener('click', () => {
+      const p = WEATHER_PRESETS.find(x => x.name === b.dataset.preset);
+      if (!p) return;
+      setWeatherPlace(p);
+      closeWeatherPlace();
+    }));
+    const wpHere = $('#wpHere');
+    if (wpHere) wpHere.addEventListener('click', () => { useCurrentWeatherPlace(); });
+    const wpClose = $('#wpClose');
+    if (wpClose) wpClose.addEventListener('click', () => closeWeatherPlace());
+    const wpModal = $('#weatherPlaceModal');
+    if (wpModal) wpModal.addEventListener('click', e => { if (e.target.id === 'weatherPlaceModal') closeWeatherPlace(); });
 
     const temp = $('#tempInput');
     let tempTimer = null;
@@ -8130,11 +8866,52 @@
     updateReset: () => { hideUpdateBanner(); updateState.info = null; updateState.busy = false; updateState.done = false; updateState.started = false;
       try { localStorage.removeItem(UPDATE_DISMISS_KEY); } catch (e) { /* 무시 */ } updateState.dismissed = ''; },
     versionCompare: (a, b) => verNewer(a, b),
-    platformKind: () => (hasBridge ? 'android' : IS_PC ? 'pc' : IS_WEBAPP ? 'web' : 'preview')
+    platformKind: () => (hasBridge ? 'android' : IS_PC ? 'pc' : IS_WEBAPP ? 'web' : 'preview'),
+    // v1.5.7 — ☁️ 날씨 지역 · ✍️ 손글씨
+    weatherPlace,
+    setWeatherPlace,
+    searchWeatherPlace,
+    useCurrentWeatherPlace,
+    weatherPresets: () => WEATHER_PRESETS.slice(),
+    openWeatherPlace,
+    closeWeatherPlace,
+    openDrawPad,
+    closeDrawPad,
+    saveDrawPad,
+    undoPadStep,
+    normalizeDraw,
+    drawHasInk,
+    paintDayDraw,
+    paintDrawCanvases,
+    setPenMode,
+    padState: () => ({
+      on: penPad.on, kind: penPad.kind, date: penPad.date, ar: penPad.ar, tool: penPad.tool,
+      color: penPad.color, size: penPad.size, pencilOnly: penPad.pencilOnly, changed: penPad.changed,
+      strokes: penPad.strokes.length, points: penPad.strokes.reduce((n, s) => n + s.p.length / 3, 0),
+      canvas: penPad.canvas ? { w: penPad.canvas.width, h: penPad.canvas.height } : null
+    }),
+    padInk: () => {
+      // 캔버스에 실제로 칠해진 픽셀이 있는지 (그림이 그려졌다는 증거)
+      if (!penPad.canvas) return 0;
+      const d = penPad.ctx.getImageData(0, 0, penPad.canvas.width, penPad.canvas.height).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 400) if (d[i]) n++;
+      return n;
+    },
+    drawInkOf: sel => {
+      const cv = $(sel);
+      if (!cv) return -1;
+      const ctx = cv.getContext('2d');
+      const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 400) if (d[i]) n++;
+      return n;
+    }
   };
 
   async function init() {
     bind();
+    paintWeatherPlace();
     await refreshGoogleState();
     await updateSyncLabels();
     await setView('week', { silent: true });

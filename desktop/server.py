@@ -11,8 +11,10 @@
   · 구글 OAuth(데스크톱 앱 · PKCE 루프백)로 드라이브 접근 토큰을 이 PC에만 저장한다
   · 앱 화면의 구글 드라이브 요청을 대신 보내 준다 (/api/google, /api/upload)
   · 앱 화면이 만든 JSON 사본을 데이터/ 폴더에 자동으로 남긴다 (/api/local/backup)
+  · 화면이 직접 부를 수 없는 시세·날씨 API 를 대신 불러 준다 (/api/net, 허용 주소만 · v1.5.7)
 
-외부로 나가는 통신은 googleapis.com 뿐입니다(127.0.0.1 에서만 접속 허용).
+외부로 나가는 통신은 googleapis.com 과 아래 NET_ALLOWED 의 시세·날씨 주소뿐입니다
+(127.0.0.1 에서만 접속 허용 · 읽기(GET)만).
 """
 import base64
 import hashlib
@@ -65,7 +67,7 @@ DATA = os.path.join(HERE, "데이터")
 CONFIG_PATH = os.path.join(HERE, "config.json")
 TOKEN_PATH = os.path.join(DATA, "구글토큰.json")
 BACKUP_PATH = os.path.join(DATA, "누룽지_다이어리_로컬백업.json")
-APP_VERSION = "1.5.6"
+APP_VERSION = "1.5.7"
 if updater is not None:
     updater.CURRENT_FALLBACK = APP_VERSION
 
@@ -73,6 +75,21 @@ SCOPE = ("openid https://www.googleapis.com/auth/userinfo.email "
          "https://www.googleapis.com/auth/drive.file")
 ALLOWED_HOSTS = ("https://www.googleapis.com/", "https://oauth2.googleapis.com/",
                  "https://www.googleapis.com/upload/")
+
+# ── v1.5.7 ── 코스피·코스닥 지수와 날씨를 PC 화면이 직접 부르면 브라우저가 막는다(CORS).
+#   네이버 금융은 다른 사이트에 열어 주는 응답 헤더(Access-Control-Allow-Origin)가 없어서,
+#   127.0.0.1 페이지에서 fetch 하면 'Failed to fetch' 로 끝났다(폰 앱은 네이티브가 대신 불러 문제 없음).
+#   그래서 이 작은 서버가 대신 불러 글자 그대로 돌려준다. 읽기(GET)만·아래 주소만 허용한다.
+NET_ALLOWED = (
+    "https://api.finance.naver.com/",
+    "https://polling.finance.naver.com/",
+    "https://m.stock.naver.com/",
+    "https://api.open-meteo.com/",
+    "https://geocoding-api.open-meteo.com/",
+    "https://api.bigdatacloud.net/",
+)
+NET_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/126.0 Safari/537.36 NurungjiDiary/" + APP_VERSION)
 
 MOCK = {"on": False, "files": {}, "seq": 0, "connected": False}
 
@@ -305,6 +322,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._oauth_disconnect()
             if path == "/api/local/backup":
                 return self._local_backup()
+            if path == "/api/net":
+                return self._net()
             if path == "/api/update/apply":
                 return self._update_apply()
             if path == "/api/quit":
@@ -313,6 +332,40 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._json({"status": 0, "error": "%s: %s" % (type(e).__name__, e)}, 200)
         return self._json({"error": "없는 경로"}, 404)
+
+    # --- 시세·날씨 대신 불러 주기 (v1.5.7)
+    def _net(self):
+        try:
+            reqj = json.loads(self._body().decode("utf-8") or "{}")
+        except Exception:
+            return self._json({"status": 0, "error": "요청을 읽을 수 없습니다"})
+        url = str(reqj.get("url") or "")
+        if not url.startswith(NET_ALLOWED):
+            return self._json({"status": 0, "error": "허용되지 않은 주소"})
+        if str(reqj.get("method") or "GET").upper() != "GET":
+            return self._json({"status": 0, "error": "읽기 요청만 대신 보냅니다"})
+        req = urllib.request.Request(url, method="GET")
+        req.add_header("User-Agent", NET_UA)
+        # 화면이 보낸 헤더는 Accept 하나만, 짧고 한 줄일 때만 그대로 쓴다
+        acc = str((reqj.get("headers") or {}).get("Accept") or "").strip()
+        if acc and len(acc) <= 120 and "\n" not in acc and "\r" not in acc:
+            req.add_header("Accept", acc)
+        ctype = ""
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                raw = resp.read(4000000)
+                code = resp.status
+                ctype = resp.headers.get("Content-Type", "") or ""
+        except urllib.error.HTTPError as e:
+            try:
+                raw = e.read() or b""
+            except Exception:
+                raw = b""
+            code = e.code
+        except Exception as e:
+            return self._json({"status": 0, "error": "%s: %s" % (type(e).__name__, e)})
+        return self._json({"status": code, "contentType": ctype,
+                           "body": raw.decode("utf-8", "replace")})
 
     # --- 업데이트 (v1.5.5)
     def _update_unavailable(self):
