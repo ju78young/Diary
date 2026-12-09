@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
-<link rel="stylesheet" href="styles.css?v=1.5.7">
+<link rel="stylesheet" href="styles.css?v=1.5.8">
 <style id="pageRule"></style>
 </head>
 <body>
@@ -65,7 +65,7 @@
         <button class="mini-btn wz-btn wz-photo-btn" id="wzPhoto" aria-pressed="false"
           title="사진 크기·위치를 바꿉니다" aria-label="사진 배치">🖼️ 사진 배치</button>
         <button class="mini-btn wz-btn wz-pen-btn" id="wzPen" aria-pressed="false"
-          title="날짜 칸·MEMO 칸에 애플 펜슬로 쓰고 그립니다" aria-label="손글씨">✍️ 손글씨</button>
+          title="주간 종이 위에 애플 펜슬로 바로 쓰고 그립니다" aria-label="필기 모드">✍️ 필기 모드</button>
       </div>
     </div>
 
@@ -676,6 +676,34 @@
     </div>
   </div>
 
+  <!-- ============ ✍️ 필기 모드 도구 막대 (v1.5.8 · 주간 종이 위에 바로 긋기) ============
+       팝업 없이 종이 위에 그리므로, 도구는 화면 아래에 떠 있는 작은 막대 하나로 모은다. -->
+  <div class="wd-penbar hidden" id="wdPenBar" role="toolbar" aria-label="필기 도구">
+    <div class="wpb-row">
+      <button type="button" class="mini-btn wdp-tool on" data-pentool="pen" title="펜">✒️ 펜</button>
+      <button type="button" class="mini-btn wdp-tool" data-pentool="hi" title="형광펜">🖍 형광펜</button>
+      <button type="button" class="mini-btn wdp-tool" data-pentool="er" title="지우개">🧽 지우개</button>
+      <button type="button" class="mini-btn" id="wdpUndo" title="방금 그은 획을 지웁니다">↩ 되돌리기</button>
+      <button type="button" class="mini-btn" id="wdpPencil" aria-pressed="false">✏️ 펜슬만</button>
+      <button type="button" class="mini-btn solid" id="wdpDone">✓ 완료</button>
+    </div>
+    <div class="wpb-row">
+      <div class="wdp-colors" id="wdpColors">
+        <button type="button" class="wdp-color on" data-pencolor="#1F1B16" style="--c:#1F1B16" aria-label="검정"></button>
+        <button type="button" class="wdp-color" data-pencolor="#C0392B" style="--c:#C0392B" aria-label="빨강"></button>
+        <button type="button" class="wdp-color" data-pencolor="#2F6FB0" style="--c:#2F6FB0" aria-label="파랑"></button>
+        <button type="button" class="wdp-color" data-pencolor="#E8B21A" style="--c:#E8B21A" aria-label="노랑"></button>
+        <button type="button" class="wdp-color" data-pencolor="#3E8E5A" style="--c:#3E8E5A" aria-label="초록"></button>
+      </div>
+      <div class="wdp-sizes" id="wdpSizes">
+        <button type="button" class="mini-btn wdp-size" data-pensize="0.55">가늘게</button>
+        <button type="button" class="mini-btn wdp-size on" data-pensize="1">보통</button>
+        <button type="button" class="mini-btn wdp-size" data-pensize="1.9">굵게</button>
+      </div>
+      <span class="wdp-hint" id="wdpHint">종이 위에 그대로 씁니다</span>
+    </div>
+  </div>
+
   <!-- ============ 공통 ============ -->
   <div class="toast hidden" id="toast"></div>
   <div class="modal-backdrop hidden" id="confirmModal">
@@ -732,7 +760,7 @@
 <!-- 1년 다이어리 인쇄 전용 영역 — 화면에는 보이지 않고 인쇄에만 쓰인다(#app 밖에 둬야 인쇄에서 숨김에 걸리지 않는다) -->
 <div id="yearPrint" class="year-print hidden" aria-hidden="true"></div>
 
-<script src="app.js?v=1.5.7"></script>
-<script src="sync.js?v=1.5.7"></script>
+<script src="app.js?v=1.5.8"></script>
+<script src="sync.js?v=1.5.8"></script>
 </body>
 </html>

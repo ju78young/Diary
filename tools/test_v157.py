@@ -88,7 +88,7 @@ def section_a(c):
     syn = read(ROOT / "docs" / "sync.js")
     gradle = read(ROOT / "app" / "build.gradle.kts")
 
-    c.ok('APP_VERSION = "1.5.7"' in srv, "server.py APP_VERSION 1.5.7")
+    c.ok('APP_VERSION = "1.5.8"' in srv, "server.py APP_VERSION 1.5.8")
     c.ok('path == "/api/net"' in srv, "server.py 에 /api/net 경로")
     c.ok("def _net(self)" in srv, "server.py 에 _net 대행 함수")
     for host in ("https://api.finance.naver.com/", "https://polling.finance.naver.com/",
@@ -136,11 +136,11 @@ def section_a(c):
     c.ok("id=\"dayDrawCanvas\"" in idx, "일간 화면 손글씨 카드")
 
     # 버전
-    c.ok("1.5.7" in idx and "app.js?v=1.5.7" in idx, "index.html 버전 1.5.7")
-    c.ok("nurungji-diary-1.5.7" in sw, "sw.js 캐시 1.5.7")
-    c.ok("const VERSION = '1.5.7'" in syn, "sync.js VERSION 1.5.7")
-    c.ok('VERSION = "1.5.7"' in read(DESKTOP / "build_pc.py"), "build_pc.py VERSION 1.5.7")
-    c.ok('versionName = "1.5.7"' in gradle and "versionCode = 40" in gradle, "gradle 1.5.7 / code 40")
+    c.ok("1.5.8" in idx and "app.js?v=1.5.8" in idx, "index.html 버전 1.5.8")
+    c.ok("nurungji-diary-1.5.8" in sw, "sw.js 캐시 1.5.8")
+    c.ok("const VERSION = '1.5.8'" in syn, "sync.js VERSION 1.5.8")
+    c.ok('VERSION = "1.5.8"' in read(DESKTOP / "build_pc.py"), "build_pc.py VERSION 1.5.8")
+    c.ok('versionName = "1.5.8"' in gradle and "versionCode = 41" in gradle, "gradle 1.5.8 / code 41")
     c.ok("include_granted_scopes" not in srv.split("include_granted_scopes 는 넣지 않는다")[0].split('"scope": SCOPE,')[-1][:400],
          "include_granted_scopes 는 실제 요청에 없다 (v1.5.6b 유지)")
     # v1.5.6 수정 유지
@@ -187,7 +187,7 @@ def post_net(url, method="GET", headers=None):
 def section_b(c):
     print("\nB. PC 서버 대행 (/api/net)")
     info = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/info", timeout=5).read().decode())
-    c.ok(info.get("version") == "1.5.7", "서버가 v1.5.7 로 답한다", str(info.get("version")))
+    c.ok(info.get("version") == "1.5.8", "서버가 v1.5.8 로 답한다", str(info.get("version")))
     r = post_net("https://api.finance.naver.com/siseJson.naver?symbol=KOSPI&requestType=1"
                  "&startTime=20261201&endTime=20261208&timeframe=day", headers={"Accept": "text/plain"})
     c.ok(r.get("status") == 200, "네이버 일별시세 200", str(r)[:160])
@@ -337,11 +337,13 @@ def section_cd(c):
         c.ok(pg.evaluate("document.querySelector('#weekDiary').classList.contains('pen-mode')"), "손글씨 모드 표시")
         cells = pg.query_selector_all("#wdPage .wd-day")
         c.ok(len(cells) == 7, "주간 날짜 칸 7개", str(len(cells)))
-        cells[3].click()                       # 2026-12-09
+        # v1.5.8 — 주간 칸은 판을 열지 않고 종이 위에 바로 긋는다(tools/test_v158.py 가 본다).
+        #   여기서는 일간 손글씨 카드가 여는 것과 같은 호출로 판을 연다.
+        pg.evaluate("async () => { await window.NurungjiTest.openDrawPad('day', '2026-12-09', null); }")
         pg.wait_for_timeout(600)
         st = pg.evaluate("JSON.stringify(window.NurungjiTest.padState())")
         c.ok('"on":true' in st, "손글씨 판이 열린다", st)
-        c.ok('"2026-12-09"' in st, "누른 칸의 날짜로 열린다", st)
+        c.ok('"2026-12-09"' in st, "그 날짜로 열린다", st)
         # 팜 리젝션: 손가락은 긋지 않는다(PC 기본은 손가락·마우스 허용이므로 펜슬만으로 바꿔 확인)
         pg.click("#dpPenOnly")
         pg.wait_for_timeout(150)
@@ -410,7 +412,7 @@ def section_cd(c):
                    m: row.draw.strokes.map(s => s.m).join(',') } : null;
         }""")
         c.ok(bool(saved) and saved["n"] == 3, "그날 기록(day.draw)에 벡터 획 3개가 남는다", json.dumps(saved, ensure_ascii=False))
-        inkc = pg.evaluate("window.NurungjiTest.drawInkOf('#wdPage canvas[data-dk]')")
+        inkc = pg.evaluate("window.NurungjiTest.drawInkOf(\"#wdPage canvas[data-dk='d:2026-12-09']\")")
         c.ok(inkc > 0, "주간 칸 canvas 에 잉크가 찍힌다", str(inkc))
         pg.evaluate("window.NurungjiTest.setPenMode(false)")
         pg.wait_for_timeout(300)
@@ -420,13 +422,13 @@ def section_cd(c):
         pg.reload()
         pg.wait_for_timeout(1500)
         pg.evaluate(FIXED_DATE)
-        ink2 = pg.evaluate("window.NurungjiTest.drawInkOf('#wdPage canvas[data-dk]')")
+        ink2 = pg.evaluate("window.NurungjiTest.drawInkOf(\"#wdPage canvas[data-dk='d:2026-12-09']\")")
         c.ok(ink2 > 0, "새로 열어도 주간 칸에 그림이 남아 있다", str(ink2))
 
         # ---- D3. MEMO 칸
-        pg.evaluate("window.NurungjiTest.setPenMode(true)")
-        pg.wait_for_timeout(300)
-        pg.click("#wdPage .wd-wm .wd-wm-body")
+        # v1.5.8 — 주간 MEMO 칸도 판이 아니라 종이 위에 바로 긋는다. 판 자체(도구·저장 모양)는
+        #   예전 그대로인지 같은 호출로 확인한다.
+        pg.evaluate("async () => { await window.NurungjiTest.openDrawPad('wm', '2026-12-06', null); }")
         pg.wait_for_timeout(600)
         st2 = pg.evaluate("JSON.stringify(window.NurungjiTest.padState())")
         c.ok('"kind":"wm"' in st2, "MEMO 칸을 누르면 메모 손글씨 판이 열린다", st2)
@@ -450,7 +452,7 @@ def section_cd(c):
           const r = await window.NurungjiTest.buildMonthPrint(2026, 12);
           const pages = document.querySelectorAll('#yearPrint .year-page');
           const cv = document.querySelectorAll('#yearPrint canvas[data-dk]');
-          const inked = window.NurungjiTest.drawInkOf('#yearPrint canvas[data-dk]');
+          const inked = window.NurungjiTest.drawInkOf(\"#yearPrint canvas[data-dk='d:2026-12-09']\");
           window.NurungjiTest.clearYearPrint();
           return { pages: pages.length, canvases: cv.length, inked: inked };
         }""")

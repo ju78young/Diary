@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.5.7';
-    } catch (e) { return '1.5.7'; }
+      return v || '1.5.8';
+    } catch (e) { return '1.5.8'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1671,16 +1671,14 @@
     const wk = diaryWeekOf(start);
     revokeAll();
     unwatchPhotoLayers();                // 다시 그리기 전에 예전 칸 관찰을 놓는다
+    penInkReset();                       // 필기 세션도 새 종이에 맞춰 비운다 (획은 이미 저장됨)
     host.dataset.week = ymd(wk.start);
     host.innerHTML = await weekDiaryHtml(wk.year, wk, days, prevMap);
     fitAccCards(host);                     // 칸 폭이 정해진 뒤 3칸 카드 글자를 맞춘다 (v1.3.11)
     state.weekDays = days;
     $$('#wdPage .wd-day').forEach(b => b.addEventListener('click', () => {
       if (state.photoMode) return;          // 사진 배치 중에는 일간으로 넘어가지 않는다
-      if (state.penMode) {                  // ✍️ 손글씨 모드 — 그 칸에 바로 쓰고 그린다 (v1.5.7)
-        openDrawPad('day', b.dataset.date, b.querySelector('.wd-dbody'));
-        return;
-      }
+      if (state.penMode) return;            // ✍️ 필기 모드 — 종이 위에 바로 그린다 (v1.5.8)
       openDay(b.dataset.date);
     }));
     applyWeekZoom();                       // 칸 폭을 먼저 확정한 뒤에 사진을 앉힌다
@@ -1711,11 +1709,7 @@
       // 칸의 빈 종이 자리를 눌러도 그 자리에서 바로 쓴다 (사진·버튼은 제외)
       body.addEventListener('click', ev => {
         if (state.photoMode) return;
-        if (state.penMode) {              // ✍️ 손글씨 모드 — MEMO 칸도 바로 그린다 (v1.5.7)
-          ev.preventDefault(); ev.stopPropagation();
-          openDrawPad('wm', key, body);
-          return;
-        }
+        if (state.penMode) return;        // ✍️ 필기 모드 — 종이 위에 바로 그린다 (v1.5.8)
         const t = ev.target;
         if (!t || t === ta) return;
         if (t.closest && t.closest('.wd-ph, button, textarea')) return;
@@ -2010,7 +2004,7 @@
       return;
     }
     if (state.penMode) {
-      hint.textContent = '날짜 칸·MEMO 칸을 누르면 그 칸의 글 위에 손글씨·그림을 그립니다 · 애플 펜슬은 손바닥을 피해 펜으로만 그립니다';
+      hint.textContent = '종이 위에 바로 그립니다 — 칸에 펜을 대면 그 칸(글·사진 위)에 써지고, [✏️ 펜슬만] 이면 손가락은 종이를 밀어 봅니다';
       return;
     }
     hint.textContent = isWideLayout()
@@ -2747,25 +2741,42 @@
     paintWeekHint();
   }
 
-  /* ---------------- ✍️ 손글씨 모드 (v1.5.7)
-     켜면 주간 종이의 날짜 칸·MEMO 칸을 누를 때 손글씨 판이 열린다.
-     사진 배치와는 함께 켜지지 않는다(한 번에 하나만). */
+  /* ---------------- ✍️ 필기 모드 (v1.5.8) — 주간 종이 위에 바로 긋기
+     v1.5.7 은 칸을 누르면 전체 화면 손글씨 판이 열렸다. 사용자는 "난 그냥 글자도 적고 그림도
+     배치할 수 있어서 거기에다 줄도 치고 필기로 위에다 덮어서 쓰려고 했는데" 라 했고,
+     그 판은 종이와 따로 노는 느낌이었다. v1.5.8 은 판을 열지 않고 종이 위에 그대로 긋는다.
+     · 칸마다 이미 있는 투명 canvas(.draw-layer) 가 필기 모드에서 포인터를 직접 받는다
+     · 획은 펜을 댄 칸에만 쌓인다(칸 자동 매핑) — 좌표는 그 칸 본문 0~1, 굵기는 폭 %
+       라서 v1.5.7 판이 저장한 day.draw / weekMemo.draw 와 100% 같은 모양으로 이어진다
+     · 사진 배치와는 함께 켜지지 않는다(한 번에 하나만). */
   function setPenMode(on) {
-    state.penMode = !!on;
-    if (state.penMode && state.photoMode) setPhotoMode(false);
+    const next = !!on;
+    state.penMode = next;
+    if (next && state.photoMode) setPhotoMode(false);
+    if (next) prepareInkPage();          // 빈 칸에도 canvas 를 깔고 포인터를 연결한다
     paintPenMode();
-    if (state.penMode) toast('날짜 칸이나 MEMO 칸을 누르면 그 칸에 쓰고 그릴 수 있습니다', 3600);
+    if (next) toast('종이 위에 바로 씁니다 — 칸에 펜을 대면 그 칸에 쓰이고, 손가락은 [✏️ 펜슬만] 일 때 스크롤합니다', 4200);
   }
   function paintPenMode() {
     const host = $('#weekDiary');
-    if (host) host.classList.toggle('pen-mode', !!state.penMode);
+    if (host) {
+      host.classList.toggle('pen-mode', !!state.penMode);
+      host.classList.toggle('pen-pencil', !!(state.penMode && penInk.pencilOnly));
+    }
     const btn = $('#wzPen');
     if (btn) {
       btn.setAttribute('aria-pressed', state.penMode ? 'true' : 'false');
       btn.classList.toggle('solid', !!state.penMode);
-      btn.textContent = state.penMode ? '✍️ 쓰는 중' : '✍️ 손글씨';
+      btn.textContent = state.penMode ? '✍️ 필기 중' : '✍️ 필기 모드';
     }
+    const bar = $('#wdPenBar');
+    if (bar) bar.classList.toggle('hidden', !state.penMode);
+    paintPenBar();
     paintWeekHint();
+    // 필기 중에는 도구 막대가 아래 안내줄 자리를 쓰므로 안내줄은 숨긴다
+    const hintEl = $('#wdHint');
+    if (hintEl) hintEl.classList.toggle('hidden', !!state.penMode);
+    if (state.penMode) prepareInkPage();
   }
 
   /** 사진을 끌어 옮기기 / 모서리를 끌어 크기 바꾸기 (Pointer Events — 터치·마우스 공통)
@@ -4118,17 +4129,22 @@
   function drawCanvasHtml(prefix, dk) {
     return `<canvas class="draw-layer ${prefix}-draw" data-dk="${esc(dk)}" aria-hidden="true"></canvas>`;
   }
+  /** 그림 canvas 를 지금 칸 크기에 맞춰 픽셀 크기를 잡는다 (화면 배율·확대가 달라도 선 굵기 비례 유지) */
+  function sizeDrawCanvas(cv) {
+    const box = cv.getBoundingClientRect();
+    if (!box.width || !box.height) return false;      // 아직 화면에 앉지 않음 — 나중에 다시
+    const scale = Math.min(3, Math.max(1.5, 760 / Math.max(box.width, box.height)));
+    const w = Math.max(1, Math.round(box.width * scale));
+    const h = Math.max(1, Math.round(box.height * scale));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    return true;
+  }
   /** 화면에 놓인 canvas[data-dk] 들을 지금 칸 크기에 맞춰 그린다 */
   function paintDrawCanvases(root) {
     if (!root || !root.querySelectorAll) return;
     root.querySelectorAll('canvas[data-dk]').forEach(cv => {
-      const box = cv.getBoundingClientRect();
-      if (!box.width || !box.height) return;          // 아직 화면에 앉지 않음 — 나중에 다시
-      const scale = Math.min(3, Math.max(1.5, 760 / Math.max(box.width, box.height)));
-      const w = Math.max(1, Math.round(box.width * scale));
-      const h = Math.max(1, Math.round(box.height * scale));
-      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-      renderDraw(cv.getContext('2d'), drawMap.get(cv.dataset.dk), w, h);
+      if (!sizeDrawCanvas(cv)) return;
+      renderDraw(cv.getContext('2d'), drawMap.get(cv.dataset.dk), cv.width, cv.height);
     });
   }
 
@@ -4368,6 +4384,226 @@
       penPad.changed = true;
       renderPad();
     });
+  }
+
+  /* ---------------- ✍️ 주간 종이 위 직접 필기 (v1.5.8) ----------------
+     판을 열지 않는다. 종이의 칸마다 깔린 투명 canvas 가 포인터를 받아 그 자리에서 긋는다.
+       · 펜을 대기 시작한 칸을 그 획의 칸으로 정한다(칸 자동 매핑) — MEMO 칸은 그 주 일요일 기록
+       · 저장 모양은 v1.5.7 그대로 day.draw / weekMemo.draw (좌표 0~1 · 굵기 폭 %)
+       · 획이 끝날 때마다 그 칸만 저장한다(자동 저장) — 완료를 누르지 않아도 남는다 */
+  const penInk = {
+    pencilOnly: false,             // 아이패드·아이폰은 펜슬 우선 (openDrawPad 와 같은 규칙)
+    tool: 'pen', color: PEN_COLORS[0].c, size: 1.0,
+    cells: new Map(),              // dk -> { dk, kind, date, ar, strokes:[…] }
+    order: [],                     // 그은 순서대로 획 — 되돌리기는 마지막 획부터
+    cur: null, curCell: null, curCv: null, pointerId: null
+  };
+  if (isIpadLike()) penInk.pencilOnly = true;
+
+  /** 지금 종이에서 필기할 수 있는 칸들 — 날짜 칸 7개 + MEMO 칸 */
+  function inkCellsOfPage() {
+    const page = $('#wdPage');
+    if (!page) return [];
+    const out = [];
+    page.querySelectorAll('.wd-day').forEach(cell => {
+      const body = cell.querySelector('.wd-dbody');
+      if (body) out.push({ kind: 'day', date: cell.dataset.date, body });
+    });
+    const wm = page.querySelector('.wd-wm');
+    if (wm && wm.dataset.week) {
+      const body = wm.querySelector('.wd-wm-body');
+      if (body) out.push({ kind: 'wm', date: wm.dataset.week, body });
+    }
+    return out;
+  }
+  /** 필기 모드 — 빈 칸에도 투명 canvas 를 깔고 포인터를 연결한다 (그림이 있는 칸은 지금 크기로 다시 앉힌다) */
+  function prepareInkPage() {
+    const page = $('#wdPage');
+    if (!page) return;
+    inkCellsOfPage().forEach(({ kind, date, body }) => {
+      const dk = padKeyOf(kind, date);
+      let cv = body.querySelector('canvas.draw-layer');
+      if (!cv) {
+        cv = document.createElement('canvas');
+        cv.className = 'draw-layer wd-draw';
+        cv.dataset.dk = dk;
+        cv.setAttribute('aria-hidden', 'true');
+        body.appendChild(cv);
+      }
+      cv.dataset.dk = dk;
+      if (!sizeDrawCanvas(cv)) return;
+      renderDraw(cv.getContext('2d'), drawMap.get(dk) || null, cv.width, cv.height);
+      bindInkCanvas(cv);
+    });
+  }
+  function bindInkCanvas(cv) {
+    if (!cv || cv.dataset.inkBound === '1') return;
+    cv.dataset.inkBound = '1';
+    cv.addEventListener('pointerdown', inkDown);
+    cv.addEventListener('pointermove', inkMove);
+    cv.addEventListener('pointerup', inkUp);
+    cv.addEventListener('pointercancel', inkUp);
+    cv.addEventListener('lostpointercapture', inkUp);
+    cv.addEventListener('contextmenu', ev => ev.preventDefault());
+    // 필기 중 canvas 를 누른 것이 칸 단추(일간 보기)로 새어 나가지 않게
+    cv.addEventListener('click', ev => {
+      if (!state.penMode) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+    }, true);
+  }
+  /** 화면을 다시 그리면 예전 칸의 canvas 는 사라진다 — 획은 이미 저장됐으므로 세션만 비운다 */
+  function penInkReset() {
+    penInk.cells.clear();
+    penInk.order.length = 0;
+    penInk.cur = null; penInk.curCell = null; penInk.curCv = null; penInk.pointerId = null;
+  }
+  function inkMetaOf(dk) {
+    const wm = String(dk).charAt(0) === 'm';
+    return { dk: String(dk), kind: wm ? 'wm' : 'day', date: String(dk).slice(2) };
+  }
+  /** 그 칸의 지금 획들 — 처음 만질 때 기록(day.draw/weekMemo.draw)에서 이어받는다 (v1.5.7 호환) */
+  function penInkCellFor(dk) {
+    let cell = penInk.cells.get(dk);
+    if (cell) return cell;
+    const meta = inkMetaOf(dk);
+    const draw = drawOf(meta.kind, meta.date) || drawMap.get(dk) || null;
+    cell = {
+      dk: meta.dk, kind: meta.kind, date: meta.date,
+      ar: (draw && draw.ar) || 0,
+      strokes: draw ? draw.strokes.map(s => ({ m: s.m, c: s.c, s: s.s, p: s.p.slice() })) : []
+    };
+    penInk.cells.set(dk, cell);
+    return cell;
+  }
+  function inkCanvasOf(dk) {
+    const page = $('#wdPage');
+    if (!page) return null;
+    return Array.from(page.querySelectorAll('canvas.draw-layer')).find(cv => cv.dataset.dk === dk) || null;
+  }
+  function markInkTarget(cv, on) {
+    const body = cv && cv.parentElement;
+    if (body) body.classList.toggle('ink-on', !!on);
+  }
+  function inkPoint(ev, cv) {
+    const box = cv.getBoundingClientRect();
+    const x = (ev.clientX - box.left) / Math.max(1, box.width);
+    const y = (ev.clientY - box.top) / Math.max(1, box.height);
+    const pr = (typeof ev.pressure === 'number' && ev.pressure > 0) ? Math.min(1, ev.pressure) : 0.5;
+    return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)), p: pr };
+  }
+  function inkDown(ev) {
+    if (!state.penMode) return;
+    if (penInk.pencilOnly && ev.pointerType !== 'pen') return;      // 팜 리젝션 — 손가락은 종이를 민다
+    if (ev.pointerType === 'pen' && ev.button !== undefined && ev.button > 0) return;
+    if (penInk.pointerId != null) return;
+    const cv = ev.currentTarget;
+    if (!cv || !sizeDrawCanvas(cv)) return;
+    ev.preventDefault();
+    const pt = inkPoint(ev, cv);
+    const cell = penInkCellFor(cv.dataset.dk);
+    if (!(cell.ar > 0.1)) {
+      const box = cv.getBoundingClientRect();
+      cell.ar = Math.min(10, Math.max(0.1, box.width / Math.max(1, box.height)));
+    }
+    penInk.pointerId = ev.pointerId;
+    try { cv.setPointerCapture(ev.pointerId); } catch (e) { /* 무시 */ }
+    const st = {
+      m: penInk.tool === 'hi' ? 'hi' : (penInk.tool === 'er' ? 'er' : 'pen'),
+      c: penInk.tool === 'er' ? '#000000' : penInk.color,
+      s: penInk.size, p: [pt.x, pt.y, pt.p], _tap: true
+    };
+    cell.strokes.push(st);
+    penInk.order.push(st);
+    penInk.cur = st; penInk.curCell = cell; penInk.curCv = cv;
+    markInkTarget(cv, true);
+  }
+  function inkMove(ev) {
+    if (!state.penMode || penInk.pointerId !== ev.pointerId || !penInk.cur) return;
+    const cv = penInk.curCv;
+    if (!cv) return;
+    ev.preventDefault();
+    const pt = inkPoint(ev, cv);
+    const p = penInk.cur.p;
+    const n = p.length;
+    const lastX = p[n - 3], lastY = p[n - 2];
+    if (Math.abs(pt.x - lastX) * cv.width < 0.7 && Math.abs(pt.y - lastY) * cv.height < 0.7) return;
+    if (p.length >= PEN_MAX_POINTS * 3) { inkUp(ev); return; }
+    p.push(pt.x, pt.y, pt.p);
+    penInk.cur._tap = false;
+    paintStroke(cv.getContext('2d'),
+      { m: penInk.cur.m, c: penInk.cur.c, s: penInk.cur.s, p: [lastX, lastY, p[n - 1], pt.x, pt.y, pt.p] },
+      cv.width, cv.height);
+  }
+  function inkUp(ev) {
+    if (penInk.pointerId == null) return;
+    if (ev && ev.pointerId !== undefined && penInk.pointerId !== ev.pointerId) return;
+    const cv = penInk.curCv, cell = penInk.curCell, st = penInk.cur;
+    penInk.cur = null; penInk.curCell = null; penInk.curCv = null; penInk.pointerId = null;
+    if (cv) markInkTarget(cv, false);
+    if (!cell || !st) return;
+    if (st.p.length === 3) {
+      if (ev && ev.pointerType !== 'pen') {
+        // 손가락·마우스로 살짝 눌렀다 뗀 것 — 글을 쓰려던 게 아니므로 점을 남기지 않는다
+        const i = cell.strokes.indexOf(st);
+        if (i >= 0) cell.strokes.splice(i, 1);
+        const j = penInk.order.indexOf(st);
+        if (j >= 0) penInk.order.splice(j, 1);
+      } else if (cv) {
+        paintStroke(cv.getContext('2d'), st, cv.width, cv.height);
+      }
+    }
+    commitInkCell(cell).catch(e => toast('필기를 저장하지 못했습니다: ' + e.message, 3200));
+  }
+  /** 그 칸의 획을 기록에 담는다 — 획이 하나도 안 남으면 그림을 지운다 */
+  async function commitInkCell(cell) {
+    const inked = cell.strokes.some(s => s.m !== 'er');
+    const draw = (cell.strokes.length && inked)
+      ? {
+        v: 1, ar: cell.ar || 0.68,
+        strokes: cell.strokes.map(s => ({ m: s.m, c: s.c, s: s.s, p: s.p.slice() })),
+        ts: Date.now()
+      }
+      : null;
+    await writeDraw(cell.kind, cell.date, draw);
+  }
+  /** 되돌리기 — 이번에 그은 마지막 획부터 하나씩 */
+  async function undoInk() {
+    if (!state.penMode) return;
+    const st = penInk.order.pop();
+    if (!st) { toast('되돌릴 필기가 없습니다', 2000); return; }
+    let cell = null;
+    for (const c of penInk.cells.values()) {
+      const i = c.strokes.indexOf(st);
+      if (i >= 0) { c.strokes.splice(i, 1); cell = c; break; }
+    }
+    if (!cell) return;
+    const cv = inkCanvasOf(cell.dk);
+    if (cv && sizeDrawCanvas(cv)) renderDraw(cv.getContext('2d'), { strokes: cell.strokes }, cv.width, cv.height);
+    await commitInkCell(cell);
+  }
+  function toggleInkPencilOnly() {
+    penInk.pencilOnly = !penInk.pencilOnly;
+    paintPenMode();
+    toast(penInk.pencilOnly
+      ? '펜슬만 — 손가락으로는 종이를 밀거나 확대합니다 (손바닥이 긋지 않습니다)'
+      : '손가락·마우스로도 그립니다', 3200);
+  }
+  /** 도구 막대의 켜짐 표시 */
+  function paintPenBar() {
+    $$('#wdPenBar .wdp-tool').forEach(b => b.classList.toggle('on', b.dataset.pentool === penInk.tool));
+    $$('#wdPenBar .wdp-color').forEach(b => b.classList.toggle('on', b.dataset.pencolor === penInk.color));
+    $$('#wdPenBar .wdp-size').forEach(b => b.classList.toggle('on', Math.abs(Number(b.dataset.pensize) - penInk.size) < 0.01));
+    const colors = $('#wdpColors');
+    if (colors) colors.classList.toggle('hidden', penInk.tool === 'er');
+    const penBtn = $('#wdpPencil');
+    if (penBtn) {
+      penBtn.textContent = penInk.pencilOnly ? '✏️ 펜슬만' : '👆 손가락도';
+      penBtn.setAttribute('aria-pressed', penInk.pencilOnly ? 'true' : 'false');
+      penBtn.classList.toggle('solid', penInk.pencilOnly);
+    }
+    const hint = $('#wdpHint');
+    if (hint) hint.textContent = penInk.pencilOnly ? '손가락은 스크롤·확대' : '손가락·마우스로도 그립니다';
   }
 
   /* ---------------- 종합주가지수 (날짜 엄격 대조) ----------------
@@ -7810,7 +8046,7 @@
       }
       setPhotoMode(!state.photoMode);
     });
-    // ✍️ 손글씨 (v1.5.7) — 주간 종이의 칸을 눌러 그리는 모드
+    // ✍️ 필기 모드 (v1.5.8) — 주간 종이 위에 바로 그리는 모드 (팝업 없음)
     const wzPen = $('#wzPen');
     if (wzPen) wzPen.addEventListener('click', async () => {
       if (!(state.view === 'week' && state.weekMode === 'diary')) {
@@ -7820,6 +8056,28 @@
       }
       setPenMode(!state.penMode);
     });
+    // 필기 도구 막대 — 펜·형광펜·지우개·색·굵기·되돌리기·펜슬만·완료
+    {
+      $$('#wdPenBar .wdp-tool').forEach(b => b.addEventListener('click', () => {
+        penInk.tool = b.dataset.pentool;
+        paintPenBar();
+      }));
+      $$('#wdPenBar .wdp-color').forEach(b => b.addEventListener('click', () => {
+        penInk.color = b.dataset.pencolor;
+        if (penInk.tool === 'er') penInk.tool = 'pen';
+        paintPenBar();
+      }));
+      $$('#wdPenBar .wdp-size').forEach(b => b.addEventListener('click', () => {
+        penInk.size = Number(b.dataset.pensize) || 1;
+        paintPenBar();
+      }));
+      const wdpUndo = $('#wdpUndo');
+      if (wdpUndo) wdpUndo.addEventListener('click', () => { undoInk().catch(() => { /* 저장 실패는 토스트로 */ }); });
+      const wdpPencil = $('#wdpPencil');
+      if (wdpPencil) wdpPencil.addEventListener('click', toggleInkPencilOnly);
+      const wdpDone = $('#wdpDone');
+      if (wdpDone) wdpDone.addEventListener('click', () => setPenMode(false));
+    }
     // 손글씨 판 — 도구·색·굵기·되돌리기·저장
     {
       const dpCv = $('#dpCanvas');
@@ -8884,6 +9142,32 @@
     paintDayDraw,
     paintDrawCanvases,
     setPenMode,
+    openDrawPad,                     // 일간 카드·점검용 (v1.5.8 부터 주간 칸은 종이 위에 바로 긋는다)
+    // 미리보기·점검용: 주간 종이 위 직접 필기 (v1.5.8)
+    penInkState: () => ({
+      on: !!state.penMode, tool: penInk.tool, color: penInk.color, size: penInk.size,
+      pencilOnly: penInk.pencilOnly, order: penInk.order.length,
+      cells: Array.from(penInk.cells.values()).map(c => ({
+        dk: c.dk, kind: c.kind, date: c.date, ar: c.ar, strokes: c.strokes.length,
+        modes: c.strokes.map(s => s.m).join(',')
+      })),
+      bar: !!($('#wdPenBar') && !$('#wdPenBar').classList.contains('hidden')),
+      canvases: $$('#wdPage canvas.draw-layer').length
+    }),
+    penInkBox: dk => {
+      const cv = inkCanvasOf(dk);
+      if (!cv) return null;
+      const b = cv.getBoundingClientRect();
+      return { dk, x: b.x, y: b.y, w: b.width, h: b.height, px: cv.width, py: cv.height };
+    },
+    penInkInk: dk => {
+      const cv = inkCanvasOf(dk);
+      if (!cv) return -1;
+      const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 400) if (d[i]) n++;
+      return n;
+    },
     padState: () => ({
       on: penPad.on, kind: penPad.kind, date: penPad.date, ar: penPad.ar, tool: penPad.tool,
       color: penPad.color, size: penPad.size, pencilOnly: penPad.pencilOnly, changed: penPad.changed,
