@@ -224,6 +224,8 @@ def main():
     ok("sync.js — 구글 실제 오류 문구(googleErrText)", "function googleErrText" in sync_js)
     ok("sync.js — 동기화 진단", "async function diagnose" in sync_js)
     ok("sync.js — 일지(journal) 동기화", "journalRecord" in sync_js)
+    ok("sync.js — 박힌 클라이언트 값을 기기 설정에도 남김(덮어설치 대비)",
+       "settings.clientSecret = BAKED.clientSecret" in sync_js)
     ok("sync.js — 항목 설정(prefs) 동기화", "localPrefsOf" in sync_js and "prefs: localPrefsOf()" in sync_js)
     ok("styles.css — 종이 안쪽 여백 변수", "--wk-page-pad:4.6mm 5.6mm 4.2mm" in styles)
     ok("styles.css — 화면 종이가 그 여백을 쓴다", "padding:var(--wk-page-pad)" in styles)
