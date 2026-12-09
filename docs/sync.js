@@ -105,8 +105,10 @@
   function save() { try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch (e) { /* 용량 초과 등 */ } }
   /* 빌드에 박혀 있는 클라이언트(ID·보안 비밀)를 이 기기 설정에도 한 번 적어 둔다 (v1.5.9)
      — 앱을 새 판으로 덮어 설치할 때 공개 빌드(박은 값 없음)로 바뀌어도,
-       localStorage 의 이 값이 남아 폰 동기화가 끊기지 않는다. */
-  if (!IS_WEB && BAKED.clientId && !settings.clientId) {
+       localStorage 의 이 값이 남아 폰 동기화가 끊기지 않는다.
+     — 폰(안드로이드 브리지)에서만 한다. PC 는 config.json(서버)이 클라이언트 값을 갖고 있어
+       여기서 설정을 건드리면 오히려 서버 값을 덮을 수 있다. */
+  if (HAS_BRIDGE && !IS_WEB && BAKED.clientId && !settings.clientId) {
     settings.clientId = BAKED.clientId;
     settings.clientSecret = BAKED.clientSecret || '';
     save();
