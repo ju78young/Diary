@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.5.8';
-    } catch (e) { return '1.5.8'; }
+      return v || '1.5.9';
+    } catch (e) { return '1.5.9'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -549,8 +549,31 @@
       shopping: [],
       account: { amount: '', profit: '', pension: '', isa: '', note: '', photos: [], index: null },
       evCharge: '',                       // ⚡ 전기차 충전 금액 (숫자만, 원) — v1.2.1
+      journal: [],                        // 📔 일일일지 — {id, time, title, text} (v1.5.9)
       updatedAt: 0
     };
+  }
+  /** 📔 일일일지 항목 — 시간·제목·내용. 예전 기록에는 없으니 빈 배열로 둔다 (v1.5.9) */
+  function normalizeJournal(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (const it of list) {
+      if (!it || typeof it !== 'object') continue;
+      const time = normalizeHM(it.time || '');
+      const title = String(it.title == null ? '' : it.title).slice(0, 120);
+      const text = String(it.text == null ? '' : it.text).slice(0, 4000);
+      if (!title && !text && !time) continue;
+      out.push({ id: it.id || newId(), time: time, title: title, text: text, at: Number(it.at) || 0 });
+    }
+    return out.sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99'));
+  }
+  function journalOf(day) { return (day && Array.isArray(day.journal)) ? day.journal : []; }
+  /** 종이·PDF 칸에 적을 한 줄 — 제목이 있으면 제목, 없으면 내용 첫 줄 */
+  function journalLineText(it) {
+    const t = String((it && it.title) || '').trim();
+    if (t) return t;
+    const body = String((it && it.text) || '').replace(/\s*\n+\s*/g, ' ').trim();
+    return body.length > 44 ? body.slice(0, 44) + '…' : body;
   }
   function normalizeDay(d) {
     if (!d.meals || typeof d.meals !== 'object') d.meals = { breakfast: '', lunch: '', dinner: '', snack: '' };
@@ -573,6 +596,7 @@
     if (!Array.isArray(d.shopping)) d.shopping = [];
     if (!Array.isArray(d.schedules)) d.schedules = [];
     if (!Array.isArray(d.photos)) d.photos = [];
+    d.journal = normalizeJournal(d.journal);          // 📔 일일일지 (v1.5.9)
     // 주간 종이 MEMO 칸 (v1.4.0) — 그 주 일요일 기록에 담는다
     if (d.weekMemo && typeof d.weekMemo === 'object') normalizeWeekMemo(d.weekMemo);
     // ✍️ 손글씨·그림 (v1.5.7) — 벡터 획. 모양이 깨졌으면 없는 것으로 둔다
@@ -786,9 +810,117 @@
     googleNative: false, googleEmail: '', googleExpiresAt: 0, googleScopes: [],
     accountMode: 'auto',              // auto | off | always
     weatherPlace: null,               // ☁️ 날씨 지역 { name, lat, lon } — 비어 있으면 서울 (v1.5.7)
+    dayFields: null,                  // 📋 일간 화면에 보일 항목 (v1.5.9) — null 이면 모두 보임
+    dayFieldsAt: 0,                   // 이 설정을 마지막으로 바꾼 시각 (동기화에서 새것이 이긴다)
     lastExportAt: 0, lastBackupAt: 0, lastSyncAt: 0
   }, readJSON(localStorage.getItem(SETTINGS_KEY)) || {});
-  function saveSettings() { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
+  function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* 용량 초과 등 */ } }
+
+  /* ============================================================
+     📋 일간 화면 항목 켜고 끄기 (v1.5.9)
+     — 다른 사람에게 공개판을 건네면 ‘나는 필요 없는 항목’이 있다는 말에 맞춰,
+       일간 화면의 카드와 주간 종이·PDF 의 그 줄을 항목별로 숨길 수 있게 했다.
+     — 기본값은 **모두 보임(ON)** 이라 지금 쓰던 화면은 그대로다. 끈 항목만 false 로 저장한다.
+     — 저장: localStorage(settings.dayFields) · JSON 백업(prefs) · 드라이브 동기화(prefs)
+     ============================================================ */
+  const DAY_FIELD_DEFS = [
+    { k: 'weather', label: '☁️ 날씨', desc: '날씨 버튼 · 기온 메모 · 주간 칸 날씨' },
+    { k: 'shift', label: '🕒 근무현황', desc: '오전근무·휴무 같은 근무조' },
+    { k: 'ev', label: '⚡ 전기차 충전', desc: '충전 금액 · 이번 달 합계' },
+    { k: 'meds', label: '💊 약 복용', desc: '복용 체크 · 시간 · 약 메모' },
+    { k: 'mood', label: '😊 기분 · 상태', desc: '기분 이모티콘' },
+    { k: 'meals', label: '🍽️ 오늘의 식단', desc: '점심 · 저녁' },
+    { k: 'schedule', label: '📅 그날 스케줄', desc: '시간별 일정' },
+    { k: 'journal', label: '📔 일일일지', desc: '시간별 일지 항목 (추가·삭제)' },
+    { k: 'memo', label: '📝 하루 일과 메모', desc: '자유롭게 쓰는 메모' },
+    { k: 'photos', label: '🖼️ 사진 첨부', desc: '사진 고르기 · 종이에 붙이기' },
+    { k: 'draw', label: '✍️ 손글씨 · 그림', desc: '손글씨 판(종이의 그날 칸)' },
+    { k: 'account', label: '📊 내 계좌 현황', desc: '코스피 · 퇴직연금 · ISA' }
+  ];
+  const DAY_FIELD_KEYS = DAY_FIELD_DEFS.map(d => d.k);
+  /** 그 항목을 화면·종이·PDF 에 보일지 — 저장된 값이 없거나 true 면 보인다 (기본 모두 ON) */
+  function dayFieldsOn(key) {
+    const f = settings.dayFields;
+    if (!f || typeof f !== 'object') return true;
+    return f[key] !== false;
+  }
+  function dayFieldsComplete() {
+    const out = {};
+    DAY_FIELD_KEYS.forEach(k => { out[k] = dayFieldsOn(k); });
+    return out;
+  }
+  function setDayField(key, on) {
+    if (DAY_FIELD_KEYS.indexOf(key) < 0) return;
+    const next = dayFieldsComplete();
+    next[key] = !!on;
+    settings.dayFields = next;
+    settings.dayFieldsAt = Date.now();
+    saveSettings();
+    paintDayFields();
+  }
+  function resetDayFields() {
+    const all = {};
+    DAY_FIELD_KEYS.forEach(k => { all[k] = true; });
+    settings.dayFields = all;
+    settings.dayFieldsAt = Date.now();
+    saveSettings();
+    paintDayFields();
+  }
+  /** 일간 화면의 카드 중 꺼 둔 항목을 숨긴다 (계좌 카드의 개장일 규칙과 겹치지 않게 클래스로만) */
+  function paintDayFields() {
+    $$('#dayView [data-field]').forEach(el => {
+      const k = el.dataset.field;
+      el.classList.toggle('field-off', !dayFieldsOn(k));
+    });
+    paintDayFieldsPanel();
+  }
+  function paintDayFieldsPanel() {
+    const host = $('#dayFieldsList');
+    if (!host) return;
+    host.innerHTML = DAY_FIELD_DEFS.map(d => `
+      <label class="df-row" for="df_${d.k}">
+        <input type="checkbox" id="df_${d.k}" data-field-key="${d.k}"${dayFieldsOn(d.k) ? ' checked' : ''}>
+        <span class="df-label">${d.label}</span>
+        <span class="df-desc">${esc(d.desc)}</span>
+      </label>`).join('');
+    $$('#dayFieldsList input[data-field-key]').forEach(box => {
+      box.addEventListener('change', () => {
+        setDayField(box.dataset.fieldKey, box.checked);
+        refreshAfterFieldChange();
+      });
+    });
+    const note = $('#dayFieldsNote');
+    if (note) {
+      const off = DAY_FIELD_KEYS.filter(k => !dayFieldsOn(k)).length;
+      note.textContent = off
+        ? `${off}개 항목을 숨겼습니다 · 적어 둔 내용은 그대로 저장되어 있습니다`
+        : '모든 항목을 보입니다 (기본값)';
+    }
+  }
+  /** 항목을 켜고 끈 뒤 지금 보는 화면을 다시 그린다 — 주간 종이·PDF 도 같은 설정을 쓴다 */
+  function refreshAfterFieldChange() {
+    if (state.view === 'day') { renderDay().catch(() => {}); return; }
+    if (state.view === 'week' && state.weekMode === 'diary') { renderWeekDiary().catch(() => {}); return; }
+    if (state.view === 'week') { renderWeek().catch(() => {}); }
+  }
+  /** 동기화·백업에서 받은 항목 설정 — 더 새것일 때만 이 기기에 적용한다 */
+  function applyPrefs(prefs) {
+    if (!prefs || typeof prefs !== 'object') return false;
+    const ts = Number(prefs.updatedAt || prefs.dayFieldsAt || 0);
+    if (!prefs.dayFields || typeof prefs.dayFields !== 'object') return false;
+    if (ts && ts <= Number(settings.dayFieldsAt || 0)) return false;
+    const next = {};
+    DAY_FIELD_KEYS.forEach(k => { next[k] = prefs.dayFields[k] !== false; });
+    settings.dayFields = next;
+    settings.dayFieldsAt = ts || Date.now();
+    saveSettings();
+    paintDayFields();
+    refreshAfterFieldChange();
+    return true;
+  }
+  function prefsPayload() {
+    return { dayFields: dayFieldsComplete(), updatedAt: Number(settings.dayFieldsAt || 0) };
+  }
 
   /* ---------------- 안드로이드 브리지 ---------------- */
   const Bridge = window.NurungjiBridge || null;
@@ -1402,7 +1534,7 @@
     updateHeader();
   }
   function dayHasData(day) {
-    return !!(day.memo || day.schedules.length || day.photos.length || day.weather || day.shift || moodKeysOf(day).length
+    return !!(day.memo || day.schedules.length || journalOf(day).length || day.photos.length || day.weather || day.shift || moodKeysOf(day).length
       || day.meals.breakfast || day.meals.lunch || day.meals.dinner || day.meals.snack
       || day.meds.done || day.meds.note
       || evChargeOf(day) > 0
@@ -1416,26 +1548,26 @@
     btn.dataset.date = day.date;
 
     const wcls = wd === 0 ? ' sun' : (wd === 6 ? ' sat' : '');
-    const badge = day.shift && SHIFTS[day.shift] ? `<span class="badge ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].label}</span>` : '';
-    const weatherOpt = WEATHERS.find(w => w.k === day.weather);
+    const badge = (dayFieldsOn('shift') && day.shift && SHIFTS[day.shift]) ? `<span class="badge ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].label}</span>` : '';
+    const weatherOpt = dayFieldsOn('weather') ? WEATHERS.find(w => w.k === day.weather) : null;
     const wIco = weatherOpt ? `<span class="w-ico" title="${weatherOpt.label}">${weatherOpt.e}</span>` : '';
     const temp = day.temp ? `<span class="badge other">${esc(day.temp)}</span>` : '';
-    const medLabel = medTakenLabel(day.meds);
+    const medLabel = dayFieldsOn('meds') ? medTakenLabel(day.meds) : '';
     const medBadge = medLabel ? `<span class="badge med">💊 ${medLabel}</span>` : '';
     // 기분 배지 — 여럿이면 앞의 3개까지 이름과 함께, 나머지는 +n (v1.3.6)
-    const moods = moodOpts(day);
+    const moods = dayFieldsOn('mood') ? moodOpts(day) : [];
     const moodBadge = moods.length
       ? moods.slice(0, 3).map(m => `<span class="badge mood" title="${m.label}">${m.e} ${m.label}</span>`).join('') +
         (moods.length > 3 ? `<span class="badge mood" title="${esc(moodTitle(day))}">+${moods.length - 3}</span>` : '')
       : '';
   // ⚡ 전기차 충전 — 그날 금액, 말일이면 그 달 합계
-  const evSum = isMonthEnd(day.date) ? await evMonthSum(date.getFullYear(), date.getMonth() + 1) : null;
-  const evBadge = evHeadBadge(day, 'dc', evSum);
+  const evSum = (dayFieldsOn('ev') && isMonthEnd(day.date)) ? await evMonthSum(date.getFullYear(), date.getMonth() + 1) : null;
+  const evBadge = dayFieldsOn('ev') ? evHeadBadge(day, 'dc', evSum) : '';
 
     let body = '';
 
     // 스케줄 — 잘리지 않고 그대로 읽히게
-    const list = (day.schedules || []).slice().sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+    const list = dayFieldsOn('schedule') ? (day.schedules || []).slice().sort((a, b) => (a.time || '').localeCompare(b.time || '')) : [];
     if (list.length) {
       const show = list.slice(0, 5).map(s => `
         <div class="dc-sched-line${s.done ? ' done' : ''}">
@@ -1446,19 +1578,28 @@
       body += `<div class="dc-sec">${show}${more}</div>`;
     }
 
+    // 📔 일일일지 (v1.5.9)
+    if (dayFieldsOn('journal')) {
+      const all = journalOf(day);
+      if (all.length) {
+        body += `<div class="dc-sec">` + all.slice(0, 4).map(j => `<div class="dc-sched-line">${j.time ? `<span class="t">${esc(j.time)}</span>` : ''}<span class="n">${esc(journalLineText(j))}</span></div>`).join('') +
+          (all.length > 4 ? `<div class="dc-sched-line more">+${all.length - 4}개 더</div>` : '') + `</div>`;
+      }
+    }
+
     // 하루 일과 메모 (전문)
-    if (day.memo) body += `<div class="dc-memo">${esc(day.memo.trim())}</div>`;
+    if (dayFieldsOn('memo') && day.memo) body += `<div class="dc-memo">${esc(day.memo.trim())}</div>`;
 
     // 식단 (점심·저녁)
-    const mealLines = MEALS.filter(([k]) => day.meals[k])
-      .map(([k, l]) => `<div class="dc-meal"><b>${l}</b> ${esc(day.meals[k])}</div>`).join('');
+    const mealLines = dayFieldsOn('meals') ? MEALS.filter(([k]) => day.meals[k])
+      .map(([k, l]) => `<div class="dc-meal"><b>${l}</b> ${esc(day.meals[k])}</div>`).join('') : '';
     if (mealLines) body += `<div class="dc-sec">${mealLines}</div>`;
 
     // 약 메모
-    if (day.meds.note) body += `<div class="dc-meal">💊 ${esc(day.meds.note)}</div>`;
+    if (dayFieldsOn('meds') && day.meds.note) body += `<div class="dc-meal">💊 ${esc(day.meds.note)}</div>`;
 
     // 사진
-    if ((day.photos || []).length) {
+    if (dayFieldsOn('photos') && (day.photos || []).length) {
       const ids = day.photos.slice(0, 4).map(p => p.id);
       const urls = await Promise.all(ids.map(id => photoUrl(id, true)));
       body += `<div class="dc-photos">` + urls.map((u, idx) => u
@@ -1538,18 +1679,18 @@
   }
   /** 그날 칸의 머리 — 날짜·요일·근무조·날씨·기분 (+ 말일이면 ⚡ 그달 충전 합계) */
   function wdDayHead(day, d, wd, evSum) {
-    const sh = day.shift && SHIFTS[day.shift]
+    const sh = dayFieldsOn('shift') && day.shift && SHIFTS[day.shift]
       ? `<span class="wd-sh ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].short}</span>` : '';
-    const we = WEATHERS.find(w => w.k === day.weather);
-    const mo = moodEmojis(day, 3);
+    const we = dayFieldsOn('weather') ? WEATHERS.find(w => w.k === day.weather) : null;
+    const mo = dayFieldsOn('mood') ? moodEmojis(day, 3) : '';
     // 💊 약 복용은 일정란 대신 머리줄에 작은 배지로 (v1.3.0)
-    const med = day.meds && day.meds.done
+    const med = dayFieldsOn('meds') && day.meds && day.meds.done
       ? `<span class="wd-med" title="약 복용${day.meds.time ? ' ' + esc(day.meds.time) : ''}">💊</span>` : '';
     return `<div class="wd-dhead">
         <span class="wd-ddate">${mmd(d)}</span>
         <span class="wd-dwd${wd === 0 ? ' sun' : (wd === 6 ? ' sat' : '')}">${WEEKDAYS[wd]}</span>
         ${sh}${we ? `<span class="wd-w">${we.e}</span>` : ''}${mo ? `<span class="wd-mood" title="${esc(moodTitle(day))}">${mo}</span>` : ''}
-        ${med}${evHeadBadge(day, 'wd', evSum)}
+        ${med}${dayFieldsOn('ev') ? evHeadBadge(day, 'wd', evSum) : ''}
       </div>`;
   }
   /** 주간 장 왼쪽 위 MEMO 칸 — 칸을 눌러 바로 글을 쓰고, ＋ 사진으로 사진을 붙인다 (v1.4.0)
@@ -1618,9 +1759,9 @@
       const wd = d.getDay();
       // 사진은 날짜 칸 본문(계좌 줄 위)에 백분율 좌표로 놓는다 — PDF와 같은 좌표계
       // 처음엔 썸네일로 곧바로 그리고, 원본(또는 2000px 사본)이 준비되는 대로 갈아 끼운다 (v1.3.12)
-      const photos = await photoLayerHtml(day, 'wd', id => photoUrl(id, true));
+      const photos = dayFieldsOn('photos') ? await photoLayerHtml(day, 'wd', id => photoUrl(id, true)) : '';
       // ✍️ 손글씨 (v1.5.7) — 그 날 칸의 그림을 canvas 로 얹는다 (칸 위·사진 위에 잉크)
-      const drawCv = drawHasInk(day.draw) ? (drawMap.set('d:' + ds, day.draw), drawCanvasHtml('wd', 'd:' + ds)) : '';
+      const drawCv = (dayFieldsOn('draw') && drawHasInk(day.draw)) ? (drawMap.set('d:' + ds, day.draw), drawCanvasHtml('wd', 'd:' + ds)) : '';
       // 말일 칸에는 그 달 ⚡ 전기차 충전 합계를 머리줄에 함께 보여 준다
       const evSum = isMonthEnd(ds) ? await evMonthSum(d.getFullYear(), d.getMonth() + 1) : null;
       cells.push(`<button type="button" class="wd-cell wd-day${ds === tstr ? ' today' : ''}" data-date="${ds}"
@@ -1632,7 +1773,7 @@
                 ${dayCellInner(day, prevMap[ds], { skipAccount: true, prefix: 'wd' })}
               </div>
             </div>
-            ${accountOneLine(day, prevMap[ds], 'wd-acc-line')}
+            ${dayFieldsOn('account') ? accountOneLine(day, prevMap[ds], 'wd-acc-line') : ''}
             ${photos}
             ${drawCv}
           </div>
@@ -3567,6 +3708,7 @@
     // 옮기기 전에 적던 값은 그 날짜에 마저 저장하고, 포커스·지연 저장을 정리한다
     commitFocusedInput();
     flushDayEdits();
+    closeJournalEditor();                 // 다른 날로 오면 이전 날짜의 일지 편집은 접는다 (v1.5.9)
     state.day = dateStr;
     const data = await getDay(dateStr);
     if (seq !== dayLoad.seq) return;          // 그 사이 다른 날짜로 옮겼다 — 늦게 온 옛 결과는 버린다
@@ -3587,6 +3729,7 @@
     }
     const day = state.dayData;
     if (!day || day.date !== state.day) return;   // 화면 날짜와 기록이 어긋나면 그리지 않는다
+    paintDayFields();                             // 📋 꺼 둔 항목은 카드를 숨긴다 (v1.5.9)
 
     // 날씨
     const wrow = $('#weatherRow');
@@ -3660,6 +3803,7 @@
 
     await renderPhotoGrid(day);
     paintDayDraw(day);                     // ✍️ 손글씨 카드 (v1.5.7)
+    renderJournal(day);                    // 📔 일일일지 목록 (v1.5.9)
     $('#memoState').textContent = day.updatedAt ? '자동 저장 · ' + timeAgo(day.updatedAt) : '자동 저장';
     updateHeader();
   }
@@ -3686,6 +3830,124 @@
     const btn = $('#dayDrawBtn');
     if (btn) btn.textContent = draw ? '✍️ 고쳐 쓰기' : '✍️ 그리기';
     if (stateEl) stateEl.textContent = draw ? '주간 종이와 같은 그림' : '없음';
+  }
+
+  /* ============================================================
+     📔 일일일지 (v1.5.9)
+     — 하루 일과 메모(#memoInput)는 그대로 두고, 시간·제목·내용을 가진
+       일지 항목을 여러 개 쌓고 하나씩 지우거나 그날 일지를 통째로 비운다.
+     — 저장 모양은 day.journal = [{id, time, title, text, at}] 하나뿐이라
+       주간 종이·한 달/1년 PDF·JSON 백업·드라이브 동기화가 그대로 따라온다.
+     ============================================================ */
+  const jnState = { editingId: null };
+  function renderJournal(day) {
+    const host = $('#journalList');
+    if (!host) return;
+    const list = journalOf(day);
+    if (!list.length) {
+      host.innerHTML = `<div class="jn-empty">아직 적은 일지가 없습니다. ‘＋ 일지’로 시간과 내용을 남겨 보세요.</div>`;
+    } else {
+      host.innerHTML = list.map(it => `
+        <div class="jn-item" data-id="${esc(it.id)}">
+          <span class="jn-time">${it.time ? esc(it.time) : '—'}</span>
+          <span class="jn-body">
+            ${it.title ? `<b class="jn-title">${esc(it.title)}</b>` : ''}
+            ${it.text ? `<span class="jn-text">${esc(it.text)}</span>` : ''}
+          </span>
+          <button type="button" class="jn-del" data-act="del" aria-label="이 일지 지우기">✕</button>
+        </div>`).join('');
+      $$('.jn-item', host).forEach(row => {
+        const id = row.dataset.id;
+        row.querySelector('[data-act="del"]').addEventListener('click', async e => {
+          e.stopPropagation();
+          await deleteJournalEntry(id);
+        });
+        row.addEventListener('click', () => openJournalEditor(id));
+      });
+    }
+    const st = $('#journalState');
+    if (st) st.textContent = list.length ? `${list.length}개 · 자동 저장` : '자동 저장';
+  }
+  function openJournalEditor(id) {
+    const day = state.dayData;
+    const box = $('#journalEditor');
+    if (!day || !box) return;
+    jnState.editingId = id || null;
+    const it = id ? journalOf(day).find(x => x.id === id) : null;
+    $('#jnTime').value = it ? (it.time || '') : nowHM();
+    $('#jnTitle').value = it ? (it.title || '') : '';
+    $('#jnText').value = it ? (it.text || '') : '';
+    box.classList.remove('hidden');
+    const saveBtn = $('#jnSave');
+    if (saveBtn) saveBtn.textContent = it ? '고치기' : '추가';
+    setTimeout(() => { try { $('#jnTitle').focus(); } catch (e) { /* 무시 */ } }, 30);
+  }
+  function closeJournalEditor() {
+    jnState.editingId = null;
+    const box = $('#journalEditor');
+    if (box) box.classList.add('hidden');
+  }
+  async function saveJournalEntry() {
+    const day = state.dayData;
+    if (!day) return;
+    const editing = !!jnState.editingId;
+    const time = normalizeHM($('#jnTime').value);
+    const title = ($('#jnTitle').value || '').trim().slice(0, 120);
+    const text = ($('#jnText').value || '').trim().slice(0, 4000);
+    if (!title && !text) { toast('제목이나 내용을 하나는 적어 주세요', 2600); return; }
+    const list = journalOf(day).map(x => Object.assign({}, x));
+    if (editing) {
+      const it = list.find(x => x.id === jnState.editingId);
+      if (it) { it.time = time; it.title = title; it.text = text; it.at = it.at || Date.now(); }
+    } else {
+      list.push({ id: newId(), time: time, title: title, text: text, at: Date.now() });
+    }
+    day.journal = normalizeJournal(list);
+    day.updatedAt = Date.now();
+    await putDay(day);
+    closeJournalEditor();
+    renderDay();
+    toast(editing ? '일지를 고쳤습니다' : '일지를 남겼습니다', 2200);
+  }
+  async function deleteJournalEntry(id) {
+    const day = state.dayData;
+    if (!day) return;
+    const before = journalOf(day).slice();
+    const gone = before.find(x => x.id === id);
+    if (!gone) return;
+    day.journal = before.filter(x => x.id !== id);
+    day.updatedAt = Date.now();
+    await putDay(day);
+    renderDay();
+    toastUndo('일지를 지웠습니다', async () => {
+      const cur = await getDay(day.date);
+      cur.journal = normalizeJournal(journalOf(cur).concat([gone]));
+      cur.updatedAt = Date.now();
+      await putDay(cur);
+      if (state.day === day.date) { state.dayData = cur; renderDay(); }
+    }, 5000);
+  }
+  /** 그날 일지 통째로 비우기 — ‘하루 일과 메모’는 그대로 둔다 (v1.5.9) */
+  async function clearJournal() {
+    const day = state.dayData;
+    if (!day) return;
+    const n = journalOf(day).length;
+    if (!n) { toast('지울 일지가 없습니다', 2200); return; }
+    const ok = await confirmDialog('일일일지 비우기', `${day.date} 에 적은 일지 ${n}개를 지웁니다. ‘하루 일과 메모’는 그대로 남습니다.`);
+    if (!ok) return;
+    const before = journalOf(day).slice();
+    day.journal = [];
+    day.updatedAt = Date.now();
+    await putDay(day);
+    closeJournalEditor();
+    renderDay();
+    toastUndo(`일지 ${n}개를 비웠습니다`, async () => {
+      const cur = await getDay(day.date);
+      cur.journal = normalizeJournal(before);
+      cur.updatedAt = Date.now();
+      await putDay(cur);
+      if (state.day === day.date) { state.dayData = cur; renderDay(); }
+    }, 5000);
   }
   /* ---------------- 계좌 현황 ---------------- */
   const PATCH_NAME = '누룽지_다이어리_계좌패치.json';
@@ -5871,7 +6133,8 @@
       hits.push({
         kind: kind, label: label,
         snippet: o.snippet || searchSnippet(o.show != null ? o.show : match, terms),
-        schedId: o.schedId || ''
+        schedId: o.schedId || '',
+        itemId: o.itemId || ''
       });
     };
     (day.schedules || []).forEach(s => {
@@ -5881,6 +6144,12 @@
         (s.time ? s.time + ' ' : '') + title, { schedId: s.id || '' });
     });
     add('memo', '메모', day.memo);
+    // 📔 일일일지 (v1.5.9) — 항목마다 따로 찾고, 누르면 그 항목 줄로 간다
+    journalOf(day).forEach(j => {
+      const body = [j.title, j.text].filter(Boolean).join(' ').trim();
+      if (!body) return;
+      add('journal', '일지', (j.time ? j.time + ' ' : '') + body, { itemId: j.id || '' });
+    });
     // v1.5.4 — 주간 종이 왼쪽 위 MEMO 칸의 글도 찾는다 (사진 자리 좌표는 글자가 아니라 검색 대상이 아니다)
     if (day.weekMemo && typeof day.weekMemo === 'object') {
       const wmNote = normalizeWeekMemo(day.weekMemo).note;
@@ -6074,7 +6343,7 @@
     setTimeout(() => el.classList.remove('sr-flash'), 2100);
   }
   const DAY_FIELD_SEL = {
-    sched: '#scheduleList', todo: '#scheduleList', memo: '#memoInput',
+    sched: '#scheduleList', todo: '#scheduleList', memo: '#memoInput', journal: '#journalList',
     meal: '#mealList', shift: '#shiftRow', weather: '#weatherRow', temp: '#tempInput',
     ev: '#evCharge', med: '#medOnce', mednote: '#medNote', mood: '#moodRow', accnote: '#accNote'
   };
@@ -6109,6 +6378,9 @@
     let el = null;
     if (ds.sched && ds.kind !== 'memo') {
       el = $('#scheduleList .sch-item[data-id="' + ds.sched + '"]');
+    }
+    if (!el && ds.kind === 'journal' && ds.item) {
+      el = $('#journalList .jn-item[data-id="' + ds.item + '"]');
     }
     if (!el && DAY_FIELD_SEL[ds.kind]) el = $(DAY_FIELD_SEL[ds.kind]);
     flashEl(el);
@@ -6223,8 +6495,26 @@
     await Promise.all(tasks);
   }
 
-  async function savePdf() {
-    // 1년 PDF를 만든 직후라면 그 인쇄용 페이지를 먼저 치운다(현재 화면이 가려지지 않게)
+  /* 인쇄 직전 준비 (v1.5.9)
+     — 안드로이드 WebView 는 인쇄 창을 연 순간의 화면을 찍는다. 사진(blob) 디코딩이나
+       글꼴·레이아웃이 끝나기 전에 열면 빈 장·회색 장이 나오거나 아예 출력되지 않았다.
+     — 사진 decode() · 글꼴 · 두 번의 프레임을 기다린 뒤 장수를 확인해 돌려준다. */
+  async function awaitPrintReady(root) {
+    const host = root || $('#yearPrint');
+    const imgs = host ? Array.from(host.querySelectorAll('img')) : [];
+    await Promise.all(imgs.map(img => {
+      if (typeof img.decode !== 'function') return Promise.resolve();
+      if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+      return img.decode().catch(() => { /* 깨진 사진은 그대로 둔다 */ });
+    }));
+    try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) { /* 무시 */ }
+    await new Promise(r => { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(r)); else setTimeout(r, 60); });
+    const pages = host ? host.children.length : 0;
+    const undecoded = imgs.filter(i => i.naturalWidth === 0).length;
+    return { pages, images: imgs.length, undecoded };
+  }
+
+  async function savePdf() {    // 1년 PDF를 만든 직후라면 그 인쇄용 페이지를 먼저 치운다(현재 화면이 가려지지 않게)
     if (document.body.classList.contains('year-mode')) clearYearPrint();
     // 주간 다이어리 화면이면 그 주간 장 한 장만 A4 가로로 (v1.3.9)
     if (state.view === 'week' && state.weekMode === 'diary' && state.diaryPage === 'week') {
@@ -6286,7 +6576,8 @@
     busy(true, '이번 주 다이어리를 A4 가로 한 장으로 만드는 중…');
     try {
       const r = await buildWeekPrintHere();
-      await new Promise(res => setTimeout(res, 200));      // 레이아웃·사진 디코딩 여유
+      const ready = await awaitPrintReady();          // 사진 디코딩·글꼴·레이아웃을 끝낸 뒤 인쇄 (v1.5.9)
+      if (!ready.pages) throw new Error('인쇄할 주간 장을 만들지 못했습니다');
       if (hasBridge && typeof Bridge.saveAsPdfLandscape === 'function') {
         Bridge.saveAsPdfLandscape(title);
       } else if (hasBridge && typeof Bridge.saveAsPdf === 'function') {
@@ -6364,14 +6655,14 @@
   }
   function yearHead(day, evSum) {
     if (!day) return '';
-    const sh = day.shift && SHIFTS[day.shift]
+    const sh = dayFieldsOn('shift') && day.shift && SHIFTS[day.shift]
       ? `<span class="yw-sh ${SHIFTS[day.shift].cls}">${SHIFTS[day.shift].short}</span>` : '';
-    const we = WEATHERS.find(w => w.k === day.weather);
-    const mo = moodEmojis(day, 3);
-    const med = day.meds && day.meds.done ? `<span class="yw-med" title="약 복용">💊</span>` : '';
+    const we = dayFieldsOn('weather') ? WEATHERS.find(w => w.k === day.weather) : null;
+    const mo = dayFieldsOn('mood') ? moodEmojis(day, 3) : '';
+    const med = dayFieldsOn('meds') && day.meds && day.meds.done ? `<span class="yw-med" title="약 복용">💊</span>` : '';
     return sh + (we ? `<span class="yw-w">${we.e}</span>` : '') +
       (mo ? `<span class="yw-mood" title="${esc(moodTitle(day))}">${mo}</span>` : '') +
-      med + evHeadBadge(day, 'yw', evSum);
+      med + (dayFieldsOn('ev') ? evHeadBadge(day, 'yw', evSum) : '');
   }
   function shortWon(n) {
     const v = Math.round(Number(n) || 0);
@@ -6482,17 +6773,29 @@
     opts = opts || {};
     const P = opts.prefix || 'yw';
     let out = '';
-    const list = (day.schedules || []).slice().sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-    for (const s of list) {
-      out += `<div class="${P}-line">${s.time ? `<b>${esc(s.time)}</b> ` : ''}${esc(s.title)}${s.done ? ' <span class="${P}-done">✓</span>' : ''}</div>`;
+    if (dayFieldsOn('schedule')) {
+      const list = (day.schedules || []).slice().sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+      for (const s of list) {
+        out += `<div class="${P}-line">${s.time ? `<b>${esc(s.time)}</b> ` : ''}${esc(s.title)}${s.done ? ' <span class="${P}-done">✓</span>' : ''}</div>`;
+      }
     }
-    const meals = [['점심', day.meals.lunch], ['저녁', day.meals.dinner]]
-      .filter(([, v]) => v).map(([l, v]) => `${l} ${esc(v)}`);
-    if (meals.length) out += `<div class="${P}-meal">${meals.join(' · ')}</div>`;
-    if (day.meds.note) out += `<div class="${P}-note">${esc(day.meds.note)}</div>`;
+    // 📔 일일일지 (v1.5.9) — 시간 + 제목(없으면 내용 첫 줄)
+    if (dayFieldsOn('journal')) {
+      for (const j of journalOf(day)) {
+        const t = journalLineText(j);
+        if (!t) continue;
+        out += `<div class="${P}-jn">${j.time ? `<i>${esc(j.time)}</i> ` : ''}${esc(t)}</div>`;
+      }
+    }
+    if (dayFieldsOn('meals')) {
+      const meals = [['점심', day.meals.lunch], ['저녁', day.meals.dinner]]
+        .filter(([, v]) => v).map(([l, v]) => `${l} ${esc(v)}`);
+      if (meals.length) out += `<div class="${P}-meal">${meals.join(' · ')}</div>`;
+    }
+    if (dayFieldsOn('meds') && day.meds.note) out += `<div class="${P}-note">${esc(day.meds.note)}</div>`;
     const memo = (day.memo || '').trim();
-    if (memo) out += `<div class="${P}-memo">${esc(opts.short ? memo.split('\n')[0].slice(0, 44) : memo)}</div>`;
-    if (!opts.skipAccount) out += accountOneLine(day, prevTotal);
+    if (dayFieldsOn('memo') && memo) out += `<div class="${P}-memo">${esc(opts.short ? memo.split('\n')[0].slice(0, 44) : memo)}</div>`;
+    if (!opts.skipAccount && dayFieldsOn('account')) out += accountOneLine(day, prevTotal);
     return out;
   }
 
@@ -6549,9 +6852,9 @@
       const isOut = d.getFullYear() !== year;
       const wd = d.getDay();
       // 앱에서 맞춰 둔 사진 자리·크기를 그대로 (같은 백분율 좌표)
-      const photos = await photoLayerHtml(day, 'yw', id => yearPhotoUrl(id, photoMaxSide));
+      const photos = dayFieldsOn('photos') ? await photoLayerHtml(day, 'yw', id => yearPhotoUrl(id, photoMaxSide)) : '';
       // ✍️ 손글씨 (v1.5.7) — PDF 장도 같은 canvas (칸 위에 그대로 인쇄된다)
-      const drawCv = drawHasInk(day.draw) ? (drawMap.set('d:' + ds, day.draw), drawCanvasHtml('yw', 'd:' + ds)) : '';
+      const drawCv = (dayFieldsOn('draw') && drawHasInk(day.draw)) ? (drawMap.set('d:' + ds, day.draw), drawCanvasHtml('yw', 'd:' + ds)) : '';
       // 말일 칸에는 그 달 ⚡ 전기차 충전 합계를 머리줄에 함께 적는다
       const evSum = isMonthEnd(ds) ? evSumOf(days, d.getFullYear(), d.getMonth() + 1) : null;
       cells.push(`<div class="yw-cell yw-day${isOut ? ' out' : ''}" data-date="${ds}">
@@ -6566,7 +6869,7 @@
                 ${dayCellInner(day, prevMap[ds], { skipAccount: true })}
               </div>
             </div>
-            ${accountOneLine(day, prevMap[ds], 'yw-acc-line')}
+            ${dayFieldsOn('account') ? accountOneLine(day, prevMap[ds], 'yw-acc-line') : ''}
             ${photos}
             ${drawCv}
           </div>
@@ -6676,7 +6979,8 @@
       closeSettings();
       const r = await buildYearPrint(year);
       busy(true, `${r.pages}장을 인쇄 창으로 넘기는 중…`);
-      await new Promise(res => setTimeout(res, 150));   // 레이아웃·사진 디코딩 여유
+      const ready = await awaitPrintReady();           // 사진 디코딩·글꼴·레이아웃 끝낸 뒤 인쇄 (v1.5.9)
+      if (!ready.pages) throw new Error('인쇄할 장을 만들지 못했습니다 (기록이 비어 있는지 확인해 주세요)');
       const title = `${year}년 누룽지 다이어리 (${r.pages}장)`;
       if (hasBridge && typeof Bridge.saveAsPdfLandscape === 'function') {
         Bridge.saveAsPdfLandscape(title);
@@ -6706,7 +7010,8 @@
       closeSettings();
       const r = await buildMonthPrint(year, month);
       busy(true, `${r.pages}장을 인쇄 창으로 넘기는 중…`);
-      await new Promise(res => setTimeout(res, 150));
+      const ready = await awaitPrintReady();           // 사진 디코딩·글꼴·레이아웃 끝낸 뒤 인쇄 (v1.5.9)
+      if (!ready.pages) throw new Error('인쇄할 장을 만들지 못했습니다 (그 달 기록이 비어 있는지 확인해 주세요)');
       const title = `${year}년 ${month}월 누룽지 다이어리 (${r.pages}장)`;
       if (hasBridge && typeof Bridge.saveAsPdfLandscape === 'function') {
         Bridge.saveAsPdfLandscape(title);
@@ -6743,7 +7048,7 @@
       out.push({
         date: d.date, weather: d.weather || null, temp: d.temp || '', shift: d.shift || null,
         mood: d.mood || '', moods: moodKeysOf(d),          // v1.3.6 — 여러 개(예전 mood 도 함께 담는다)
-        memo: d.memo || '', schedules: d.schedules || [], photos,
+        memo: d.memo || '', schedules: d.schedules || [], journal: journalOf(d), photos,
         evCharge: d.evCharge || '',          // ⚡ 전기차 충전 금액 (v1.2.1)
         meals: d.meals || { breakfast: '', lunch: '', dinner: '', snack: '' },
         meds: d.meds || { done: false, time: '', note: '', morning: false, lunch: false, evening: false },
@@ -6756,7 +7061,8 @@
     }
     return {
       app: 'nurungji-weekly-diary', version: 3, appVersion: APP_VERSION,
-      exportedAt: new Date().toISOString(), days: out, months: await exportMonths(), memos: await exportMemos()
+      exportedAt: new Date().toISOString(), prefs: prefsPayload(),
+      days: out, months: await exportMonths(), memos: await exportMemos()
     };
   }
   /** 주간 종이 MEMO 칸 — 글과 사진을 백업에 함께 담는다 (v1.4.0) */
@@ -6920,6 +7226,22 @@
         seen.add(key);
         merged.schedules.push({ id: s.id || newId(), time: s.time || '', title: s.title || '', done: !!s.done, src: s.src });
       }
+      // 📔 일일일지 (v1.5.9) — 같은 id 는 한 번만, 같은 시간·제목·내용도 한 번만 담는다
+      if (Array.isArray(d.journal)) {
+        const have = new Set((merged.journal || []).map(j => j.id));
+        const same = new Set((merged.journal || []).map(j => (j.time || '') + '|' + (j.title || '') + '|' + (j.text || '')));
+        const add = [];
+        for (const j of d.journal) {
+          if (!j || typeof j !== 'object') continue;
+          const key = (j.time || '') + '|' + (j.title || '') + '|' + (j.text || '');
+          if ((j.id && have.has(j.id)) || same.has(key)) continue;
+          if (!j.title && !j.text) continue;
+          add.push({ id: j.id || newId(), time: normalizeHM(j.time || ''), title: String(j.title || ''), text: String(j.text || ''), at: Number(j.at) || 0 });
+          if (j.id) have.add(j.id);
+          same.add(key);
+        }
+        merged.journal = normalizeJournal((merged.journal || []).concat(add));
+      }
       merged.photos = (mode === 'merge' ? (merged.photos || []) : []);
       const haveIds = new Set(merged.photos.map(p => p.id));
       for (const p of (d.photos || [])) {
@@ -7042,6 +7364,8 @@
       await putMemo(cur);
       memoCount++;
     }
+    // 📋 일간 화면 항목 설정 (v1.5.9) — 백업에 함께 담아 기기를 옰길 때도 그대로
+    if (obj.prefs && typeof obj.prefs === 'object') applyPrefs(obj.prefs);
     return { days: n, photos: photoCount, months: monthCount, memos: memoCount };
   }
   async function makeThumb(blob) {
@@ -7314,7 +7638,8 @@
     const memoTxt = memo.replace(/\n/g, '');
     const memoLines = memo ? Math.max(memo.split('\n').length, Math.ceil(memoTxt.length / 20)) : 0;
     const extras = ((day.meds && day.meds.note) ? 1 : 0)
-      + ((day.meals && (day.meals.lunch || day.meals.dinner)) ? 1 : 0);
+      + ((day.meals && (day.meals.lunch || day.meals.dinner)) ? 1 : 0)
+      + journalOf(day).length;          // 📔 일일일지도 칸을 차지한다 (v1.5.9)
     const lines = sched + memoLines + extras;
     // v1.3.0 — 일정 4개 이상이거나 8줄을 넘을 때만 그 칸만 살짝 좁힌다
     if (sched >= 6 || lines >= 12) return ' dense2';
@@ -7611,6 +7936,7 @@
     paintGoogle();
     updateSyncLabels();
     paintAccMode();
+    paintDayFields();
     paintWeatherPlace();
     refreshGoogleState();
     fillYearOptions().catch(() => { /* 목록을 채우지 못해도 창은 열린다 */ });
@@ -7989,6 +8315,13 @@
         state.pdfMonth = p.month;
         paintMonthPdfNote();
       });
+    });
+    $('#dayFieldsReset').addEventListener('click', () => {
+      resetDayFields();
+      const note = $('#dayFieldsNote');
+      if (note) note.textContent = '모든 항목을 보입니다 (기본값)';
+      refreshAfterFieldChange();
+      toast('일간 항목을 모두 보이게 되돌렸습니다', 2400);
     });
     $('#settingsBtn').addEventListener('click', openSettings);
     // v1.5.5 — 설정 [업데이트 확인]
@@ -8410,6 +8743,19 @@
       $('#scheduleEditor').classList.add('hidden');
       renderDay();
     });
+
+    // 📔 일일일지 (v1.5.9) — 항목 추가·고치기·개별 삭제·그날 일지 비우기
+    $('#addJournal').addEventListener('click', () => {
+      const box = $('#journalEditor');
+      const open = !box.classList.contains('hidden') && !jnState.editingId;
+      if (open) { closeJournalEditor(); return; }
+      openJournalEditor(null);
+    });
+    $('#jnNow').addEventListener('click', () => { $('#jnTime').value = nowHM(); try { $('#jnTitle').focus(); } catch (e) { /* 무시 */ } });
+    $('#jnSave').addEventListener('click', saveJournalEntry);
+    $('#jnTitle').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveJournalEntry(); } });
+    $('#jnCancel').addEventListener('click', closeJournalEditor);
+    $('#clearJournal').addEventListener('click', clearJournal);
 
     // 약 복용: 하루 1회 체크 → 누른 시각을 바로 기록, 다시 누르면 해제(시간 초기화)
     $('#medToggle').addEventListener('click', async () => {
@@ -8851,6 +9197,15 @@
     }
   };
 
+  /* 바깥(sync.js)에서 쓰는 창구 — 항목 설정을 동기화 파일과 주고받는다 (v1.5.9) */
+  window.NurungjiDiary = {
+    applyPrefs: prefs => applyPrefs(prefs),
+    prefs: () => prefsPayload(),
+    dayFields: () => dayFieldsComplete(),
+    setDayField: (k, on) => { setDayField(k, on); return dayFieldsComplete(); },
+    resetDayFields: () => { resetDayFields(); return dayFieldsComplete(); }
+  };
+
   /* ---------------- 시작 ---------------- */
   // 미리보기(브라우저)에서만 열리는 점검용 창구 — 드라이브 패치 병합을 자동 점검에 쓴다.
   if (!hasBridge) window.NurungjiTest = {
@@ -8876,8 +9231,26 @@
     printYearDiary,
     buildMonthPrint,
     printMonthDiary,
+    awaitPrintReady,
     buildBackup,
     applyBackup,
+    // 📔 일일일지 · 📋 항목 켜기/끄기 (v1.5.9)
+    journalOf,
+    journalLineText,
+    normalizeJournal,
+    openDay,
+    renderJournal,
+    openJournalEditor,
+    closeJournalEditor,
+    saveJournalEntry,
+    deleteJournalEntry,
+    clearJournal,
+    dayCellInner,
+    dayFields: () => dayFieldsComplete(),
+    setDayField: (k, on) => { setDayField(k, on); return dayFieldsComplete(); },
+    resetDayFields: () => { resetDayFields(); return dayFieldsComplete(); },
+    applyPrefs: p => applyPrefs(p),
+    prefs: () => prefsPayload(),
     openCropModal,
     applyCrop,
     closeCropModal,

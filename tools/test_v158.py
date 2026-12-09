@@ -26,6 +26,7 @@ import functools
 import http.server
 import json
 import os
+import re
 import pathlib
 import re
 import socketserver
@@ -75,13 +76,16 @@ def section_a(c):
     gradle = read(ROOT / "app" / "build.gradle.kts")
 
     # 버전
-    c.ok("app.js?v=1.5.8" in idx and "styles.css?v=1.5.8" in idx, "index.html 버전 1.5.8")
-    c.ok("nurungji-diary-1.5.8" in sw, "sw.js 캐시 1.5.8")
-    c.ok("const VERSION = '1.5.8'" in syn, "sync.js VERSION 1.5.8")
-    c.ok('APP_VERSION = "1.5.8"' in srv, "server.py APP_VERSION 1.5.8")
-    c.ok('VERSION = "1.5.8"' in read(DESKTOP / "build_pc.py"), "build_pc.py VERSION 1.5.8")
-    c.ok('versionName = "1.5.8"' in gradle and "versionCode = 41" in gradle, "gradle 1.5.8 / code 41")
-    c.ok("'1.5.8'" in app.split("\n")[14], "app.js 기본 버전 1.5.8")
+    # v1.5.9 부터는 버전을 build.gradle 한 곳에서 읽어 서로 맞는지만 본다 (릴리스마다 갱신)
+    _m = re.search(r'versionName = "([^"]+)"', gradle)
+    VER = _m.group(1) if _m else ""
+    c.ok(VER and ("app.js?v=" + VER) in idx and ("styles.css?v=" + VER) in idx, "index.html 버전 " + VER)
+    c.ok(("nurungji-diary-" + VER) in sw, "sw.js 캐시 " + VER)
+    c.ok(("const VERSION = '" + VER + "'") in syn, "sync.js VERSION " + VER)
+    c.ok(('APP_VERSION = "' + VER + '"') in srv, "server.py APP_VERSION " + VER)
+    c.ok(('VERSION = "' + VER + '"') in read(DESKTOP / "build_pc.py"), "build_pc.py VERSION " + VER)
+    c.ok(("versionName = \"" + VER + "\"") in gradle and "versionCode = 42" in gradle, "gradle " + VER + " / code 42")
+    c.ok(("'" + VER + "'") in app.split("\n")[14], "app.js 기본 버전 " + VER)
 
     # 주간 툴바 토글 · 도구 막대
     c.ok('id="wzPen"' in idx and "✍️ 필기 모드" in idx, "주간 툴바 [✍️ 필기 모드] 토글")

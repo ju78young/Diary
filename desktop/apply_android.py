@@ -56,7 +56,7 @@ def patch_bridge(app_dir, version):
 def patch_html(app_dir):
     path = app_dir / "app" / "src" / "main" / "assets" / "www" / "index.html"
     text = path.read_text(encoding="utf-8")
-    if 'src="sync.js"' in text:
+    if re.search(r'src="sync\.js(\?[^"]*)?"', text):          # ?v=1.5.9 처럼 버전이 붙어 있어도 있다고 본다
         print("  index.html — 이미 들어 있음")
         return
     if '<script src="app.js"></script>' in text:
@@ -66,6 +66,22 @@ def patch_html(app_dir):
         text = text.replace("</body>", '<script src="sync.js"></script>\n</body>')
     path.write_text(text, encoding="utf-8")
     print("  index.html → sync.js 추가")
+
+
+def patch_baked(text, client_id, client_secret):
+    """sync.js 의 BAKED(OAuth 클라이언트)를 이 빌드의 값으로 박는다 (v1.5.9).
+
+    v1.5.6b 이후 sync.js 에서 __NURUNGJI_*__ 자리표시자가 사라져(빈 BAKED)
+    기존 replace 만으로는 아무것도 들어가지 않았다 — 개인용 APK 에 클라이언트 ID·
+    보안 비밀이 빠진 채로 빌드되어 폰 동기화가 조용히 실패할 수 있었다.
+    """
+    text = text.replace("__NURUNGJI_CLIENT_ID__", client_id or "")
+    text = text.replace("__NURUNGJI_CLIENT_SECRET__", client_secret or "")
+    text = re.sub(
+        r"let BAKED = \{ clientId: '[^']*', clientSecret: '[^']*' \};",
+        "let BAKED = { clientId: '%s', clientSecret: '%s' };" % (client_id or "", client_secret or ""),
+        text, count=1)
+    return text
 
 
 def main():
@@ -82,10 +98,13 @@ def main():
         sys.exit("앱 폴더가 아닙니다: %s" % app_dir)
     print("폰 앱에 동기화 넣기:", app_dir)
     text = SYNC_JS.read_text(encoding="utf-8")
-    text = text.replace("__NURUNGJI_CLIENT_ID__", args.client_id or "")
-    text = text.replace("__NURUNGJI_CLIENT_SECRET__", args.client_secret or "")
+    text = patch_baked(text, args.client_id, args.client_secret)
     (www / "sync.js").write_text(text, encoding="utf-8")
-    print("  sync.js 복사 (%d bytes)" % len(text.encode("utf-8")))
+    baked = re.search(r"let BAKED = \{ clientId: '([^']*)', clientSecret: '([^']*)' \};", text)
+    print("  sync.js 복사 (%d bytes) · 클라이언트 ID %s · 보안 비밀 %s" % (
+        len(text.encode("utf-8")),
+        "있음" if (baked and baked.group(1)) else "없음",
+        "있음" if (baked and baked.group(2)) else "없음"))
     patch_html(app_dir)
     bump_version(app_dir, args.version, args.code)
     patch_js(app_dir, args.version)

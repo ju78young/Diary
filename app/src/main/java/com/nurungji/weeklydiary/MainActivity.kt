@@ -170,6 +170,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        /* v1.5.9 — PDF 출력 수정의 핵심.
+           안드로이드 L 부터 WebView 는 ‘지금 보이는 부분’만 그린다. 그 상태로 인쇄하면
+           화면 밖으로 넘어간 장(한 달·1년 PDF 의 2장째부터)이 빈 장으로 찍히거나
+           아예 출력되지 않았다. 이 함수는 WebView 를 만들기 **전에** 불러야 한다. */
+        try {
+            WebView.enableSlowWholeDocumentDraw()
+        } catch (t: Throwable) {
+            // 오래된 기기 — 그대로 진행한다
+        }
         setContentView(R.layout.activity_main)
 
         webView = findViewById(R.id.webView)
@@ -291,6 +300,9 @@ class MainActivity : ComponentActivity() {
                     .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                     .build()
                 pm.print(title, adapter, attrs)
+                // 인쇄 창이 뜨면 앱 화면은 비켜 준다 — 시스템이 인쇄할 내용을 찍는 동안
+                // 다른 창이 위에 남아 있으면 빈 장이 되기 쉽다 (v1.5.9)
+                Toast.makeText(this, "인쇄 대상에서 ‘PDF로 저장’을 고르세요", Toast.LENGTH_LONG).show()
             } catch (t: Throwable) {
                 Toast.makeText(this, "PDF 저장 창을 열 수 없습니다: ${t.message}", Toast.LENGTH_LONG).show()
             }

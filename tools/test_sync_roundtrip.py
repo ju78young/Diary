@@ -200,7 +200,8 @@ def main():
             check(bool(r and r.get("ok")), "PC 첫 동기화 %s" % (r,))
             st = api("/api/mock/state")
             sync_files = [f for f in st["files"] if f["name"] == SYNC_NAME]
-            check(len(sync_files) == 1 and sync_files[0]["size"] < 400,
+            # v1.5.9 — 빈 파일에도 prefs(일간 항목 설정)가 들어가 400B 를 조금 넘는다
+            check(len(sync_files) == 1 and sync_files[0]["size"] < 700,
                   "빈 동기화 파일 1개 생성 (%s B)" % (sync_files[0]["size"] if sync_files else None))
             check((st.get("sync") or {}).get("days") == [], "빈 파일에 기록 0건")
 

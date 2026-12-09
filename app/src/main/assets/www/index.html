@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
-<link rel="stylesheet" href="styles.css?v=1.5.8">
+<link rel="stylesheet" href="styles.css?v=1.5.9">
 <style id="pageRule"></style>
 </head>
 <body>
@@ -162,7 +162,7 @@
     <section id="dayView" class="view day-view hidden" aria-hidden="true">
       <div class="day-scroll" id="dayScroll">
 
-        <div class="card">
+        <div class="card" data-field="weather">
           <div class="card-head">
             <span class="card-label">날씨</span>
             <span class="card-head-right">
@@ -177,13 +177,13 @@
           </div>
         </div>
 
-        <div class="card">
+        <div class="card" data-field="shift">
           <div class="card-head"><span class="card-label">근무현황</span><span class="card-hint">터치해서 선택</span></div>
           <div class="shift-row" id="shiftRow"></div>
         </div>
 
         <!-- ⚡ 전기차 충전 금액 — 그날 금액과 이번 달 누적 -->
-        <div class="card ev-card">
+        <div class="card ev-card" data-field="ev">
           <div class="card-head">
             <span class="card-label">⚡ 전기차 충전</span>
             <span class="card-hint" id="evMonthState">이번 달 기록 없음</span>
@@ -196,7 +196,7 @@
           <div class="ev-line" id="evMonthLine"></div>
         </div>
 
-        <div class="card">
+        <div class="card" data-field="meds">
           <div class="card-head"><span class="card-label">약 복용</span><span class="card-hint" id="medState">미복용</span></div>
           <div class="med-once" id="medOnce">
             <button type="button" class="med-btn one" id="medToggle">
@@ -210,17 +210,17 @@
           <input type="text" id="medNote" class="text-input" maxlength="90" placeholder="약 메모 (예: 혈압약 아침 1정)">
         </div>
 
-        <div class="card">
+        <div class="card" data-field="mood">
           <div class="card-head"><span class="card-label">기분 · 상태</span><span class="card-hint" id="moodState">터치해서 선택 · 여러 개 고를 수 있어요</span></div>
           <div class="mood-row" id="moodRow"></div>
         </div>
 
-        <div class="card">
+        <div class="card" data-field="meals">
           <div class="card-head"><span class="card-label">오늘의 식단</span><span class="card-hint">점심 · 저녁</span></div>
           <div class="meal-list" id="mealList"></div>
         </div>
 
-        <div class="card">
+        <div class="card" data-field="schedule">
           <div class="card-head">
             <span class="card-label">그날 스케줄</span>
             <button class="mini-btn" id="addSchedule">＋ 일정</button>
@@ -235,12 +235,38 @@
           <div class="schedule-hint">시간과 일정을 적으면 주간·월간 화면에 요약됩니다.</div>
         </div>
 
-        <div class="card memo-card">
+        <!-- 📔 일일일지 (v1.5.9) — 시간·제목·내용을 가진 일지 항목을 쌓고, 하나씩 지우거나 그날 일지를 통째로 비운다 -->
+        <div class="card journal-card" data-field="journal">
+          <div class="card-head">
+            <span class="card-label">📔 일일일지</span>
+            <span class="card-head-right">
+              <span class="card-hint" id="journalState">자동 저장</span>
+              <button type="button" class="mini-btn" id="addJournal">＋ 일지</button>
+              <button type="button" class="mini-btn" id="clearJournal">비우기</button>
+            </span>
+          </div>
+          <div id="journalList" class="journal-list"></div>
+          <div id="journalEditor" class="schedule-editor journal-editor hidden">
+            <div class="jn-row">
+              <input type="time" id="jnTime" class="text-input time-input" aria-label="일지 시간">
+              <button type="button" class="mini-btn" id="jnNow">지금</button>
+              <input type="text" id="jnTitle" class="text-input" maxlength="120" placeholder="제목 (예: 오전 뉴스 조정)" aria-label="일지 제목">
+            </div>
+            <textarea id="jnText" class="memo-input jn-text" rows="2" maxlength="4000" placeholder="내용 (선택)" aria-label="일지 내용"></textarea>
+            <div class="jn-actions">
+              <button type="button" class="mini-btn solid" id="jnSave">추가</button>
+              <button type="button" class="mini-btn" id="jnCancel">취소</button>
+            </div>
+          </div>
+          <div class="schedule-hint">시간과 내용을 적으면 주간 종이·PDF 에도 그대로 찍힙니다. 항목을 누르면 고칠 수 있습니다.</div>
+        </div>
+
+        <div class="card memo-card" data-field="memo">
           <div class="card-head"><span class="card-label">하루 일과 메모</span><span class="card-hint" id="memoState">자동 저장</span></div>
           <textarea id="memoInput" class="memo-input" rows="8" placeholder="오늘 있었던 일, 계좌 현황, 생각 정리…"></textarea>
         </div>
 
-        <div class="card">
+        <div class="card" data-field="photos">
           <div class="card-head">
             <span class="card-label">사진 첨부</span>
             <button class="mini-btn" id="addPhoto">＋ 사진</button>
@@ -250,7 +276,7 @@
           <input type="file" id="photoInput" accept="image/*" multiple hidden>
         </div>
 
-        <div class="card">
+        <div class="card" data-field="draw">
         <div class="card-head">
           <span class="card-label">✍️ 손글씨 · 그림</span>
           <span class="card-head-right">
@@ -265,7 +291,7 @@
       </div>
 
       <!-- 계좌 현황: 평일 장 열리는 날에만 자동 표시 -->
-        <div class="card account-card hidden" id="accountCard">
+        <div class="card account-card hidden" id="accountCard" data-field="account">
           <div class="card-head">
             <span class="card-label">📊 오늘의 내 계좌 현황</span>
             <span class="card-hint" id="accountState">장 열리는 날</span>
@@ -440,6 +466,16 @@
             <button class="seg-btn" data-mode="always">항상 표시</button>
           </div>
           <div class="field-note" id="accModeNote">—</div>
+        </section>
+
+        <section class="sect">
+          <div class="sect-title">📋 일간 화면에 보일 항목</div>
+          <p class="sect-desc">필요 없는 항목은 꺼 두세요. 꺼둔 항목은 <b>일간 화면 카드</b>와 <b>주간 종이·PDF 의 그 줄</b>에서 함께 빠집니다. 기본값은 <b>모두 보임</b>이고, 적어 둔 내용은 항목을 꺼도 그대로 저장됩니다.</p>
+          <div class="day-fields" id="dayFieldsList"></div>
+          <div class="btn-row">
+            <button class="btn ghost" id="dayFieldsReset">전부 보이기로 되돌리기</button>
+          </div>
+          <div class="field-note" id="dayFieldsNote">모든 항목을 보입니다 (기본값)</div>
         </section>
 
         <section class="sect">
@@ -760,7 +796,7 @@
 <!-- 1년 다이어리 인쇄 전용 영역 — 화면에는 보이지 않고 인쇄에만 쓰인다(#app 밖에 둬야 인쇄에서 숨김에 걸리지 않는다) -->
 <div id="yearPrint" class="year-print hidden" aria-hidden="true"></div>
 
-<script src="app.js?v=1.5.8"></script>
-<script src="sync.js?v=1.5.8"></script>
+<script src="app.js?v=1.5.9"></script>
+<script src="sync.js?v=1.5.9"></script>
 </body>
 </html>

@@ -77,6 +77,15 @@ def read(p):
     return pathlib.Path(p).read_text(encoding="utf-8")
 
 
+def current_version():
+    """릴리스마다 바뀌는 버전은 build.gradle 한 곳에서 읽는다 (v1.5.9 부터)."""
+    m = re.search(r'versionName = "([^"]+)"', read(ROOT / "app" / "build.gradle.kts"))
+    return m.group(1) if m else ""
+
+
+VER = current_version()
+
+
 # ---------------------------------------------------------------- A. 정적
 def section_a(c):
     print("\nA. 정적 점검")
@@ -88,7 +97,7 @@ def section_a(c):
     syn = read(ROOT / "docs" / "sync.js")
     gradle = read(ROOT / "app" / "build.gradle.kts")
 
-    c.ok('APP_VERSION = "1.5.8"' in srv, "server.py APP_VERSION 1.5.8")
+    c.ok(('APP_VERSION = "' + VER + '"') in srv, "server.py APP_VERSION " + VER)
     c.ok('path == "/api/net"' in srv, "server.py 에 /api/net 경로")
     c.ok("def _net(self)" in srv, "server.py 에 _net 대행 함수")
     for host in ("https://api.finance.naver.com/", "https://polling.finance.naver.com/",
@@ -136,11 +145,11 @@ def section_a(c):
     c.ok("id=\"dayDrawCanvas\"" in idx, "일간 화면 손글씨 카드")
 
     # 버전
-    c.ok("1.5.8" in idx and "app.js?v=1.5.8" in idx, "index.html 버전 1.5.8")
-    c.ok("nurungji-diary-1.5.8" in sw, "sw.js 캐시 1.5.8")
-    c.ok("const VERSION = '1.5.8'" in syn, "sync.js VERSION 1.5.8")
-    c.ok('VERSION = "1.5.8"' in read(DESKTOP / "build_pc.py"), "build_pc.py VERSION 1.5.8")
-    c.ok('versionName = "1.5.8"' in gradle and "versionCode = 41" in gradle, "gradle 1.5.8 / code 41")
+    c.ok(("app.js?v=" + VER) in idx, "index.html 버전 " + VER)
+    c.ok(("nurungji-diary-" + VER) in sw, "sw.js 캐시 " + VER)
+    c.ok(("const VERSION = '" + VER + "'") in syn, "sync.js VERSION " + VER)
+    c.ok(('VERSION = "' + VER + '"') in read(DESKTOP / "build_pc.py"), "build_pc.py VERSION " + VER)
+    c.ok(('versionName = "' + VER + '"') in gradle and "versionCode = 42" in gradle, "gradle " + VER + " / code 42")
     c.ok("include_granted_scopes" not in srv.split("include_granted_scopes 는 넣지 않는다")[0].split('"scope": SCOPE,')[-1][:400],
          "include_granted_scopes 는 실제 요청에 없다 (v1.5.6b 유지)")
     # v1.5.6 수정 유지
@@ -187,7 +196,7 @@ def post_net(url, method="GET", headers=None):
 def section_b(c):
     print("\nB. PC 서버 대행 (/api/net)")
     info = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/info", timeout=5).read().decode())
-    c.ok(info.get("version") == "1.5.8", "서버가 v1.5.8 로 답한다", str(info.get("version")))
+    c.ok(info.get("version") == VER, "서버가 v" + VER + " 로 답한다", str(info.get("version")))
     r = post_net("https://api.finance.naver.com/siseJson.naver?symbol=KOSPI&requestType=1"
                  "&startTime=20261201&endTime=20261208&timeframe=day", headers={"Accept": "text/plain"})
     c.ok(r.get("status") == 200, "네이버 일별시세 200", str(r)[:160])

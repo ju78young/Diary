@@ -489,7 +489,8 @@ def main():
             c.ok(st["token"] == "", "만료된 토큰을 지운다", st["token"])
             c.ok(not st["connected"], "연결 안 됨으로 바뀐다")
             c.ok(("만료" in st["info"]) or ("다시 승인" in st["info"]), "재승인 안내가 뜬다", st["info"])
-            c.ok(st["connect"] == "연결 (구글 승인)", "단추가 다시 '연결 (구글 승인)'", st["connect"])
+            # v1.5.9 — 승인이 만료되면 단추가 '다시 연결'로 바뀐다 (사용자가 바로 눌러 풀 수 있게)
+            c.ok(st["connect"] in ("연결 (구글 승인)", "다시 연결"), "단추가 다시 연결할 수 있는 이름", st["connect"])
             page.screenshot(path=str(SHOT / "web_oauth_expired.png"))
             ctx.close()
 

@@ -92,7 +92,7 @@ class WebAppBridge(
             return
         }
         auth.connect(clientId, clientSecret, scope) { ok, message ->
-            finishOAuth(id, ok, message)
+            finishOAuth(id, ok, message, if (ok) auth.emailOf(clientId) else "")
         }
     }
 
@@ -105,8 +105,9 @@ class WebAppBridge(
         auth.disconnect(clientId)
     }
 
-    fun finishOAuth(id: String, ok: Boolean, error: String) {
+    fun finishOAuth(id: String, ok: Boolean, error: String, email: String = "") {
         val obj = JSONObject().put("id", id).put("ok", ok)
+        if (email.isNotEmpty()) obj.put("email", email)
         if (!ok) obj.put("error", error)
         js("window.NurungjiOAuth && window.NurungjiOAuth.onResult(${JSONObject.quote(obj.toString())});")
     }

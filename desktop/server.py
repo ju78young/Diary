@@ -67,7 +67,7 @@ DATA = os.path.join(HERE, "데이터")
 CONFIG_PATH = os.path.join(HERE, "config.json")
 TOKEN_PATH = os.path.join(DATA, "구글토큰.json")
 BACKUP_PATH = os.path.join(DATA, "누룽지_다이어리_로컬백업.json")
-APP_VERSION = "1.5.8"
+APP_VERSION = "1.5.9"
 if updater is not None:
     updater.CURRENT_FALLBACK = APP_VERSION
 

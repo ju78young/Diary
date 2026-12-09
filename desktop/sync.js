@@ -20,7 +20,7 @@
                           localStorage 에 1시간짜리로 둔다 (클라이언트 보안 비밀 불필요).
    ============================================================ */
 (function () {
-  const VERSION = '1.5.8';
+  const VERSION = '1.5.9';
   const HAS_BRIDGE = !!window.NurungjiBridge;
   /* 웹(아이패드 Safari·브라우저)인지 — 안드로이드 브리지도, PC 로컬 서버도 없는 http(s) 페이지.
      PC 판은 늘 http://127.0.0.1 에서 열리므로 그 둘은 PC 로 본다 (v1.5.0) */
@@ -89,7 +89,9 @@
     folderId: '',
     tombstones: { days: {}, months: {}, memos: {} },
     known: { days: [], months: [], memos: [] },
-    lastError: ''
+    lastError: '',
+    needsReconnect: false,      // 토큰이 죽어 다시 승인이 필요하다 (v1.5.9)
+    lastErrorDetail: ''         // 구글 응답의 실제 오류 문구 (진단용)
   }, readJSON(localStorage.getItem(KEY)) || {});
   if (!settings.deviceId) settings.deviceId = 'd' + Math.random().toString(36).slice(2, 10);
   if (IS_PC) { settings.deviceName = settings.deviceName || '노트북'; }
@@ -263,8 +265,23 @@
       account: acctRecord(d.account),
       weekMemo: weekMemoRecord(d.weekMemo),
       draw: drawRecord(d.draw),                 // ✍️ 손글씨 (v1.5.7)
+      journal: journalRecord(d.journal),        // 📔 일일일지 (v1.5.9)
       updatedAt: d.updatedAt || 0
     };
+  }
+  /** 📔 일일일지 — 시간·제목·내용 (빈 항목은 버린다) */
+  function journalRecord(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (const it of list) {
+      if (!it || typeof it !== 'object') continue;
+      const time = String(it.time || '').slice(0, 5);
+      const title = String(it.title || '').slice(0, 120);
+      const text = String(it.text || '').slice(0, 4000);
+      if (!title && !text) continue;
+      out.push({ id: it.id || '', time: /^\d{2}:\d{2}$/.test(time) ? time : '', title: title, text: text, at: Number(it.at) || 0 });
+    }
+    return out;
   }
   /* ✍️ 손글씨 (v1.5.7) — 벡터 획을 그대로 싣는다.
      좌표는 칸 대비 0~1, 굵기는 칸 폭 %, 압력 0~1 이라 기기·화면·PDF 칸이 달라도 같은 자리에 찍힌다.
@@ -320,6 +337,23 @@
       }),
       updatedAt: m.updatedAt || 0
     };
+  }
+
+  /** 📋 일간 항목 설정 — 앱(app.js)과 주고받는다 (v1.5.9) */
+  function localPrefsOf() {
+    const api = window.NurungjiDiary;
+    if (api && typeof api.prefs === 'function') {
+      try {
+        const p = api.prefs();
+        if (p && p.dayFields) return p;
+      } catch (e) { /* 무시 */ }
+    }
+    return { dayFields: {}, updatedAt: 0 };
+  }
+  function applyPrefsToApp(prefs) {
+    const api = window.NurungjiDiary;
+    if (!api || typeof api.applyPrefs !== 'function') return false;
+    try { return !!api.applyPrefs(prefs); } catch (e) { return false; }
   }
 
   async function buildLocal() {
@@ -580,14 +614,49 @@
   function needsReconnect(status, body) {
     return status === 401 || status === 403 || /invalid_grant|invalid_token|Unauthorized/i.test(String(body || ''));
   }
+  /** 구글이 준 실제 오류 문구 — 화면에 그대로 보여 줘야 원인을 알 수 있다 (v1.5.9) */
+  function googleErrText(status, body) {
+    const j = readJSON(body) || {};
+    let msg = j.error_description || (j.error && (j.error.message || j.error)) || '';
+    if (typeof msg !== 'string') msg = String(msg || '');
+    return ('HTTP ' + status + (msg ? ' · ' + msg.slice(0, 120) : '')).slice(0, 170);
+  }
+  /* 토큰이 죽었을 때 (v1.5.9) — 죽은 토큰을 지우고 '다시 연결' 상태로 만들었다.
+     예전에는 isConnected() 가 계속 true 라서 20초마다 같은 실패를 반복하고,
+     사용자는 왜 실패하는지도 모른 진 “동기화 실패”만 보았다. */
+  let reconnectNotedAt = 0;
+  function authExpired(detail) {
+    try {
+      if (!IS_WEB && !IS_PC && window.NurungjiBridge && window.NurungjiBridge.googleDisconnect) {
+        window.NurungjiBridge.googleDisconnect(syncClientId());
+      }
+    } catch (e) { /* 무시 */ }
+    if (IS_WEB) { WEB = { token: '', expiresAt: 0, email: WEB.email || '', scope: '', at: WEB.at || 0 }; webSave(); }
+    if (IS_PC) window.__syncConnected = false;
+    settings.needsReconnect = true;
+    settings.lastErrorDetail = String(detail || '');
+    settings.lastError = '구글 연결이 만료되었습니다 — [다시 연결]을 눌러 한 번만 승인해 주세요' +
+      (detail ? ' (' + detail + ')' : '');
+    save();
+    try { paint(); } catch (e) { /* 카드가 아직 없을 수 있다 */ }
+    if (Date.now() - reconnectNotedAt > 6000) {
+      reconnectNotedAt = Date.now();
+      toast('구글 연결이 만료되었습니다 · 위의 [다시 연결]을 눌러 주세요', 5600);
+    }
+  }
+  function clearReconnect() {
+    settings.needsReconnect = false;
+    settings.lastErrorDetail = '';
+    settings.lastError = '';
+  }
 
   /* ---------------- 드라이브 ---------------- */
   const drive = {
     async q(query) {
       const url = `${API}/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,modifiedTime,size,mimeType)&pageSize=1000&orderBy=modifiedTime desc`;
       const r = await http('GET', url);
-      if (needsReconnect(r.status, r.body)) throw new Error('구글 연결이 만료되었습니다 — [연결]을 다시 눌러 주세요');
-      if (r.status !== 200) throw new Error('드라이브 목록 조회 실패 HTTP ' + r.status);
+      if (needsReconnect(r.status, r.body)) { authExpired(googleErrText(r.status, r.body)); throw new Error('구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요'); }
+      if (r.status !== 200) throw new Error('드라이브 목록 조회 실패 · ' + googleErrText(r.status, r.body));
       return (readJSON(r.body) || {}).files || [];
     },
     async folder() {
@@ -613,8 +682,8 @@
     async find(query) {
       const url = `${API}/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,modifiedTime,size,mimeType)&pageSize=100`;
       const r = await http('GET', url);
-      if (needsReconnect(r.status, r.body)) throw new Error('구글 연결이 만료되었습니다 — [연결]을 다시 눌러 주세요');
-      if (r.status !== 200) throw new Error('드라이브 목록 조회 실패 HTTP ' + r.status);
+      if (needsReconnect(r.status, r.body)) { authExpired(googleErrText(r.status, r.body)); throw new Error('구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요'); }
+      if (r.status !== 200) throw new Error('드라이브 목록 조회 실패 · ' + googleErrText(r.status, r.body));
       return (readJSON(r.body) || {}).files || [];
     },
     async listFolder(folderId) {
@@ -622,8 +691,8 @@
     },
     async download(fileId) {
       const r = await http('GET', `${API}/drive/v3/files/${fileId}?alt=media`);
-      if (needsReconnect(r.status, r.body)) throw new Error('구글 연결이 만료되었습니다 — [연결]을 다시 눌러 주세요');
-      if (r.status !== 200) throw new Error('내려받기 실패 HTTP ' + r.status);
+      if (needsReconnect(r.status, r.body)) { authExpired(googleErrText(r.status, r.body)); throw new Error('구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요'); }
+      if (r.status !== 200) throw new Error('내려받기 실패 · ' + googleErrText(r.status, r.body));
       return r.body;
     },
     async meta(fileId) {
@@ -859,6 +928,12 @@
       if (!opts.silent) toast('동기화 클라이언트 ID가 없습니다');
       return null;
     }
+    /* 토큰이 죽었으면 자동 동기화를 멈추고 [다시 연결] 안내만 남긴다 (v1.5.9) */
+    if (settings.needsReconnect) {
+      setStatus('구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요', 'warn');
+      if (!opts.silent) toast(settings.lastError || '구글 연결이 만료되었습니다', 5200);
+      return { ok: false, error: settings.lastError };
+    }
     running = (async () => {
       try {
         setStatus('동기화 중…');
@@ -868,11 +943,13 @@
         const files = await drive.listFolder(folderId);
         const syncFile = files.find(f => f.name === SYNC_NAME) || null;
         let remote = { days: [], months: [], memos: [] };
+        let remotePrefs = null;
         if (syncFile) {
           const text = await drive.download(syncFile.id);
           const obj = readJSON(text);
           if (obj && (obj.days || obj.months || obj.memos)) {
             remote = { days: obj.days || [], months: obj.months || [], memos: obj.memos || [] };
+            remotePrefs = (obj.prefs && typeof obj.prefs === 'object') ? obj.prefs : null;
             if (obj.tombstones) {
               ['days', 'months', 'memos'].forEach(k => {
                 const t = obj.tombstones[k] || {};
@@ -893,6 +970,16 @@
         const mm = mergeKind('months', local.months, remote.months, 'month');
         const mo = mergeKind('memos', local.memos, remote.memos, 'month');
         const merged = { days: md.out, months: mm.out, memos: mo.out };
+
+        /* 📋 일간 화면 항목 설정도 함께 맞춘다 (v1.5.9) — 바꾼 시각이 더 새것이 이긴다 */
+        const localPrefs = localPrefsOf();
+        let prefsNewer = !remotePrefs && Number(localPrefs.updatedAt || 0) > 0;
+        if (remotePrefs) {
+          const rts = Number(remotePrefs.updatedAt || 0);
+          const lts = Number(localPrefs.updatedAt || 0);
+          if (rts > lts) applyPrefsToApp(remotePrefs);
+          else if (lts > rts) prefsNewer = true;
+        }
 
         // 이 기기에서 지운 기록 표시 (앱에서 지운 날짜를 알아챈다)
         const knownBefore = settings.known || { days: [], months: [], memos: [] };
@@ -951,11 +1038,12 @@
         }) || vanishedCount > 0 || !syncFile;
 
         let uploaded = false;
-        if (localNewer || changed) {
+        if (localNewer || changed || prefsNewer) {
           const payload = {
             app: 'nurungji-weekly-diary-sync', version: 1, appVersion: VERSION,
             device: settings.deviceName, deviceId: settings.deviceId,
             exportedAt: nowIso(),
+            prefs: localPrefsOf(),                  // 📋 일간 항목 설정 (v1.5.9)
             days: merged.days, months: merged.months, memos: merged.memos,
             tombstones: settings.tombstones
           };
@@ -964,8 +1052,8 @@
             fileId: syncFile ? syncFile.id : null, text: JSON.stringify(payload)
           });
           if (r.status !== 200 && r.status !== 201) {
-            if (needsReconnect(r.status, r.body)) throw new Error('구글 연결이 만료되었습니다. 다시 연결해 주세요');
-            throw new Error('드라이브에 올리지 못했습니다 HTTP ' + r.status);
+            if (needsReconnect(r.status, r.body)) { authExpired(googleErrText(r.status, r.body)); throw new Error('구글 연결이 만료되었습니다. [다시 연결]을 눌러 주세요'); }
+            throw new Error('드라이브에 올리지 못했습니다 · ' + googleErrText(r.status, r.body));
           }
           const j = readJSON(r.body) || {};
           if (j.modifiedTime) settings.remoteModified = j.modifiedTime;
@@ -973,7 +1061,7 @@
         }
 
         settings.lastSyncAt = Date.now();
-        settings.lastError = '';
+        clearReconnect();               // 성공하면 '다시 연결 필요' 상태를 푼다 (v1.5.9)
         settings.sig = await localSig();
         save();
         const parts = [`마지막 동기화 · ${fmtTime(settings.lastSyncAt)}`];
@@ -1042,6 +1130,10 @@
 
   /* ---------------- 연결 ---------------- */
   function isConnected() {
+    /* 토큰이 죽어 다시 승인이 필요한 상태면 연결된 것으로 보지 않는다 (v1.5.9)
+       — 그래야 자동 동기화가 같은 실패를 20초마다 반복하지 않고,
+         카드가 붉은 [다시 연결] 버튼으로 바뀌어 사용자가 바로 풀 수 있다. */
+    if (settings.needsReconnect) return false;
     if (IS_WEB) return !!webToken();
     if (IS_PC) return !!window.__syncConnected;
     try { return !!(window.NurungjiBridge && window.NurungjiBridge.googleConnected(syncClientId())); } catch (e) { return false; }
@@ -1179,6 +1271,7 @@
       const w = bridgeWait('oauth', 200000);
       window.NurungjiBridge.googleConnect(w.id, c.clientId, c.clientSecret || '', SCOPES);
       const res = await w.p;
+      clearReconnect();                 // 다시 연결되면 실패 상태를 푼다 (v1.5.9)
       settings.email = res.email || '';
       save(); paint();
       toast('구글 연결 완료' + (res.email ? ' · ' + res.email : ''));
@@ -1202,6 +1295,7 @@
       webSave();
       settings.email = '';
       settings.lastError = '';
+      clearReconnect();
       save(); paint();
       setStatus('연결을 해제했습니다');
       // 구글 쪽 권한도 돌려준다 (실패해도 이 기기에서는 이미 지웠다)
@@ -1220,6 +1314,7 @@
       try { window.NurungjiBridge.googleDisconnect(syncClientId()); } catch (e) { /* 무시 */ }
     }
     settings.email = '';
+    clearReconnect();
     save(); paint();
     setStatus('연결을 해제했습니다');
   }
@@ -1251,6 +1346,10 @@
           <button class="btn ghost" id="syncOffBtn">연결 해제</button>
         </div>
         <div class="field-note" id="syncInfo">아직 동기화한 적 없음</div>
+        <div class="btn-row">
+          <button class="mini-btn" id="syncDiagBtn">🔎 동기화 진단</button>
+        </div>
+        <div class="field-note hidden" id="syncDiagOut"></div>
         <div class="sync-gate hidden" id="syncFolderGate" role="alert">
           <div class="sg-head">🔗 기존 폰·PC 동기화 폴더를 찾지 못했습니다</div>
           <p class="sg-body">웹은 기본 권한(<b>앱이 만든 파일만</b>)으로는 다른 기기(폰·PC)가 만든
@@ -1317,6 +1416,8 @@
       if (!isConnected()) { connect(); return; }
       runSync({});
     });
+    const diagBtn = $('#syncDiagBtn');
+    if (diagBtn) diagBtn.addEventListener('click', () => { diagnose(); });
     $('#syncAutoBtn').addEventListener('click', () => {
       settings.auto = !settings.auto;
       save(); paint();
@@ -1428,14 +1529,19 @@
     const card = $('#syncCard');
     if (!card) return;
     const on = isConnected();
+    const expired = !!settings.needsReconnect;
     card.classList.toggle('on', on);
-    $('#syncState').textContent = on ? '연결됨' : '연결 안 됨';
+    card.classList.toggle('expired', expired);
+    $('#syncState').textContent = on ? '연결됨' : (expired ? '연결 만료 · 다시 연결해 주세요' : '연결 안 됨');
     $('#syncEmail').textContent = on
       ? (settings.email || '연결된 구글 계정')
-      : (cfg().clientId
-        ? (IS_WEB ? '구글 계정으로 승인하면 아이패드·폰·PC가 같은 기록을 봅니다.' : '구글 계정을 골라 승인하면 폰과 PC가 같은 기록을 봅니다.')
-        : '아래 고급 설정에 동기화 클라이언트 ID를 넣어 주세요.');
-    $('#syncConnect').textContent = on ? '연결 확인' : (IS_WEB ? '연결 (구글 승인)' : '연결');
+      : (expired
+        ? (settings.lastError || '구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요')
+        : (cfg().clientId
+          ? (IS_WEB ? '구글 계정으로 승인하면 아이패드·폰·PC가 같은 기록을 봅니다.' : '구글 계정을 골라 승인하면 폰과 PC가 같은 기록을 봅니다.')
+          : '아래 고급 설정에 동기화 클라이언트 ID를 넣어 주세요.'));
+    $('#syncConnect').textContent = on ? '연결 확인' : (expired ? '다시 연결' : (IS_WEB ? '연결 (구글 승인)' : '연결'));
+    $('#syncConnect').classList.toggle('warn', expired);
     $('#syncAutoBtn').textContent = settings.auto ? '자동 동기화 끄기' : '자동 동기화 켜기';
     $('#syncTag').textContent = settings.auto ? '자동' : '수동';
     const cid = $('#syncClientId'), csec = $('#syncClientSecret');
@@ -1466,6 +1572,43 @@
         : '허용 권한 · 드라이브 파일 · 이메일 (앱이 만든 파일만)';
     }
     if (settings.lastError) setStatus('동기화 실패 · ' + settings.lastError, 'warn');
+  }
+
+  /* 🔎 동기화 진단 (v1.5.9) — 어디서 막히는지 단계별로 보여 준다.
+     폰에서 “동기화 실패”만 보이던 때, 원인(토큰·권한·폴더·파일)을 알 수 있게. */
+  async function diagnose() {
+    const out = $('#syncDiagOut');
+    const lines = [];
+    const put = s => {
+      lines.push(s);
+      if (out) { out.classList.remove('hidden'); out.textContent = lines.join('\n'); }
+    };
+    const c = cfg();
+    put('· 기기: ' + (IS_WEB ? '웹(아이패드·브라우저)' : IS_PC ? 'Windows PC' : '폰(안드로이드)'));
+    put('· 클라이언트 ID: ' + (c.clientId ? c.clientId.slice(0, 20) + '…' : '없음'));
+    put('· 보안 비밀: ' + (c.clientSecret ? '있음' : '없음'));
+    put('· 연결 상태: ' + (isConnected() ? '연결됨' : '연결 안 됨') + (settings.needsReconnect ? ' (다시 연결 필요)' : ''));
+    if (!c.clientId) { put('→ 클라이언트 ID가 없어 동기화할 수 없습니다'); return lines.join('\n'); }
+    if (!isConnected() && !IS_PC) { put('→ 위의 [다시 연결]을 먼저 눌러 주세요'); return lines.join('\n'); }
+    try {
+      const r = await http('GET', `${API}/oauth2/v3/userinfo`);
+      if (needsReconnect(r.status, r.body)) { authExpired(googleErrText(r.status, r.body)); put('→ 토큰이 만료되었습니다 — [다시 연결]을 눌러 주세요'); return lines.join('\n'); }
+      const j = readJSON(r.body) || {};
+      put('· 계정 확인: ' + (r.status === 200 ? ('OK · ' + (j.email || '이메일 없음')) : googleErrText(r.status, r.body)));
+    } catch (e) { put('· 계정 확인 실패: ' + (e.message || e)); }
+    try {
+      const folderId = await drive.folder();
+      put('· 동기화 폴더: ' + (folderId ? '찾음' : '없음'));
+      if (folderId) {
+        const files = await drive.listFolder(folderId);
+        const f = files.find(x => x.name === SYNC_NAME);
+        put('· 동기화 파일: ' + (f ? ('있음 · ' + (f.modifiedTime ? fmtTime(Date.parse(f.modifiedTime)) : '?')) : '없음'));
+      }
+    } catch (e) { put('· 드라이브 확인 실패: ' + (e.message || e)); }
+    put('· 마지막 동기화: ' + (settings.lastSyncAt ? fmtTime(settings.lastSyncAt) : '없음'));
+    if (settings.lastErrorDetail) put('· 구글 오류: ' + settings.lastErrorDetail);
+    put('→ 이 내용을 그대로 알려 주시면 원인을 바로 찾을 수 있습니다');
+    return lines.join('\n');
   }
 
   async function refreshStatus(pullNow) {

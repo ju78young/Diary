@@ -75,6 +75,12 @@ class GoogleAuth(private val activity: Activity) {
             .apply()
     }
 
+    /** 연결된 계정 이메일 (없으면 빈 문자열) — 동기화 카드에 누구 계정인지 보여 준다 (v1.5.9) */
+    fun emailOf(clientId: String): String {
+        if (clientId.isEmpty()) return ""
+        return prefs.getString("em_$clientId", "") ?: ""
+    }
+
     /** 유효한 액세스 토큰을 돌려준다. 만료됐으면 리프레시 토큰으로 갱신한다. */
     fun accessToken(clientId: String): String? {
         if (clientId.isEmpty()) return null
@@ -82,7 +88,12 @@ class GoogleAuth(private val activity: Activity) {
         val expiresAt = prefs.getLong("exp_$clientId", 0L)
         if (System.currentTimeMillis() < expiresAt - 60_000L) return token
 
-        val refresh = prefs.getString("rt_$clientId", null) ?: return token
+        val refresh = prefs.getString("rt_$clientId", null)
+        if (refresh.isNullOrEmpty()) {
+            // 액세스 토큰만 있고 리프레시 토큰이 없으면 갱신할 길이 없다 — 죽은 토큰으로 실패를 반복하지 않게 지운다
+            clearTokens(clientId)
+            return null
+        }
         val secret = prefs.getString("sec_$clientId", "") ?: ""
         return try {
             val params = mutableMapOf(
@@ -93,9 +104,49 @@ class GoogleAuth(private val activity: Activity) {
             if (secret.isNotEmpty()) params["client_secret"] = secret
             val json = postForm("https://oauth2.googleapis.com/token", params)
             saveTokens(clientId, secret, json, refresh)
-            json.optString("access_token").ifEmpty { token }
+            json.optString("access_token").ifEmpty { null }
         } catch (t: Throwable) {
-            token
+            /* v1.5.9 — 예전에는 만료된 예전 토큰을 그대로 돌려줘서 요청이 401 로 실패하고,
+               화면에는 이유 없는 “동기화 실패”만 20초마다 반복됐다.
+               리프레시가 거부(invalid_grant)되면 토큰을 지우고 null 을 돌려줘
+               “다시 연결”로 넘어가게 한다. */
+            val msg = t.message ?: ""
+            if (msg.contains("invalid_grant", true) || msg.contains("invalid_client", true) ||
+                msg.contains("unauthorized_client", true) || msg.contains("expired", true)
+            ) {
+                clearTokens(clientId)
+                null
+            } else {
+                // 잠긴 네트워크 — 토큰은 남겨 두고 다음에 다시 시도한다
+                token
+            }
+        }
+    }
+
+    private fun clearTokens(clientId: String) {
+        prefs.edit()
+            .remove("at_$clientId")
+            .remove("rt_$clientId")
+            .remove("exp_$clientId")
+            .apply()
+    }
+
+    /** 토큰으로 계정 이메일을 한 번 읽어 온다 (동기화 카드에 누구 계정인지 표시) — v1.5.9 */
+    private fun fetchEmail(token: String): String? {
+        return try {
+            val conn = URL("https://www.googleapis.com/oauth2/v3/userinfo").openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 8_000
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() } ?: ""
+            conn.disconnect()
+            if (code !in 200..299) return null
+            JSONObject(text).optString("email", "").ifEmpty { null }
+        } catch (t: Throwable) {
+            null
         }
     }
 
@@ -127,12 +178,20 @@ class GoogleAuth(private val activity: Activity) {
                     "code_challenge" to challenge,
                     "code_challenge_method" to "S256",
                     "access_type" to "offline",
-                    "prompt" to "consent",
+                    /* v1.5.9 — prompt=consent 를 뺐다.
+                       예전에는 연결할 때마다 동의 화면이 강제로 떠서 “왜 자꾸 로그인을 해줘야 하나”
+                       하는 상황이됐다. 이제 한 번만 동의하면 같은 계정에서는 화면 없이 바로 토큰을 받는다.
+                       (다른 계정으로 바꿀 때는 select_account 가 계정 고르기만 띄운다) */
+                    "prompt" to "select_account",
                     // include_granted_scopes 는 넣지 않는다 (v1.5.6b) — 같은 OAuth 클라이언트로
                     // 이미 승인된 youtube.upload 까지 함께 요청되어 구글이 400 invalid_request 로 막는다.
                     "state" to state
-                ).joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
-                val authUrl = "https://accounts.google.com/o/oauth2/v2/auth?$query"
+                ).toMutableList()
+                // 이전에 연결했던 계정이 있으면 그 계정을 미리 골라 둔다 (계정 고르기 화면도 건너뛴다)
+                val known = emailOf(clientId)
+                if (known.isNotEmpty()) query.add("login_hint" to known)
+                val authUrl = "https://accounts.google.com/o/oauth2/v2/auth?" +
+                    query.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
 
                 activity.runOnUiThread { openCustomTab(authUrl) }
 
@@ -169,6 +228,13 @@ class GoogleAuth(private val activity: Activity) {
                 awaitForeground(FOREGROUND_WAIT_MS)
                 val json = postFormWithRetry("https://oauth2.googleapis.com/token", params)
                 saveTokens(clientId, clientSecret, json, null)
+                // 계정 이메일도 함께 남긴다 — 동기화 카드에 누구 계정인지 보이고,
+                //   다시 연결할 때 login_hint 로 계정 고르기를 건너뛴다 (v1.5.9)
+                try {
+                    val token = prefs.getString("at_$clientId", "") ?: ""
+                    val mail = if (token.isNotEmpty()) fetchEmail(token) else null
+                    if (mail != null && mail.isNotEmpty()) prefs.edit().putString("em_$clientId", mail).apply()
+                } catch (t: Throwable) { /* 이메일을 못 읽어도 연결은 된 것 */ }
                 onDone(true, "")
             } catch (t: Throwable) {
                 onDone(false, friendlyError(t))

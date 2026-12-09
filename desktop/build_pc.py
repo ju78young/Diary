@@ -32,7 +32,7 @@ _CANDIDATES = [
     HERE.parent / "weekly-diary-app" / "app" / "src" / "main" / "assets" / "www",
 ]
 DEFAULT_WWW = next((c for c in _CANDIDATES if (c / "app.js").exists()), _CANDIDATES[-1])
-VERSION = "1.5.8"
+VERSION = "1.5.9"
 FOLDER = "누룽지 다이어리 PC"
 
 
@@ -54,6 +54,13 @@ def patch_html(text):
 def patch_sync_js(text, client_id, client_secret):
     text = text.replace("__NURUNGJI_CLIENT_ID__", client_id or "")
     text = text.replace("__NURUNGJI_CLIENT_SECRET__", client_secret or "")
+    # v1.5.9 — sync.js 의 BAKED(클라이언트 ID·보안 비밀)도 이 값으로 박는다.
+    #   v1.5.6b 이후 자리표시자가 없어져 replace 가 빈손으로 지나가던 것을 고침 —
+    #   개인용 PC 판이 클라이언트 ID 없이 나가면 동기화가 안 된다.
+    text = re.sub(
+        r"let BAKED = \{ clientId: '[^']*', clientSecret: '[^']*' \};",
+        "let BAKED = { clientId: '%s', clientSecret: '%s' };" % (client_id or "", client_secret or ""),
+        text, count=1)
     # v1.3.6 — sync.js 안의 버전도 build_pc.py 한 곳에서 온다(그동안 '1.3.0' 으로 박혀 있었다)
     text = re.sub(r"const VERSION = '[^']*';", "const VERSION = '%s';" % VERSION, text, count=1)
     return text

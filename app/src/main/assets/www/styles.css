@@ -55,6 +55,9 @@ html{-webkit-text-size-adjust:100%;-moz-text-size-adjust:100%;text-size-adjust:1
      (A4 가로 297×210mm · 여백 7mm → 본문 283×195.5mm) */
   --wk-page-w:283mm;
   --wk-page-h:195.5mm;
+  /* 종이 안쪽 여백 (v1.5.9) — 굿노트 템플릿처럼 사방에 숨 쉴 자리를 둔다.
+     화면(.wd-page)과 PDF(.year-page)가 **같은 mm** 를 써서 칸 위치·크기가 그대로 맞는다. */
+  --wk-page-pad:4.6mm 5.6mm 4.2mm;
   --wk-tab-w:6.6mm;
   --wk-tab-h:3.4mm;
   --wk-tabs-gap:1.2mm;
@@ -321,13 +324,13 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer;border
    v1.3.4 — 종이 한 장을 A4 가로 본문(283×195.5mm)으로 못 박고, 칸·글자·여백을
    PDF 주간 장(.yw-)과 **같은 mm·pt** 로 그린다. 확대는 app.js 가 zoom 으로
    종이 전체를 같은 배율로 키우는 방식이라, 화면에서 본 비율·줄바꿈이 PDF 와 같다. */
-.week-diary{padding:4px 10px calc(10px + var(--safe-b));display:flex;flex-direction:column;gap:7px}
+.week-diary{padding:8px 12px calc(14px + var(--safe-b));display:flex;flex-direction:column;gap:7px}
 .wd-scroll{
   overflow:auto;-webkit-overflow-scrolling:touch;
   max-height:calc(100dvh - 215px);
   border-radius:14px;
   background:var(--paper-3);
-  padding:6px;
+  padding:12px;
 }
 /* 세로 화면에서는 종이가 화면보다 넓어 좌우로 밀어 본다 — 배율은 app.js 가 정한다 */
 body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
@@ -341,7 +344,7 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   width:var(--wk-page-w);height:var(--wk-page-h);
   box-sizing:border-box;overflow:hidden;
   background:#FFFDF9;border-radius:10px;
-  padding:0;display:flex;flex-direction:column;gap:0;
+  padding:var(--wk-page-pad);display:flex;flex-direction:column;gap:0;
   box-shadow:0 2px 10px -4px rgba(93,74,44,.25);outline:1px solid #D8CBB2;outline-offset:-1px;
   transform-origin:top left;
 }
@@ -1325,6 +1328,7 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .year-print{display:none}
 .year-page{
   width:var(--wk-page-w);height:var(--wk-page-h);box-sizing:border-box;overflow:hidden;
+  padding:var(--wk-page-pad);              /* 화면 종이(.wd-page)와 같은 안쪽 여백 (v1.5.9) */
   background:#fff;color:#2E3835;position:relative;display:flex;flex-direction:column;
   font-family:"BMJUA",-apple-system,BlinkMacSystemFont,'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif;
   page-break-after:always;break-after:page;
@@ -1920,4 +1924,70 @@ body.dp-open{overflow:hidden}
   .dp-top .mini-btn{font-size:11.5px;padding:6px 10px;flex:1 1 auto}
   .dp-hint{font-size:10.5px}
   .dp-color{width:24px;height:24px}
+}
+
+/* ══ v1.5.9 ══════════════════════════════════════════════════════════
+   📔 일일일지 · 📋 일간 화면 항목 켜고 끄기 · 종이 안쪽 여백
+   ──────────────────────────────────────────────────────────────────── */
+
+/* ── 📋 항목 끄기 — 일간 화면 카드 */
+#dayView .card.field-off{display:none !important}
+
+/* 일간 화면 항목 설정 (설정 창) */
+.day-fields{
+  display:flex;flex-direction:column;gap:2px;margin:2px 0 10px;
+  border:1px solid var(--line);border-radius:12px;background:#FFFDF8;padding:4px 6px;
+}
+.df-row{
+  display:flex;align-items:center;gap:8px;padding:6px 4px;border-radius:8px;cursor:pointer;
+  border-bottom:1px solid #F0E8D8;
+}
+.df-row:last-child{border-bottom:none}
+.df-row:active{background:#FBF3E2}
+.df-row input[type="checkbox"]{flex:0 0 auto;width:19px;height:19px;accent-color:#4C9469}
+.df-label{font-weight:700;font-size:13.5px;color:var(--ink);flex:0 0 auto}
+.df-desc{font-size:11.5px;color:var(--ink-2);margin-left:auto;text-align:right;line-height:1.35}
+
+/* ── 📔 일일일지 */
+.journal-list{display:flex;flex-direction:column;gap:6px}
+.journal-list:empty{display:none}
+.jn-empty{
+  font-size:12.5px;color:var(--ink-2);line-height:1.5;
+  background:#FBF6EA;border:1px dashed var(--line-2);border-radius:10px;padding:10px 12px;
+}
+.jn-item{
+  display:flex;align-items:flex-start;gap:8px;
+  background:#FFFCF5;border:1px solid var(--line);border-left:3px solid #B08A2E;border-radius:10px;
+  padding:8px 10px;cursor:pointer;
+}
+.jn-item:active{background:#FBF3E2}
+.jn-time{
+  flex:0 0 auto;font-size:12px;font-weight:800;color:#7A6E58;font-variant-numeric:tabular-nums;
+  min-width:38px;padding-top:1px;
+}
+.jn-body{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.jn-title{font-size:14px;color:var(--ink);line-height:1.35;overflow-wrap:anywhere}
+.jn-text{font-size:13px;color:var(--ink-2);line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.jn-del{
+  flex:0 0 auto;width:26px;height:26px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  color:#8E887C;background:rgba(255,255,255,.7);border:1px solid var(--line);font-size:12px;
+}
+.jn-del:active{background:#FBE6E2;color:#9A4A38;border-color:#E2B6AC}
+.journal-editor{gap:6px;flex-direction:column;align-items:stretch}
+.journal-editor.hidden{display:none}
+.jn-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.jn-row .time-input{flex:0 0 auto;width:104px}
+.jn-row .text-input{flex:1 1 150px;min-width:120px}
+.jn-text{width:100%;min-height:56px;font-size:13.5px;line-height:1.5;resize:vertical}
+.jn-actions{display:flex;gap:6px;justify-content:flex-end}
+
+/* 종이(주간·PDF) 날짜 칸의 일지 줄 — 일정 줄과 같은 모양, 시간만 작게 앞에 */
+.wd-jn,.yw-jn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#3F4E49}
+.wd-jn i,.yw-jn i{font-style:normal;color:#A79A82;font-size:5.1pt;margin-right:1mm}
+
+/* 인쇄·PDF — 일지의 조작 요소는 찍지 않는다 */
+@media print{
+  .jn-del,.jn-actions,#journalEditor,.journal-hint{display:none !important}
+  .day-fields{display:none !important}
 }
