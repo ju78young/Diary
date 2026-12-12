@@ -2215,3 +2215,18 @@ body.dp-open{overflow:hidden}
   .memo-pill{font-size:12.5px;padding:7px 6px}
   .memo-topbar-hint{font-size:12px}
 }
+
+/* 넓은 PC 화면 — 월간 달력 칸에 글이 넉넉히 들어가고 빈 아래 공간이 줄어든다 (v1.6.0) */
+@media (min-width:900px){
+  .mo-grid{gap:9px}
+  .mo-cell{min-height:126px;padding:9px 10px 10px;border-radius:14px}
+  .mo-dnum{font-size:22px}
+  .mo-dwd{font-size:12px}
+  .mo-we{font-size:14px}
+  .mo-sh{font-size:12px;padding:1px 6px}
+  .mo-sch,.mo-jn,.mo-memo{font-size:13px;line-height:1.35}
+  .mo-more,.mo-mk{font-size:11.5px}
+  .mo-mnum{font-size:34px}
+  .mo-wname{font-size:15px}
+  .month-view{padding:12px 14px calc(16px + var(--safe-b))}
+}
