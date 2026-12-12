@@ -366,16 +366,50 @@ class MainActivity : ComponentActivity() {
                 }
                 return@runOnUiThread
             }
+            // 설치 파일이 지금 앱보다 새 판인지 먼저 본다 (v1.6.0) — 같은 판을 다시 설치하지 않게
             try {
-                val uri = FileProvider.getUriForFile(this, "$packageName.photo", file)
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                val info = packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+                if (info != null) {
+                    @Suppress("DEPRECATION")
+                    val newCode = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+                    @Suppress("DEPRECATION")
+                    val cur = try {
+                        val pi = packageManager.getPackageInfo(packageName, 0)
+                        if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
+                    } catch (t: Throwable) { 0L }
+                    if (cur > 0L && newCode > 0L && newCode <= cur) {
+                        bridge.onInstallResult(id, false, "이미 같은 버전 이상이 설치되어 있습니다")
+                        return@runOnUiThread
+                    }
                 }
-                startActivity(intent)
+            } catch (t: Throwable) {
+                // 버전을 읽지 못해도 설치 화면은 열어 둔다 (설치기가 최종 판정)
+            }
+            val uri = try {
+                FileProvider.getUriForFile(this, "$packageName.photo", file)
+            } catch (t: Throwable) {
+                bridge.onInstallResult(id, false, t.message ?: "설치 파일을 열지 못했습니다")
+                return@runOnUiThread
+            }
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(flags)
+                })
                 bridge.onInstallResult(id, true, "")
             } catch (t: Throwable) {
-                bridge.onInstallResult(id, false, t.message ?: "설치 화면을 열지 못했습니다")
+                // 기기에 따라 ACTION_VIEW 로 설치기가 열리지 않는다 — 예전 방식으로 한 번 더
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivity(Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                        data = uri
+                        addFlags(flags)
+                    })
+                    bridge.onInstallResult(id, true, "")
+                } catch (t2: Throwable) {
+                    bridge.onInstallResult(id, false, t2.message ?: "설치 화면을 열지 못했습니다")
+                }
             }
         }
     }

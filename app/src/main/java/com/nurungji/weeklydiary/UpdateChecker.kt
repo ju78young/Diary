@@ -6,7 +6,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 /**
  * 앱 안에서 새 버전을 확인하고 APK 를 내려받는다 (v1.5.5).
@@ -20,6 +22,9 @@ object UpdateChecker {
 
     const val REPO = "ju78young/Diary"
     const val API_LATEST = "https://api.github.com/repos/$REPO/releases/latest"
+    const val PAGE_LATEST = "https://github.com/$REPO/releases/latest"
+    const val PAGE_ASSETS = "https://github.com/$REPO/releases/expanded_assets/"
+    const val DOWNLOAD_PREFIX = "https://github.com/$REPO/releases/download/"
     const val USER_AGENT = "NurungjiDiary-Android"
 
     /** 'v1.5.10' · '1.5' → [1, 5, 10] · [1, 5] */
@@ -77,8 +82,132 @@ object UpdateChecker {
             .put("asset", if (apk != null) asset else JSONObject.NULL)
     }
 
-    /** 최신 릴리즈 읽기 — 실패하면 예외 */
+    /** 최신 릴리즈 읽기 — API 가 막히면(403 요청 한도) 웹 페이지에서 읽는다 (v1.6.0) */
     fun fetchLatest(current: String, apiUrl: String = API_LATEST, timeoutMs: Int = 10000): JSONObject {
+        return try {
+            fetchLatestApi(current, apiUrl, timeoutMs)
+        } catch (apiError: Throwable) {
+            try {
+                fetchLatestPage(current, timeoutMs)
+            } catch (pageError: Throwable) {
+                throw apiError
+            }
+        }
+    }
+
+    private fun getText(url: String, timeoutMs: Int): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            requestMethod = "GET"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "text/html")
+        }
+        try {
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw RuntimeException("GitHub 응답 $code")
+            return text
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** releases/latest 의 302 Location 에서 태그를 읽는다 — API 요청 한도를 쓰지 않는다 */
+    fun latestTagFromPage(timeoutMs: Int = 10000): String {
+        val conn = (URL(PAGE_LATEST).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
+            requestMethod = "GET"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "text/html")
+        }
+        var code = 0
+        var loc = ""
+        try {
+            code = conn.responseCode
+            if (code in 300..399) loc = conn.getHeaderField("Location") ?: ""
+        } finally {
+            conn.disconnect()
+        }
+        if (code !in 300..399 || loc.isEmpty()) return ""
+        return tagFromLocation(loc)
+    }
+
+    /** '…/releases/tag/v1.6.0' → 'v1.6.0' */
+    fun tagFromLocation(location: String?): String {
+        val loc = location ?: return ""
+        val at = loc.indexOf("/releases/tag/")
+        if (at < 0) return ""
+        return try {
+            URLDecoder.decode(loc.substring(at + "/releases/tag/".length).trim('/'), "UTF-8")
+        } catch (t: Throwable) {
+            ""
+        }
+    }
+
+    /** 릴리즈 페이지 HTML → 자산 목록(이름·주소). 크기는 sizeOf 로 따로 채운다 */
+    fun assetsFromHtml(html: String): JSONArray {
+        val assets = JSONArray()
+        val seen = HashSet<String>()
+        Regex("href=\"(/[^\"]+/releases/download/[^\"]+)\"").findAll(html).forEach { m ->
+            val href = m.groupValues[1]
+            val raw = href.substringAfterLast("/").substringBefore("?")
+            val name = try { URLDecoder.decode(raw, "UTF-8") } catch (t: Throwable) { raw }
+            if (name.isNotEmpty() && seen.add(name)) {
+                assets.put(
+                    JSONObject()
+                        .put("name", name)
+                        .put("browser_download_url", "https://github.com" + href.substringBefore("?"))
+                        .put("size", 0L)
+                        .put("digest", "")
+                )
+            }
+        }
+        return assets
+    }
+
+    /** 릴리즈 웹 페이지에서 파일 목록 — 크기는 내려받기 주소에 HEAD 로 물어 채운다 */
+    fun fetchLatestPage(current: String, timeoutMs: Int = 10000): JSONObject {
+        val tag = latestTagFromPage(timeoutMs)
+        if (tag.isEmpty()) throw RuntimeException("릴리즈 페이지에서 버전을 읽지 못했습니다")
+        val html = getText(PAGE_ASSETS + tag, timeoutMs)
+        val assets = assetsFromHtml(html)
+        if (assets.length() == 0) throw RuntimeException("릴리즈에서 내려받을 파일을 찾지 못했습니다")
+        // 내려받을 수 있는 주소인지 확인하며 정확한 크기를 채운다 (없으면 크기 확인 없이 설치하지 않는다)
+        for (i in 0 until assets.length()) {
+            val a = assets.getJSONObject(i)
+            val url = a.optString("browser_download_url")
+            a.put("size", sizeOf(url, timeoutMs))
+        }
+        val payload = JSONObject().put("tag_name", tag).put("name", tag)
+            .put("body", "").put("html_url", "https://github.com/$REPO/releases/tag/$tag")
+            .put("published_at", "").put("assets", assets)
+        return normalize(payload, current)
+    }
+
+    /** 내려받기 주소의 정확한 바이트 수 (HEAD) — 모르면 0 */
+    fun sizeOf(url: String, timeoutMs: Int = 10000): Long {
+        if (!url.startsWith(DOWNLOAD_PREFIX)) return 0L
+        return try {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                requestMethod = "HEAD"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                setRequestProperty("User-Agent", USER_AGENT)
+            }
+            try {
+                if (conn.responseCode !in 200..299) return 0L
+                conn.contentLengthLong.coerceAtLeast(0L)
+            } finally { conn.disconnect() }
+        } catch (t: Throwable) { 0L }
+    }
+
+    private fun fetchLatestApi(current: String, apiUrl: String, timeoutMs: Int): JSONObject {
         val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = timeoutMs
@@ -124,7 +253,10 @@ object UpdateChecker {
         } else if (expectedSize <= 0) {
             return false to "릴리즈에 크기·SHA-256 기록이 없어 확인할 수 없습니다"
         }
-        return true to "크기·SHA-256 확인"
+        // 반쯤 받은 파일을 설치 화면에 넘기지 않는다 (v1.6.0)
+        val zipOk = try { ZipFile(file).use { true } } catch (t: Throwable) { false }
+        if (!zipOk) return false to "내려받은 파일이 손상되었습니다"
+        return true to if (expectedSha.isNotEmpty()) "크기·SHA-256 확인" else "크기 확인"
     }
 
     /** APK 내려받기 — .part 로 받고 끝나면 이름을 바꾼다. 진행률은 (받은, 전체) 바이트 */
@@ -136,7 +268,7 @@ object UpdateChecker {
         timeoutMs: Int = 30000,
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Pair<Boolean, String> {
-        if (!url.startsWith("https://github.com/$REPO/releases/download/")) {
+        if (!url.startsWith(DOWNLOAD_PREFIX)) {
             return false to "이 저장소의 업데이트 파일 주소가 아닙니다"
         }
         dest.parentFile?.mkdirs()

@@ -67,7 +67,7 @@ DATA = os.path.join(HERE, "데이터")
 CONFIG_PATH = os.path.join(HERE, "config.json")
 TOKEN_PATH = os.path.join(DATA, "구글토큰.json")
 BACKUP_PATH = os.path.join(DATA, "누룽지_다이어리_로컬백업.json")
-APP_VERSION = "1.5.9"
+APP_VERSION = "1.6.0"
 if updater is not None:
     updater.CURRENT_FALLBACK = APP_VERSION
 
@@ -382,6 +382,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "current": APP_VERSION, "installed": installed,
                                "error": "%s: %s" % (type(e).__name__, e)})
         asset = updater.pick_asset(info["assets"], installed)
+        # v1.6.0 — API 가 막혀 릴리즈 웹 페이지에서 읽었으면 파일 크기가 비어 있다. HEAD 로 채운다.
+        if asset and not asset.get("size"):
+            updater.resolve_size(asset)
         return self._json({
             "ok": True, "current": APP_VERSION, "installed": installed,
             "mode": "installer" if installed else "portable",
@@ -389,6 +392,7 @@ class Handler(BaseHTTPRequestHandler):
             "notes": info["notes"], "page": info["page"], "published": info["published"],
             "newer": updater.is_newer(info["version"], APP_VERSION),
             "asset": asset,
+            "source": info.get("source", "api"),
         })
 
     def _update_apply(self):
@@ -413,11 +417,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "릴리즈를 다시 확인하지 못했습니다: %s" % e}, 502)
         if not asset or asset["url"] != url:
             return self._json({"ok": False, "error": "릴리즈의 업데이트 파일과 주소가 다릅니다"}, 409)
+        if not asset.get("size"):
+            updater.resolve_size(asset)       # v1.6.0 — 웹 페이지에서 읽은 경우 크기를 채운다
         if not asset.get("sha256") and not asset.get("size"):
             return self._json({"ok": False, "error": "릴리즈에 확인 기록이 없어 설치할 수 없습니다"}, 409)
         size = int(asset.get("size") or 0)
         sha = str(asset.get("sha256") or "").strip().lower()
         name = asset["name"]
+        # v1.6.0 — 설치형은 ‘설치 프로그램이 조용히 실패’할 때를 대비해 포터블 zip 도 함께 받아 둔다
+        fallback = updater.pick_portable(info["assets"]) if mode == "installer" else None
+        if fallback and not fallback.get("size"):
+            updater.resolve_size(fallback)
         STATE["update"].update({"stage": "download", "got": 0, "total": size,
                                 "error": "", "done": False, "name": name})
 
@@ -449,7 +459,19 @@ class Handler(BaseHTTPRequestHandler):
                     import shutil
                     shutil.rmtree(extracted, ignore_errors=True)
                     updater.safe_extract(dest, extracted)
-                ok, why = updater.prepare_apply(mode, dest, HERE, os.getpid(), cfg_backup)
+                fb_path = ""
+                if mode == "installer" and fallback:
+                    try:
+                        fb_path = os.path.join(folder, fallback["name"])
+                        updater.download(fallback["url"], fb_path)
+                        ok2, _why2 = updater.verify_file(fb_path, int(fallback.get("size") or 0),
+                                                         str(fallback.get("sha256") or ""), "portable")
+                        if not ok2:
+                            fb_path = ""
+                    except Exception:
+                        fb_path = ""
+                ok, why = updater.prepare_apply(mode, dest, HERE, os.getpid(), cfg_backup,
+                                                fallback=fb_path, want_version=info["version"])
                 if not ok:
                     raise RuntimeError(why)
                 STATE["update"].update({"stage": "done", "done": True, "error": ""})

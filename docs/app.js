@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.5.9';
-    } catch (e) { return '1.5.9'; }
+      return v || '1.6.0';
+    } catch (e) { return '1.6.0'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -902,6 +902,7 @@
     if (state.view === 'day') { renderDay().catch(() => {}); return; }
     if (state.view === 'week' && state.weekMode === 'diary') { renderWeekDiary().catch(() => {}); return; }
     if (state.view === 'week') { renderWeek().catch(() => {}); }
+    if (state.view === 'month') { renderMonth().catch(() => {}); }
   }
   /** 동기화·백업에서 받은 항목 설정 — 더 새것일 때만 이 기기에 적용한다 */
   function applyPrefs(prefs) {
@@ -1190,6 +1191,7 @@
     diaryMemo: null,            // 메모 장의 월별 메모 기록 { month, rec } — 사진 배치용 (v1.2.1)
 
     memoMonth: memoMonthKey(new Date()),
+    monthFirst: memoMonthKey(new Date()),   // 월간 달력이 보여 주는 달 (YYYY-MM) — v1.6.0
     view: 'week',
     prevView: 'week',
     day: todayStr(),
@@ -1465,6 +1467,12 @@
       t.textContent = weekTitleOf(state.weekStart);
       // v1.4.1 — 목록 보기도 다이어리 보기와 같은 일~토 주로 보여 준다 (두 화면의 날짜가 어긋나지 않게)
       r.textContent = rangeLabel(weekFirstDay(state.weekStart)) + ' (일~토)';
+    } else if (state.view === 'month') {
+      const first = monthFirstOf(state.monthFirst);
+      const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
+      t.textContent = `${first.getFullYear()}년 ${first.getMonth() + 1}월`;
+      r.textContent = `${first.getMonth() + 1}.1 – ${first.getMonth() + 1}.${last.getDate()} (일~토)` +
+        (state.monthFirst === monthKeyOf(new Date()) ? ' · 이번 달' : '');
     } else if (state.view === 'memo') {
       const ym = memoYearMonth(state.memoMonth);
       t.textContent = `${ym.year}년 ${ym.month}월 메모`;
@@ -1492,6 +1500,7 @@
     $('#weekZoom').classList.toggle('hidden', !diary || onMemoSheet);
     $('#weekFoot').classList.toggle('hidden', view !== 'week' || diary);
     $('#memoView').classList.toggle('hidden', view !== 'memo');
+    $('#monthView').classList.toggle('hidden', view !== 'month');
     $('#dayView').classList.toggle('hidden', view !== 'day');
     $('#dayView').setAttribute('aria-hidden', view !== 'day' ? 'true' : 'false');
     const views = $('#views');
@@ -1499,6 +1508,7 @@
     updateHeader();
     if (view === 'week') return renderWeek();
     if (view === 'memo') return renderMemo();
+    if (view === 'month') return renderMonth();
     return renderDay();
   }
 
@@ -3259,7 +3269,11 @@
     $('#memoLineInput').value = rec.note || '';
     await paintMemo();
     const on = pills.querySelector('.memo-pill.on');
-    if (on && on.scrollIntoView) { try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) { /* 무시 */ } }
+    if (on) {
+      // 고른 달이 늘 온전히 보이게 — 양 끝에서도 잘리지 않도록 직접 맞춘다 (v1.6.0)
+      const target = on.offsetLeft - (pills.clientWidth - on.offsetWidth) / 2;
+      pills.scrollLeft = Math.max(0, Math.min(pills.scrollWidth - pills.clientWidth, target));
+    }
     updateHeader();
   }
 
@@ -6009,8 +6023,190 @@
     }, async () => { await paintMemo(); updateMemoTools(); });
   }
 
+  /* ---------------- 월간 (한 달 달력) — v1.6.0 --------------
+     날짜 칸 하나에 그날의 근무현황·날씨·기분·일정·일지·메모와 사진·필기 유무를 모아 보여 준다.
+     칸을 누르면 그날 일간으로 들어간다. 폰처럼 칸이 좁은 화면에서는 아래에 ‘이 달 기록’ 목록을 붙여,
+     글자를 억지로 줄이지 않고도 그 달의 일정을 한눈에 읽을 수 있게 한다. */
+  const SHIFT_MINI = {
+    morning: '오전', afternoon: '오후', holiday: '휴일', vacation: '휴가',
+    halfpm: '반차', off: '휴무', night: '야간', sick: '병가'
+  };
+  /** 'YYYY-MM' → 그 달 1일 */
+  function monthFirstOf(key) {
+    const parts = String(key || '').split('-').map(Number);
+    const now = new Date();
+    return new Date(parts[0] || now.getFullYear(), (parts[1] || now.getMonth() + 1) - 1, 1);
+  }
+  function monthKeyOf(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
+  /** 달력에 들어갈 날짜들 — 일요일부터, 앞뒤 빈 칸은 이웃 달 날짜로 채운다 */
+  function monthDaysGrid(first) {
+    const start = addDays(first, -first.getDay());
+    const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
+    const total = Math.ceil((last.getDate() + first.getDay()) / 7) * 7;
+    const out = [];
+    for (let i = 0; i < total; i++) out.push(addDays(start, i));
+    return out;
+  }
+  /** 그날 칸에 적을 근무현황 — 좁은 칸에는 두 글자(오전·오후·휴무 …) */
+  function shiftMiniOf(day) {
+    if (!dayFieldsOn('shift') || !day.shift || !SHIFTS[day.shift]) return null;
+    return { label: SHIFTS[day.shift].label, mini: SHIFT_MINI[day.shift] || SHIFTS[day.shift].label, cls: SHIFTS[day.shift].cls };
+  }
+  function monthCellHtml(day, date, isToday, opts) {
+    opts = opts || {};
+    const out = date.getMonth() !== opts.month;
+    const wd = date.getDay();
+    const ds = ymd(date);
+    const compact = !!opts.compact;
+    const cls = ['mo-cell'];
+    if (out) cls.push('out');
+    if (isToday) cls.push('today');
+    if (wd === 0) cls.push('sun');
+    if (wd === 6) cls.push('sat');
+    const we = dayFieldsOn('weather') ? WEATHERS.find(w => w.k === day.weather) : null;
+    const sh = shiftMiniOf(day);
+    const hol = holidayNameOf(ds, day);
+    const moods = dayFieldsOn('mood') ? moodOpts(day) : [];
+    const parts = [];
+
+    // 날짜 머리 — 날짜 · 요일 · 날씨 · 오늘 · 근무현황
+    parts.push('<div class="mo-chead">' +
+      `<span class="mo-dnum">${date.getDate()}</span>` +
+      `<span class="mo-dwd">${WEEKDAYS[wd]}</span>` +
+      (we ? `<span class="mo-we" title="${we.label}">${we.e}</span>` : '') +
+      (isToday ? '<span class="mo-today">오늘</span>' : '') +
+      '</div>');
+    // 둘째 줄 — 근무현황 · 기분 · 공휴일 (좁은 칸에서도 글자가 잘리지 않게 두 글자로)
+    const sub = [];
+    if (sh) sub.push(`<span class="mo-sh ${sh.cls}" title="${sh.label}">${sh.mini}</span>`);
+    if (moods.length) sub.push(`<span class="mo-mood" title="${moodTitle(day)}">${moodEmojis(day, 2)}</span>`);
+    if (hol) sub.push(`<span class="mo-hol">${esc(hol)}</span>`);
+    if (sub.length) parts.push('<div class="mo-csub">' + sub.join('') + '</div>');
+
+    // 꼬리 표시에 쓸 것들 — 사진 장수 · 일지 · 손글씨/필기
+    const nPhoto = dayFieldsOn('photos') ? (day.photos || []).length : 0;
+    const nSched = dayFieldsOn('schedule') ? (day.schedules || []).length : 0;
+    const nJournal = dayFieldsOn('journal') ? journalOf(day).length : 0;
+    const hasInk = dayFieldsOn('draw') && (drawHasInk(day.draw) || drawHasInk(day.weekMemo && day.weekMemo.draw));
+
+    if (compact) {
+      // 좁은 칸 — 글자를 구겨 넣는 대신 ‘무엇이 있는지’만 점으로 보여 주고,
+      // 실제 내용은 아래 ‘이 달 기록’ 목록과 칸을 눌러 여는 일간에서 읽는다.
+      const dots = [];
+      if (nSched) dots.push(`<span class="mo-dot sch" title="일정 ${nSched}건"></span>`);
+      if (nJournal) dots.push(`<span class="mo-dot jn" title="일지 ${nJournal}건"></span>`);
+      if (nPhoto) dots.push(`<span class="mo-dot ph" title="사진 ${nPhoto}장"></span>`);
+      if (hasInk) dots.push(`<span class="mo-dot ink" title="손글씨·필기 있음"></span>`);
+      parts.push('<div class="mo-cbody"><div class="mo-dots">' + dots.join('') + '</div></div>');
+      return `<button type="button" class="${cls.join(' ')}" data-date="${ds}"` +
+        ` aria-label="${date.getMonth() + 1}월 ${date.getDate()}일 ${WEEKDAYS[wd]}요일 일간 보기${nSched ? ' · 일정 ' + nSched + '건' : ''}${nPhoto ? ' · 사진 ' + nPhoto + '장' : ''}">` +
+        parts.join('') + '</button>';
+    }
+
+    // 본문 — 일정(시간 + 이름) · 일지 · 메모 첫 줄
+    const body = [];
+    if (nSched) {
+      const list = day.schedules.slice().sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+      const max = opts.maxSched || 3;
+      list.slice(0, max).forEach(s => {
+        body.push(`<div class="mo-sch${s.done ? ' done' : ''}">` +
+          (s.time ? `<b>${esc(s.time)}</b>` : '') + `<span>${esc(s.title || '')}</span></div>`);
+      });
+      if (list.length > max) body.push(`<div class="mo-more">일정 +${list.length - max}</div>`);
+    }
+    if (dayFieldsOn('journal')) {
+      const all = journalOf(day);
+      const maxJ = opts.maxJournal || 1;
+      all.slice(0, maxJ).forEach(j => {
+        const t = journalLineText(j);
+        if (t) body.push(`<div class="mo-jn">${j.time ? `<i>${esc(j.time)}</i>` : ''}<span>${esc(t)}</span></div>`);
+      });
+      if (all.length > maxJ) body.push(`<div class="mo-more">일지 +${all.length - maxJ}</div>`);
+    }
+    if (dayFieldsOn('memo')) {
+      const memo = String(day.memo || '').replace(/\s*\n+\s*/g, ' ').trim();
+      if (memo) body.push(`<div class="mo-memo">${esc(memo.length > 40 ? memo.slice(0, 40) + '…' : memo)}</div>`);
+    }
+    parts.push('<div class="mo-cbody">' + (body.join('') || '<div class="mo-blank"></div>') + '</div>');
+
+    // 꼬리 — 사진 장수 · 손글씨/필기 유무 (내용은 칸을 눌러 일간에서 본다)
+    const marks = [];
+    if (nPhoto) marks.push(`<span class="mo-mk ph" title="사진 ${nPhoto}장">📷 ${nPhoto}</span>`);
+    if (hasInk) marks.push('<span class="mo-mk ink" title="손글씨·필기 있음">✍️</span>');
+    if (marks.length) parts.push('<div class="mo-cmark">' + marks.join('') + '</div>');
+
+    return `<button type="button" class="${cls.join(' ')}" data-date="${ds}"` +
+      ` aria-label="${date.getMonth() + 1}월 ${date.getDate()}일 ${WEEKDAYS[wd]}요일 일간 보기">` +
+      parts.join('') + '</button>';
+  }
+  async function renderMonth() {
+    const grid = $('#moGrid');
+    if (!grid) return;
+    const first = monthFirstOf(state.monthFirst);
+    state.monthFirst = monthKeyOf(first);
+    const days = monthDaysGrid(first);
+    const map = await getDaysRange(ymd(days[0]), ymd(days[days.length - 1]));
+    const tstr = todayStr();
+    const narrow = window.innerWidth < 560;
+    const opts = { month: first.getMonth(), compact: narrow, maxSched: narrow ? 2 : 4, maxJournal: narrow ? 1 : 2 };
+    const cells = [];
+    const agenda = [];
+    let recDays = 0, photos = 0, scheds = 0;
+    for (const d of days) {
+      const ds = ymd(d);
+      const day = map[ds] || emptyDay(ds);
+      cells.push(monthCellHtml(day, d, ds === tstr, opts));
+      if (d.getMonth() !== first.getMonth()) continue;
+      if (dayHasData(day)) recDays++;
+      photos += (day.photos || []).length;
+      scheds += (day.schedules || []).length;
+      // 이 달 기록 목록 — 폰에서는 이 줄들이 칸 대신 읽어 준다
+      const rows = [];
+      if (dayFieldsOn('schedule')) {
+        (day.schedules || []).slice().sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')))
+          .forEach(s => rows.push(`${s.time ? s.time + ' ' : ''}${s.title || ''}`));
+      }
+      if (dayFieldsOn('journal')) journalOf(day).forEach(j => { const t = journalLineText(j); if (t) rows.push('📔 ' + t); });
+      const mark = [];
+      if (dayFieldsOn('photos') && (day.photos || []).length) mark.push('📷' + day.photos.length);
+      if (dayFieldsOn('draw') && (drawHasInk(day.draw) || drawHasInk(day.weekMemo && day.weekMemo.draw))) mark.push('✍️');
+      if (rows.length) {
+        agenda.push(`<button type="button" class="mo-ag" data-date="${ds}">` +
+          `<span class="mo-ag-d">${d.getMonth() + 1}.${pad(d.getDate())}<i>${WEEKDAYS[d.getDay()]}</i></span>` +
+          `<span class="mo-ag-t">${esc(rows[0])}</span>` +
+          (rows.length > 1 ? `<span class="mo-ag-n">+${rows.length - 1}</span>` : '') +
+          (mark.length ? `<span class="mo-ag-m">${mark.join(' ')}</span>` : '') +
+          '</button>');
+      }
+    }
+    grid.innerHTML = cells.join('');
+    const wd = $('#moWeekdays');
+    if (wd) wd.innerHTML = WEEKDAYS.map((w, i) => `<span class="mo-wname${i === 0 ? ' sun' : (i === 6 ? ' sat' : '')}">${w}</span>`).join('');
+    const ag = $('#moAgenda');
+    if (ag) ag.innerHTML = agenda.join('');
+    const foot = $('#moFoot');
+    if (foot) {
+      foot.textContent = `기록 ${recDays}일 · 일정 ${scheds}건 · 사진 ${photos}장 · 칸을 누르면 그날 일간으로 이동합니다`;
+    }
+    const num = $('#moMonthNum'), yr = $('#moYear');
+    if (num) num.textContent = String(first.getMonth() + 1);
+    if (yr) yr.textContent = String(first.getFullYear());
+    const todayBtn = $('#moTodayBtn');
+    if (todayBtn) todayBtn.classList.toggle('hidden', state.monthFirst === monthKeyOf(new Date()));
+    $$('#monthView .mo-cell, #monthView .mo-ag').forEach(b => {
+      b.addEventListener('click', () => { openDay(b.dataset.date).catch(() => {}); });
+    });
+    updateHeader();
+  }
+  function monthStep(n) {
+    const d = monthFirstOf(state.monthFirst);
+    state.monthFirst = monthKeyOf(new Date(d.getFullYear(), d.getMonth() + n, 1));
+    renderMonth().catch(() => {});
+  }
+
   /* ---------------- 이동 ---------------- */
   function navPrev() {
+    if (state.view === 'month') { monthStep(-1); return; }
     if (state.view === 'week') {
       if (state.weekMode === 'diary') { diaryGoPrev(); return; }
       state.weekStart = addDays(state.weekStart, -7);
@@ -6026,6 +6222,7 @@
     }
   }
   function navNext() {
+    if (state.view === 'month') { monthStep(1); return; }
     if (state.view === 'week') {
       if (state.weekMode === 'diary') { diaryGoNext(); return; }
       state.weekStart = addDays(state.weekStart, 7);
@@ -6044,10 +6241,12 @@
     const now = new Date();
     state.weekStart = weekStartOfDate(now);
     state.memoMonth = memoMonthKey(now);
+    state.monthFirst = monthKeyOf(now);
     state.diaryPage = 'week';
     state.diaryMonth = '';
     if (state.view === 'day') return openDay(todayStr());
     if (state.view === 'memo') return renderMemo();
+    if (state.view === 'month') return renderMonth();
     return renderWeek();
   }
 
@@ -6062,6 +6261,7 @@
   /** 지금 보고 있는 화면의 해 — 검색을 열면 이 해가 기본으로 골라진다 */
   function viewYear() {
     try {
+      if (state.view === 'month') return monthFirstOf(state.monthFirst).getFullYear();
       if (state.view === 'memo') return memoYearMonth(state.memoMonth).year;
       if (state.view === 'week') {
         if (state.weekMode === 'diary' && state.diaryPage === 'memo' && state.diaryMonth) {
@@ -7910,6 +8110,7 @@
   }
   /** 지금 보고 있는 화면이 가리키는 달 */
   function currentMonthOfView() {
+    if (state.view === 'month') return monthFirstOf(state.monthFirst).getMonth() + 1;
     if (state.view === 'memo') return memoYearMonth(state.memoMonth).month;
     if (state.view === 'week' && state.weekStart) return addDays(state.weekStart, 4).getMonth() + 1;
     if (state.view === 'day' && state.day) return parseYmd(state.day).getMonth() + 1;
@@ -7987,7 +8188,8 @@
   const UPDATE_REPO = 'ju78young/Diary';
   const UPDATE_API = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`;
   const UPDATE_DISMISS_KEY = 'nurungji.update.dismissed';
-  const updateState = { info: null, busy: false, dismissed: '', progress: null, done: false, started: false };
+  const updateState = { info: null, busy: false, dismissed: '', progress: null, done: false, started: false,
+    apkId: '', reopen: false, installMsg: '' };
   const updatePending = new Map();
   let updateSeq = 0;
   let updateBanner = null;
@@ -8071,9 +8273,9 @@
   }
 
   /* ----- 확인 ----- */
-  function bridgeUpdateCall(fn, timeout) {
+  function bridgeUpdateCall(fn, timeout, id) {
     return new Promise((resolve, reject) => {
-      const id = 'up' + (++updateSeq);
+      id = id || ('up' + (++updateSeq));
       updatePending.set(id, { resolve, reject });
       try { fn(id); } catch (e) { updatePending.delete(id); reject(e); }
       setTimeout(() => {
@@ -8125,7 +8327,12 @@
       }
       return info;
     } catch (e) {
-      if (!silent) updateStatus('인터넷에 연결되지 않았거나 GitHub에 닿지 못했습니다 — 잠시 뒤 다시 눌러 주세요.', 'err');
+      if (!silent) {
+        const why = String((e && e.message) || '');
+        updateStatus(/403|429|rate limit|한도/i.test(why)
+          ? 'GitHub 가 잠시 요청을 막았습니다 (요청 한도) — 몇 분 뒤 다시 눌러 주세요.'
+          : '인터넷에 연결되지 않았거나 GitHub에 닿지 못했습니다 — 잠시 뒤 다시 눌러 주세요.', 'err');
+      }
       return null;
     } finally {
       updateState.busy = false;
@@ -8139,6 +8346,13 @@
     return Math.round((Number(got) || 0) * 100 / Number(total));
   }
   async function startUpdate() {
+    // 이미 받아 둔 APK 가 있으면 다시 내려받지 않고 설치 화면만 다시 연다 (v1.6.0)
+    if (updateState.reopen && updateState.apkId && isAndroidUpdate()) {
+      updateState.reopen = false;
+      updateStatus('설치 화면을 다시 여는 중…');
+      try { Bridge.updateInstall(updateState.apkId); } catch (e) { /* 아래 안내로 */ }
+      return;
+    }
     const info = updateState.info;
     if (!info || !info.newer || !info.asset) {
       await checkForUpdate({ silent: false });
@@ -8175,14 +8389,21 @@
 
   async function startAndroidUpdate(info) {
     keepSyncSecret();
+    const id = 'up' + (++updateSeq);
+    updateState.apkId = id;
+    updateState.reopen = false;
     setBanner(`v${info.latest} 내려받는 중…`, '', { pct: 0, lock: true });
     updateStatus(`새 버전 v${info.latest} 내려받는 중… (설치 화면이 곧 열립니다)`);
     try {
-      const res = await bridgeUpdateCall(id =>
-        Bridge.updateDownload(id, info.asset.url, info.asset.name, Number(info.asset.size) || 0, info.asset.sha256 || ''), 600000);
+      const res = await bridgeUpdateCall(rid =>
+        Bridge.updateDownload(rid, info.asset.url, info.asset.name, Number(info.asset.size) || 0, info.asset.sha256 || ''),
+        600000, id);
       if (!res || !res.ok) throw new Error((res && res.error) || '내려받지 못했습니다');
       updateState.done = true;
-      setBanner(`설치 화면에서 [업데이트]를 눌러 주세요`, '');
+      updateState.reopen = true;                 // 다음에 누르면 내려받지 않고 설치 화면만 다시 연다
+      // 설치 권한 안내(onInstall)가 먼저 도착했으면 그 안내를 덮어쓰지 않는다
+      if (updateState.installMsg === 'permission') return;
+      setBanner(`설치 화면에서 [업데이트]를 눌러 주세요`, '설치 화면 다시 열기');
       updateStatus('설치 화면이 열렸습니다 — [업데이트]를 누르면 기록 그대로 새 버전이 됩니다.', 'new');
     } catch (e) {
       updateState.started = false;
@@ -8271,9 +8492,23 @@
       else p.reject(new Error(message || '설치 파일을 준비하지 못했습니다'));
     },
     onInstall(id, ok, message) {
-      if (ok) updateStatus('설치 화면에서 [업데이트]를 누르면 끝납니다.', 'new');
-      else if (message === 'permission') updateStatus('설정에서 이 앱의 [알 수 없는 앱 설치]를 허용한 뒤 다시 눌러 주세요.', 'err');
-      else updateStatus('설치 화면을 열지 못했습니다 — ' + (message || ''), 'err');
+      if (ok) {
+        updateState.installMsg = '';
+        updateState.reopen = true;
+        updateStatus('설치 화면에서 [업데이트]를 누르면 끝납니다.', 'new');
+        setBanner('설치 화면에서 [업데이트]를 눌러 주세요', '설치 화면 다시 열기');
+        return;
+      }
+      if (message === 'permission') {
+        // 권한을 허용하고 돌아오면, 다시 내려받지 않고 설치 화면만 열 수 있게 단추를 준다 (v1.6.0)
+        updateState.installMsg = 'permission';
+        updateState.started = false;
+        updateState.reopen = !!updateState.apkId;
+        setBanner('설정에서 [알 수 없는 앱 설치]를 허용한 뒤 다시 눌러 주세요', '설치 화면 열기', { error: true });
+        updateStatus('설정에서 이 앱의 [알 수 없는 앱 설치]를 허용한 뒤 [설치 화면 열기]를 눌러 주세요.', 'err');
+        return;
+      }
+      updateStatus('설치 화면을 열지 못했습니다 — ' + (message || ''), 'err');
     }
   };
 
@@ -8324,6 +8559,12 @@
       toast('일간 항목을 모두 보이게 되돌렸습니다', 2400);
     });
     $('#settingsBtn').addEventListener('click', openSettings);
+    // 월간 달력 — 이번 달로 돌아오기 (v1.6.0)
+    const moToday = $('#moTodayBtn');
+    if (moToday) moToday.addEventListener('click', () => {
+      state.monthFirst = monthKeyOf(new Date());
+      renderMonth().catch(() => {});
+    });
     // v1.5.5 — 설정 [업데이트 확인]
     const updBtn = $('#updateCheckBtn');
     if (updBtn) updBtn.addEventListener('click', () => { checkForUpdate({ silent: false }); });
@@ -9210,6 +9451,21 @@
   // 미리보기(브라우저)에서만 열리는 점검용 창구 — 드라이브 패치 병합을 자동 점검에 쓴다.
   if (!hasBridge) window.NurungjiTest = {
     applyAccountPatch,
+    // v1.6.0 — 월간 달력 점검용
+    openDay,
+    monthState: () => ({
+      first: state.monthFirst,
+      cells: $$('#monthView .mo-cell').length,
+      agenda: $$('#monthView .mo-ag').length,
+      month: ($('#moMonthNum') || {}).textContent || '',
+      year: ($('#moYear') || {}).textContent || '',
+      foot: ($('#moFoot') || {}).textContent || '',
+      title: ($('#viewTitle') || {}).textContent || '',
+      visible: !!($('#monthView') && !$('#monthView').classList.contains('hidden'))
+    }),
+    monthGo: key => { state.monthFirst = key; return renderMonth(); },
+    monthStep: n => monthStep(n),
+    monthCellText: ds => { const el = $('#monthView .mo-cell[data-date="' + ds + '"]'); return el ? el.innerText : null; },
     fetchIndexes,
     applyRealtimeIndex,
     pickIndexForDate,

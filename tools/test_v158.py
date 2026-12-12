@@ -84,7 +84,7 @@ def section_a(c):
     c.ok(("const VERSION = '" + VER + "'") in syn, "sync.js VERSION " + VER)
     c.ok(('APP_VERSION = "' + VER + '"') in srv, "server.py APP_VERSION " + VER)
     c.ok(('VERSION = "' + VER + '"') in read(DESKTOP / "build_pc.py"), "build_pc.py VERSION " + VER)
-    c.ok(("versionName = \"" + VER + "\"") in gradle and "versionCode = 42" in gradle, "gradle " + VER + " / code 42")
+    c.ok(("versionName = \"" + VER + "\"") in gradle and "versionCode = 43" in gradle, "gradle " + VER + " / code 43")
     c.ok(("'" + VER + "'") in app.split("\n")[14], "app.js 기본 버전 " + VER)
 
     # 주간 툴바 토글 · 도구 막대

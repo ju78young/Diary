@@ -149,7 +149,7 @@ def section_a(c):
     c.ok(("nurungji-diary-" + VER) in sw, "sw.js 캐시 " + VER)
     c.ok(("const VERSION = '" + VER + "'") in syn, "sync.js VERSION " + VER)
     c.ok(('VERSION = "' + VER + '"') in read(DESKTOP / "build_pc.py"), "build_pc.py VERSION " + VER)
-    c.ok(('versionName = "' + VER + '"') in gradle and "versionCode = 42" in gradle, "gradle " + VER + " / code 42")
+    c.ok(('versionName = "' + VER + '"') in gradle and "versionCode = 43" in gradle, "gradle " + VER + " / code 43")
     c.ok("include_granted_scopes" not in srv.split("include_granted_scopes 는 넣지 않는다")[0].split('"scope": SCOPE,')[-1][:400],
          "include_granted_scopes 는 실제 요청에 없다 (v1.5.6b 유지)")
     # v1.5.6 수정 유지

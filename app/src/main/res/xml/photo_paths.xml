@@ -4,4 +4,6 @@
     <cache-path name="pick" path="pick/" />
     <!-- v1.5.5 — 내려받은 업데이트 APK 를 설치기(FileProvider)에 넘긴다 -->
     <cache-path name="update" path="update/" />
+    <!-- v1.6.0 — 받은 APK 는 앱 전용 폴더(filesDir/update)에 두고 설치기에 넘긴다 -->
+    <files-path name="updatefiles" path="update/" />
 </paths>

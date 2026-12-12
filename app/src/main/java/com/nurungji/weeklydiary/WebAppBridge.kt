@@ -434,7 +434,9 @@ class WebAppBridge(
     fun updateDownload(id: String, url: String, name: String, size: Long, sha256: String) {
         io.execute {
             val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "update.apk" }
-            val file = File(File(activity.cacheDir, "update"), safe)
+            // v1.6.0 — cacheDir 는 설치 화면이 떠 있는 사이 시스템이 지울 수 있다.
+            //   받은 파일은 앱 전용 폴더(filesDir)에 둬서 설치가 중간에 깨지지 않게 한다.
+            val file = File(File(activity.filesDir, "update"), safe)
             var last = 0L
             val (ok, why) = UpdateChecker.download(url, file, size, sha256) { got, total ->
                 val now = System.currentTimeMillis()
