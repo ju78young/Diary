@@ -43,6 +43,17 @@ BASE = "http://%s:%d/" % (HOST, PORT)
 sys.path.insert(0, str(ROOT / "tools"))
 from test_week_v140 import FIXED_DATE, SEED  # noqa: E402
 
+# v1.7.0 — 동기화 기본 방식이 GitHub 이 되었다. 이 점검은 구글 드라이브(웹 승인) 길을 보므로
+# 앱이 뜨기 전에 방식을 drive 로 맞춰 둔다 (모든 페이지·모든 이동에 적용된다).
+FIXED_DATE = FIXED_DATE + """
+try {
+  var k = 'nurungji.sync.v1';
+  var s = JSON.parse(localStorage.getItem(k) || '{}');
+  s.provider = 'drive';
+  localStorage.setItem(k, JSON.stringify(s));
+} catch (e) {}
+"""
+
 FOLDER = "누룽지 다이어리 동기화"
 SYNC_NAME = "nurungji_diary_sync.json"
 CLIENT_ID = "test-web-client.apps.googleusercontent.com"

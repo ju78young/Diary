@@ -100,6 +100,11 @@ class WebAppBridge(
     fun googleConnected(clientId: String): Boolean =
         if (clientId == NATIVE_KEY) account.isConnected() else auth.isConnected(clientId)
 
+    /** 마지막 구글 인증 오류 — 동기화 카드가 이유를 그대로 보여 준다 (v1.7.0) */
+    @JavascriptInterface
+    fun googleLastError(clientId: String): String =
+        try { auth.lastError(clientId) } catch (t: Throwable) { "" }
+
     @JavascriptInterface
     fun googleDisconnect(clientId: String) {
         auth.disconnect(clientId)

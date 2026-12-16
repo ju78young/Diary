@@ -12,6 +12,13 @@
    · 규칙: 같은 날짜·달 기록은 updatedAt 이 더 새로운 쪽이 남는다(마지막에 고친 쪽).
            지운 날짜는 '지움 표시'를 남겨 양쪽에서 함께 지운다.
 
+   v1.7.0 — 동기화 방식을 두 가지로 고를 수 있다.
+     · GitHub 비공개 저장소 (추천) — 개인 토큰(PAT) 하나로 계속 쓴다. 만료가 없다.
+     · 구글 드라이브 — 지금까지 쓰던 방식. '테스트 중' 앱이라 7일마다 다시 승인해야 한다.
+   그리고 구글 응답의 401(토큰 만료)과 403(권한·한도)을 갈라서 보여 준다 —
+   예전에는 403 까지 '연결 만료'로 뭉뚱그려 토큰을 지워 버려서, 연결하자마자
+   다시 만료로 돌아가는 것처럼 보였다.
+
    v1.5.0 — 기기가 세 가지가 되었다.
      · 폰(Android 앱)   : window.NurungjiBridge 로 네이티브가 구글 통신을 대신한다
      · PC(Windows)      : http://127.0.0.1 의 로컬 서버(/api/…)가 대신한다
@@ -20,7 +27,7 @@
                           localStorage 에 1시간짜리로 둔다 (클라이언트 보안 비밀 불필요).
    ============================================================ */
 (function () {
-  const VERSION = '1.6.0';
+  const VERSION = '1.7.0';
   const HAS_BRIDGE = !!window.NurungjiBridge;
   /* 웹(아이패드 Safari·브라우저)인지 — 안드로이드 브리지도, PC 로컬 서버도 없는 http(s) 페이지.
      PC 판은 늘 http://127.0.0.1 에서 열리므로 그 둘은 PC 로 본다 (v1.5.0) */
@@ -46,6 +53,18 @@
   const DEBOUNCE_MS = 4000;          // 수정 후 4초 조용하면 자동 업로드
   const FOCUS_GAP_MS = 15000;        // 창으로 돌아왔을 때 확인 간격
   const IDLE_POLL_MS = 20000;        // 주기적 확인
+
+  /* ── GitHub 비공개 저장소 동기화 (v1.7.0) ──────────────────────────────
+     구글 OAuth(데스크톱 클라이언트)는 동의 화면이 '테스트 중'이라 7일마다 토큰이 죽는다.
+     사용자의 GitHub 개인 토큰(PAT)은 만료를 직접 정할 수 있어 한 번 넣으면 계속 쓴다.
+     기록은 사용자 계정의 **비공개** 저장소에만 올라가고, 토큰은 이 기기(브라우저 저장소)에만
+     둔다 — 공개 저장소·공개 릴리즈·동기화 파일 어디에도 토큰을 넣지 않는다. */
+  const GH_API = 'https://api.github.com';
+  const GH_SYNC_PATH = 'nurungji_diary_sync.json';
+  const GH_PHOTO_DIR = 'photos';
+  const GH_TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=repo&description=NurungjiDiary';
+  const GH_BATCH_FILES = 8;                  // 한 커밋에 담는 사진 수
+  const GH_BATCH_BYTES = 12 * 1024 * 1024;   // 한 커밋에 담는 사진 용량
   const API = 'https://www.googleapis.com';
   const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 
@@ -61,6 +80,7 @@
   const WEB_FALLBACK_ID = '334647469588-vfe043fg5fpkh6knao2g0sofndepam5b.apps.googleusercontent.com';
 
   const $ = s => document.querySelector(s);
+  const $$ = s => Array.prototype.slice.call(document.querySelectorAll(s));
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const nowIso = () => new Date().toISOString();
   const fmtTime = ms => ms ? new Date(ms).toLocaleString('ko-KR') : '—';
@@ -91,7 +111,19 @@
     known: { days: [], months: [], memos: [] },
     lastError: '',
     needsReconnect: false,      // 토큰이 죽어 다시 승인이 필요하다 (v1.5.9)
-    lastErrorDetail: ''         // 구글 응답의 실제 오류 문구 (진단용)
+    lastErrorDetail: '',        // 구글 응답의 실제 오류 문구 (진단용)
+    /* v1.7.0 — 동기화 방식과 그 상태
+       provider: 'github' = 비공개 저장소(추천·만료 없음) / 'drive' = 구글 드라이브(7일 재연결) */
+    provider: 'github',
+    ghToken: '',                // 개인 토큰(PAT) — 이 기기 브라우저 저장소에만 둔다
+    ghLogin: '',                // 토큰 주인의 GitHub 아이디
+    ghRepo: '',                 // '소유자/저장소명'
+    ghBranch: 'main',
+    ghHead: '',                 // 마지막으로 맞춘 커밋 sha — 바뀌었는지 가볍게 확인하는 데 쓴다
+    ghNeedsConnect: false,      // 토큰이 거부되어 다시 넣어야 한다
+    ghLastSyncAt: 0,
+    blockedUntil: 0,            // 403·429(권한·한도) 뒤 잠시 자동 동기화를 멈춘다 (v1.7.0)
+    lastErrorKind: ''           // 'auth' | 'blocked' | 'config' | 'network' | ''
   }, readJSON(localStorage.getItem(KEY)) || {});
   if (!settings.deviceId) settings.deviceId = 'd' + Math.random().toString(36).slice(2, 10);
   if (IS_PC) { settings.deviceName = settings.deviceName || '노트북'; }
@@ -621,17 +653,97 @@
   function syncClientId() {
     return settings.clientId || BAKED.clientId || 'sync';
   }
-  function needsReconnect(status, body) {
-    return status === 401 || status === 403 || /invalid_grant|invalid_token|Unauthorized/i.test(String(body || ''));
-  }
-  /** 구글이 준 실제 오류 문구 — 화면에 그대로 보여 줘야 원인을 알 수 있다 (v1.5.9) */
-  function googleErrText(status, body) {
+  /* ---------------- 구글 응답 해석 (v1.7.0) ----------------
+     401 = 토큰이 죽었다(다시 연결). 403·429 = 권한·한도 문제(토큰은 살아 있다).
+     예전 `needsReconnect()` 는 403 도 '만료'로 보고 토큰을 지워 버렸다. 그래서
+     연결에 성공한 직후의 동기화가 403 을 만나면 곧바로 '연결 만료'가 떠서
+     “연결되었다는데 계속 만료”로 보였다. 이제 둘을 갈라 다룬다. */
+  function errInfo(status, body) {
     const j = readJSON(body) || {};
-    let msg = j.error_description || (j.error && (j.error.message || j.error)) || '';
-    if (typeof msg !== 'string') msg = String(msg || '');
-    return ('HTTP ' + status + (msg ? ' · ' + msg.slice(0, 120) : '')).slice(0, 170);
+    const e = j.error;
+    let code = '', msg = '', reason = '';
+    if (typeof e === 'string') { code = e; msg = String(j.error_description || ''); }
+    else if (e && typeof e === 'object') {
+      code = String(e.status || e.code || '');
+      msg = String(e.message || j.error_description || '');
+      const list = Array.isArray(e.errors) ? e.errors : [];
+      const first = list.find(x => x && (x.reason || x.message)) || null;
+      reason = String((first && (first.reason || first.message)) || e.reason || '');
+    }
+    if (!code && typeof j.message === 'string') msg = msg || j.message;
+    if (!code && typeof j.status === 'string') code = j.status;
+    return { status: Number(status) || 0, code: code, msg: msg, reason: reason, raw: String(body || '') };
   }
-  /* 토큰이 죽었을 때 (v1.5.9) — 죽은 토큰을 지우고 '다시 연결' 상태로 만들었다.
+  /** 토큰이 죽었는가 — 401 이거나 본문에 invalid_grant/invalid_token 류가 있을 때만 (v1.7.0) */
+  function isAuthExpired(status, body) {
+    if (Number(status) === 401) return true;
+    const i = errInfo(status, body);
+    const all = (i.code + ' ' + i.msg + ' ' + i.reason).toLowerCase();
+    if (Number(status) === 403) return /invalid_grant|invalid_token|unauthorized_client|token_expired|login required/.test(all);
+    return /invalid_grant|invalid_token|unauthorized_client|token_expired/.test(all);
+  }
+  /** 옛 이름 — 다른 곳에서 부르던 자리 호환 */
+  function needsReconnect(status, body) { return isAuthExpired(status, body); }
+  /** 구글이 준 실제 오류 문구 — 화면에 그대로 보여 줘야 원인을 알 수 있다 (v1.5.9·v1.7.0) */
+  function googleErrText(status, body) {
+    const i = errInfo(status, body);
+    const bits = [];
+    if (i.code) bits.push(i.code);
+    if (i.msg) bits.push(i.msg);
+    if (i.reason && i.reason !== i.msg) bits.push(i.reason);
+    let tail = bits.join(' · ');
+    if (!tail) tail = String(body || '').replace(/\s+/g, ' ').slice(0, 90);
+    return ('HTTP ' + status + (tail ? ' · ' + tail : '')).slice(0, 190);
+  }
+  /** 403·429 를 사람이 읽을 수 있는 이유로 바꾼다 — 원인을 숨기지 않는다 (v1.7.0) */
+  function explainGoogle(status, info) {
+    const i = info || {};
+    const all = ((i.code || '') + ' ' + (i.msg || '') + ' ' + (i.reason || '')).toLowerCase();
+    if (/storagequotaexceeded|quota exceeded|storage quota/.test(all))
+      return '구글 드라이브 저장공간이 가득 찼습니다 — 사진 몇 장을 지우거나 저장공간을 늘려 주세요';
+    if (/insufficientfilepermissions|insufficientpermissions|appnotauthorizedtofile|permission_denied|forbidden/.test(all))
+      return '이 앱에 드라이브 파일 권한이 없습니다 — [다시 연결]로 권한을 다시 승인해 주세요';
+    if (/accessnotconfigured|service_disabled|api has not been used|not enabled/.test(all))
+      return 'Google Cloud 에서 Drive API 사용 설정이 꺼져 있습니다 — 콘솔에서 켜 주세요';
+    if (/ratelimitexceeded|userratelimitexceeded|dailylimitexceeded|too many requests/.test(all))
+      return '구글 요청 한도에 걸렸습니다 — 잠시 뒤 자동으로 다시 시도합니다';
+    if (Number(status) === 429) return '구글 요청이 너무 잦습니다 — 잠시 뒤 자동으로 다시 시도합니다';
+    if (Number(status) === 403) return '구글이 이 요청을 거부했습니다(권한·한도)';
+    if (Number(status) === 404) return '드라이브에서 동기화 파일을 찾지 못했습니다';
+    return '구글 오류';
+  }
+  /** 한도·권한(403·429)으로 막혔을 때 — 토큰은 살려 두고 잠시 쉰다 (v1.7.0) */
+  let blockedNotedAt = 0;
+  function noteBlocked(status, info, text) {
+    const all = ((info && ((info.code || '') + ' ' + (info.msg || '') + ' ' + (info.reason || ''))) || '').toLowerCase();
+    const waitMs = /quota|limit/.test(all) || Number(status) === 429 ? 5 * 60 * 1000 : 60 * 1000;
+    settings.blockedUntil = Date.now() + waitMs;
+    settings.needsReconnect = false;          // 토큰은 멀쩡하다
+    settings.lastErrorKind = 'blocked';
+    settings.lastErrorDetail = text || '';
+    settings.lastError = explainGoogle(status, info) + (text ? ' (' + text + ')' : '');
+    save();
+    try { paint(); } catch (e) { /* 카드가 아직 없을 수 있다 */ }
+    if (Date.now() - blockedNotedAt > 8000) {
+      blockedNotedAt = Date.now();
+      toast(explainGoogle(status, info), 5200);
+    }
+  }
+  /** 실패한 구글 요청을 상태에 반영하고 던질 오류를 만든다 (v1.7.0) */
+  function httpFailed(status, body, what) {
+    const info = errInfo(status, body);
+    const text = googleErrText(status, body);
+    if (isAuthExpired(status, body)) {
+      authExpired(text);
+      return new Error('구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요 (' + text + ')');
+    }
+    if (Number(status) === 403 || Number(status) === 429) {
+      noteBlocked(status, info, text);
+      return new Error(explainGoogle(status, info) + ' (' + text + ')');
+    }
+    return new Error((what || '구글 드라이브') + ' 오류 · ' + text);
+  }
+  /* 토큰이 죽었을 때 (v1.5.9) — 죽은 토큰을 지우고 '다시 연결' 상태로 만든다.
      예전에는 isConnected() 가 계속 true 라서 20초마다 같은 실패를 반복하고,
      사용자는 왜 실패하는지도 모른 진 “동기화 실패”만 보았다. */
   let reconnectNotedAt = 0;
@@ -644,6 +756,7 @@
     if (IS_WEB) { WEB = { token: '', expiresAt: 0, email: WEB.email || '', scope: '', at: WEB.at || 0 }; webSave(); }
     if (IS_PC) window.__syncConnected = false;
     settings.needsReconnect = true;
+    settings.lastErrorKind = 'auth';
     settings.lastErrorDetail = String(detail || '');
     settings.lastError = '구글 연결이 만료되었습니다 — [다시 연결]을 눌러 한 번만 승인해 주세요' +
       (detail ? ' (' + detail + ')' : '');
@@ -654,10 +767,23 @@
       toast('구글 연결이 만료되었습니다 · 위의 [다시 연결]을 눌러 주세요', 5600);
     }
   }
+  /** 폰(안드로이드)이 마지막에 겪은 구글 오류 — 네이티브가 알려 준다 (v1.7.0) */
+  function googlePhoneError() {
+    try {
+      const b = window.NurungjiBridge;
+      if (!IS_WEB && !IS_PC && b && typeof b.googleLastError === 'function') {
+        return String(b.googleLastError(syncClientId()) || '');
+      }
+    } catch (e) { /* 무시 */ }
+    return '';
+  }
   function clearReconnect() {
     settings.needsReconnect = false;
+    settings.ghNeedsConnect = false;
     settings.lastErrorDetail = '';
     settings.lastError = '';
+    settings.lastErrorKind = '';
+    settings.blockedUntil = 0;
   }
 
   /* ---------------- 드라이브 ---------------- */
@@ -665,8 +791,7 @@
     async q(query) {
       const url = `${API}/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,modifiedTime,size,mimeType)&pageSize=1000&orderBy=modifiedTime desc`;
       const r = await http('GET', url);
-      if (needsReconnect(r.status, r.body)) { authExpired(googleErrText(r.status, r.body)); throw new Error('구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요'); }
-      if (r.status !== 200) throw new Error('드라이브 목록 조회 실패 · ' + googleErrText(r.status, r.body));
+      if (r.status !== 200) throw httpFailed(r.status, r.body, '드라이브 목록 조회');   // 401/403 갈라서 (v1.7.0)
       return (readJSON(r.body) || {}).files || [];
     },
     async folder() {
@@ -692,8 +817,7 @@
     async find(query) {
       const url = `${API}/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,modifiedTime,size,mimeType)&pageSize=100`;
       const r = await http('GET', url);
-      if (needsReconnect(r.status, r.body)) { authExpired(googleErrText(r.status, r.body)); throw new Error('구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요'); }
-      if (r.status !== 200) throw new Error('드라이브 목록 조회 실패 · ' + googleErrText(r.status, r.body));
+      if (r.status !== 200) throw httpFailed(r.status, r.body, '드라이브 목록 조회');   // 401/403 갈라서 (v1.7.0)
       return (readJSON(r.body) || {}).files || [];
     },
     async listFolder(folderId) {
@@ -701,8 +825,7 @@
     },
     async download(fileId) {
       const r = await http('GET', `${API}/drive/v3/files/${fileId}?alt=media`);
-      if (needsReconnect(r.status, r.body)) { authExpired(googleErrText(r.status, r.body)); throw new Error('구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요'); }
-      if (r.status !== 200) throw new Error('내려받기 실패 · ' + googleErrText(r.status, r.body));
+      if (r.status !== 200) throw httpFailed(r.status, r.body, '드라이브 내려받기');   // 401/403 갈라서 (v1.7.0)
       return r.body;
     },
     async meta(fileId) {
@@ -835,18 +958,19 @@
     return n;
   }
 
-  /* 사진 받기 — 이 기기에 없는 사진만 */
-  async function pullPhotos(merged, files) {
+  /* ---------------- 사진 주고받기 (방식 공통, v1.7.0) ----------------
+     실제 통신은 backend 가 한다 — 드라이브는 올리는 즉시, GitHub 는 한 커밋에 모아서. */
+  /** 이 기기에 없는 사진만 받는다 (한 장 실패는 다음 동기화에서 다시) */
+  async function pullPhotosVia(backend, merged, remoteMap) {
     const local = new Set((await storeAll('photos')).map(p => p && p.id).filter(Boolean));
-    const need = [];
-    const byName = new Map(files.filter(f => f.name && f.name.indexOf(PHOTO_PREFIX) === 0).map(f => [f.name.slice(PHOTO_PREFIX.length).replace(/\.[a-z0-9]+$/i, ''), f]));
     const seen = new Set();
+    const need = [];
     const addNeed = (id, day, cat) => {
       if (!id || local.has(id) || seen.has(id)) return;
-      const f = byName.get(id);
-      if (!f) return;
+      const ref = remoteMap.get(id);
+      if (!ref) return;
       seen.add(id);
-      need.push({ id, fileId: f.id, day, cat });
+      need.push({ id, ref, day, cat });
     };
     (merged.days || []).forEach(d => {
       (d.photos || []).forEach(p => addNeed(p && p.id, d.date, 'day'));
@@ -859,7 +983,7 @@
     let n = 0;
     for (const item of need) {
       try {
-        const b64 = await httpBinaryB64(`${API}/drive/v3/files/${item.fileId}?alt=media`);
+        const b64 = await backend.getPhoto(item.ref);
         const blob = new Blob([b64ToBytes(b64)], { type: 'image/jpeg' });
         const thumb = await makeThumb(blob);
         let pw = 0, ph = 0;
@@ -880,24 +1004,377 @@
     return n;
   }
 
-  /* 사진 올리기 — 드라이브에 없는 사진만 */
-  async function pushPhotos(merged, folderId, files) {
-    const have = new Set(files.filter(f => f.name && f.name.indexOf(PHOTO_PREFIX) === 0)
-      .map(f => f.name.slice(PHOTO_PREFIX.length).replace(/\.[a-z0-9]+$/i, '')));
-    const wanted = [...photoIdsOf(merged)].filter(id => id && !have.has(id));
+  /** 원격에 없는 사진만 올린다 */
+  async function pushPhotosVia(backend, writes, merged, haveIds) {
+    const wanted = [...photoIdsOf(merged)].filter(id => id && !haveIds.has(id));
     let n = 0;
     for (const id of wanted) {
-      try {
-        const rec = await storeGet('photos', id);
-        if (!rec || !rec.blob) continue;
-        const bytes = new Uint8Array(await rec.blob.arrayBuffer());
-        const r = await uploadFile({ name: PHOTO_PREFIX + id + '.jpg', mime: 'image/jpeg', parentId: folderId, bytes });
-        if (r.status === 200 || r.status === 201) n++;
-        else if (needsReconnect(r.status, r.body)) throw new Error('구글 연결이 만료되었습니다');
-        if (wanted.length > 3) setStatus(`사진 ${n}/${wanted.length}장 올리는 중…`);
-      } catch (e) { throw e; }
+      const rec = await storeGet('photos', id);
+      if (!rec || !rec.blob) continue;
+      const bytes = new Uint8Array(await rec.blob.arrayBuffer());
+      await backend.addPhoto(writes, id, bytes);
+      n++;
+      if (wanted.length > 3) setStatus(`사진 ${n}/${wanted.length}장 올리는 중…`);
     }
     return n;
+  }
+
+  /* ---------------- 방식 어댑터 (v1.7.0) ----------------
+     runSync 는 방식을 모른 채 같은 병합 규칙을 쓰고, 원격 통신만 여기서 갈린다.
+       open()            폴더/저장소를 준비하고 지금 상태를 읽는다
+       readSync(ctx)     원격의 동기화 JSON 글 (없으면 null)
+       listPhotos(ctx)   원격 사진 목록 (id → 참조)
+       getPhoto(ref)     사진 한 장 base64
+       beginWrites(ctx)  올릴 것을 담을 그릇
+       addPhoto(...)     사진 올리기
+       writeSync(...)    병합 결과(JSON) 올리기 + 남은 사진 마저 올리기 */
+  function driveAdapter() {
+    return {
+      name: 'drive',
+      async open() {
+        const found = await drive.folder();
+        if (found && settings.folderGate) { settings.folderGate = false; save(); }
+        const folderId = found || (await createSyncFolder());
+        const files = await drive.listFolder(folderId);
+        const syncFile = files.find(f => f.name === SYNC_NAME) || null;
+        return { folderId, files, syncFile };
+      },
+      async readSync(ctx) {
+        if (!ctx.syncFile) return null;
+        try {
+          const text = await drive.download(ctx.syncFile.id);
+          ctx.remoteModified = ctx.syncFile.modifiedTime || '';
+          return text;
+        } catch (e) {
+          /* 다른 기기가 파일을 지웠거나 목록이 낡았다 — 한 번 다시 찾아본다 (v1.7.0) */
+          const files = await drive.listFolder(ctx.folderId);
+          const again = files.find(f => f.name === SYNC_NAME);
+          ctx.files = files;
+          if (!again) { ctx.syncFile = null; return null; }
+          ctx.syncFile = again;
+          const text = await drive.download(again.id);
+          ctx.remoteModified = again.modifiedTime || '';
+          return text;
+        }
+      },
+      listPhotos(ctx) {
+        const map = new Map();
+        (ctx.files || []).forEach(f => {
+          if (f.name && f.name.indexOf(PHOTO_PREFIX) === 0) {
+            map.set(f.name.slice(PHOTO_PREFIX.length).replace(/\.[a-z0-9]+$/i, ''), { id: f.id, name: f.name });
+          }
+        });
+        return map;
+      },
+      async getPhoto(ref) {
+        return await httpBinaryB64(`${API}/drive/v3/files/${ref.id}?alt=media`);
+      },
+      beginWrites(ctx) { return { folderId: ctx.folderId, sent: 0 }; },
+      async addPhoto(writes, id, bytes) {
+        const r = await uploadFile({ name: PHOTO_PREFIX + id + '.jpg', mime: 'image/jpeg', parentId: writes.folderId, bytes });
+        if (r.status !== 200 && r.status !== 201) throw httpFailed(r.status, r.body, '사진 올리기');
+        writes.sent++;
+      },
+      async writeSync(ctx, writes, text) {
+        if (text === null) return false;                 // 사진만 올렸다 — JSON 은 그대로 둔다
+        const r = await uploadFile({
+          name: SYNC_NAME, mime: 'application/json', parentId: ctx.folderId,
+          fileId: ctx.syncFile ? ctx.syncFile.id : null, text: text
+        });
+        if (r.status !== 200 && r.status !== 201) throw httpFailed(r.status, r.body, '동기화 파일 올리기');
+        const j = readJSON(r.body) || {};
+        if (j.modifiedTime) settings.remoteModified = j.modifiedTime;
+        return true;
+      },
+      sig(ctx) { return ctx.syncFile ? (ctx.syncFile.modifiedTime || '') : ''; }
+    };
+  }
+
+  /* ───────── GitHub REST — 세 기기 모두 https 로 부른다 (v1.7.0)
+     · PC(브라우저)·아이패드(웹)  : 브라우저 fetch (api.github.com 은 CORS 를 허용한다)
+     · 폰(안드로이드 WebView)     : file:// 페이지라 fetch 가 막혀 네이티브 다리를 쓴다.
+                                   구글 토큰이 붙지 않도록 clientId 는 빈 값으로 넘긴다. */
+  async function ghRequest(method, path, opts) {
+    opts = opts || {};
+    const url = /^https?:/.test(path) ? path : GH_API + path;
+    const headers = Object.assign({ Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }, opts.headers || {});
+    const token = (opts.token !== undefined ? opts.token : settings.ghToken) || '';
+    if (token) headers.Authorization = 'Bearer ' + token;
+    const hasBody = opts.body !== undefined && opts.body !== null;
+    const body = hasBody ? (typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body)) : '';
+    if (hasBody && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+    if (!IS_WEB && !IS_PC && window.NurungjiBridge && window.NurungjiBridge.http) {
+      const w = bridgeWait('http', opts.timeout || 120000);
+      window.NurungjiBridge.http(w.id, '', method, url, JSON.stringify(headers), body);
+      const r = await w.p;
+      return { status: Number(r.status) || 0, text: r.body || '', json: readJSON(r.body) || null };
+    }
+    let res;
+    try {
+      res = await fetch(url, { method, headers, body: hasBody ? body : undefined });
+    } catch (e) {
+      throw new Error('GitHub 에 연결하지 못했습니다 — 인터넷 연결을 확인해 주세요');
+    }
+    const text = await res.text();
+    return { status: res.status, text, json: readJSON(text) || null };
+  }
+  /** 이진 파일(사진) 받기 → base64 */
+  async function ghDownloadB64(url) {
+    const headers = { Accept: 'application/vnd.github.raw' };
+    if (settings.ghToken) headers.Authorization = 'Bearer ' + settings.ghToken;
+    if (!IS_WEB && !IS_PC && window.NurungjiBridge && window.NurungjiBridge.download) {
+      const w = bridgeWait('download', 180000);
+      window.NurungjiBridge.download(w.id, '', url, JSON.stringify(headers));
+      const info = await w.p;
+      if (info.status !== 200) throw new Error('사진을 받지 못했습니다 HTTP ' + info.status);
+      const parts = [];
+      let off = 0;
+      while (off < info.size) {
+        const b64 = window.NurungjiBridge.cacheRead(w.id, off, 240000);
+        if (!b64) break;
+        const bytes = b64ToBytes(b64);
+        parts.push(bytes);
+        off += bytes.length;
+      }
+      window.NurungjiBridge.cacheClear(w.id);
+      const all = new Uint8Array(parts.reduce((n, b) => n + b.length, 0));
+      let o = 0;
+      for (const b of parts) { all.set(b, o); o += b.length; }
+      return bytesToB64(all);
+    }
+    let res;
+    try { res = await fetch(url, { headers }); }
+    catch (e) { throw new Error('사진을 받지 못했습니다 — 인터넷 연결을 확인해 주세요'); }
+    if (res.status !== 200) throw new Error('사진을 받지 못했습니다 HTTP ' + res.status);
+    return bytesToB64(new Uint8Array(await res.arrayBuffer()));
+  }
+  function ghMessage(r) {
+    const j = r && r.json;
+    if (!j) return String((r && r.text) || '').replace(/\s+/g, ' ').slice(0, 140);
+    let m = j.message || '';
+    if (j.errors) m += ' ' + JSON.stringify(j.errors);
+    return String(m || '').replace(/\s+/g, ' ').slice(0, 180);
+  }
+  /** GitHub 오류를 상태에 반영하고 던질 오류를 만든다 — 토큰·권한·한도를 갈라서 (v1.7.0) */
+  function ghFail(r, what) {
+    const msg = ghMessage(r);
+    if (Number(r.status) === 401) {
+      settings.ghNeedsConnect = true;
+      settings.lastErrorKind = 'auth';
+      settings.lastError = 'GitHub 토큰이 거부되었습니다 — 토큰을 다시 넣어 주세요 (HTTP 401' + (msg ? ' · ' + msg : '') + ')';
+      save();
+      try { paint(); } catch (e) { /* 무시 */ }
+      return new Error(settings.lastError);
+    }
+    if (Number(r.status) === 403 || Number(r.status) === 429) {
+      const limited = Number(r.status) === 429 || /rate limit|abuse/i.test(msg);
+      settings.blockedUntil = Date.now() + (limited ? 10 * 60 * 1000 : 60 * 1000);
+      settings.lastErrorKind = 'blocked';
+      settings.lastError = (limited
+        ? 'GitHub 요청 한도에 걸렸습니다 — 잠시 뒤 자동으로 다시 시도합니다'
+        : 'GitHub 권한이 모자랍니다 — 토큰에 repo 권한이 있는지 확인해 주세요')
+        + ' (HTTP ' + r.status + (msg ? ' · ' + msg : '') + ')';
+      save();
+      try { paint(); } catch (e) { /* 무시 */ }
+      return new Error(settings.lastError);
+    }
+    return new Error((what || 'GitHub') + ' 오류 · HTTP ' + r.status + (msg ? ' · ' + msg : ''));
+  }
+  function ghSplitRepo(v) {
+    const s = String(v || '').trim()
+      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/^\/+|\/+$/g, '');
+    const parts = s.split('/').filter(Boolean);
+    if (parts.length < 2) return { owner: '', repo: '' };
+    return { owner: parts[0], repo: parts[1] };
+  }
+  async function ghUserInfo() {
+    const r = await ghRequest('GET', '/user');
+    if (r.status !== 200) throw ghFail(r, 'GitHub 계정 확인');
+    return r.json || {};
+  }
+  async function ghRepoInfo(owner, repo) {
+    const r = await ghRequest('GET', `/repos/${owner}/${repo}`);
+    if (r.status === 404) return null;
+    if (r.status !== 200) throw ghFail(r, '저장소 확인');
+    return r.json || {};
+  }
+  async function ghCreateRepo(name) {
+    const r = await ghRequest('POST', '/user/repos', {
+      body: { name: name, private: true, auto_init: true, description: '누룽지 다이어리 동기화 (비공개)' }
+    });
+    if (r.status !== 200 && r.status !== 201) throw ghFail(r, '저장소 만들기');
+    return r.json || {};
+  }
+  async function ghHeadSha(owner, repo, branch) {
+    const r = await ghRequest('GET', `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
+    if (r.status === 404) return '';
+    if (r.status !== 200) throw ghFail(r, '저장소 상태 확인');
+    return ((r.json || {}).object || {}).sha || '';
+  }
+  async function ghTreeMap(owner, repo, sha) {
+    const r = await ghRequest('GET', `/repos/${owner}/${repo}/git/trees/${sha}?recursive=1`);
+    if (r.status !== 200) throw ghFail(r, '저장소 파일 목록');
+    const map = new Map();
+    ((r.json || {}).tree || []).forEach(it => {
+      if (it && it.type === 'blob' && it.path) map.set(it.path, { sha: it.sha, size: it.size || 0 });
+    });
+    return map;
+  }
+  /** 커밋 sha → 그 커밋의 트리 sha (trees API 는 트리 sha 를 받는다) */
+  async function ghCommitTree(owner, repo, sha) {
+    const r = await ghRequest('GET', `/repos/${owner}/${repo}/git/commits/${sha}`);
+    if (r.status !== 200) throw ghFail(r, '커밋 확인');
+    return ((r.json || {}).tree || {}).sha || '';
+  }
+  /** 지금 저장소의 파일 목록 (커밋 sha 로 바로 부르면 트리 sha 로 바꿔서) */
+  async function ghTreeAt(owner, repo, commitSha) {
+    if (!commitSha) return new Map();
+    const treeSha = await ghCommitTree(owner, repo, commitSha);
+    return treeSha ? await ghTreeMap(owner, repo, treeSha) : new Map();
+  }
+  async function ghBlobB64(owner, repo, sha) {
+    const r = await ghRequest('GET', `/repos/${owner}/${repo}/git/blobs/${sha}`);
+    if (r.status !== 200) throw ghFail(r, '저장소 파일 읽기');
+    const j = r.json || {};
+    if (j.encoding === 'base64' && typeof j.content === 'string') return j.content.replace(/\s+/g, '');
+    return bytesToB64(new TextEncoder().encode(String(j.content || '')));
+  }
+  /** 파일 여러 개를 커밋 하나로 올린다 (Git Data API — 1MB 넘는 사진도 그대로) */
+  async function ghCreateCommit(owner, repo, branch, baseSha, message, files) {
+    if (!files || !files.length) return baseSha;
+    const tree = [];
+    for (const f of files) {
+      const r = await ghRequest('POST', `/repos/${owner}/${repo}/git/blobs`, { body: { content: f.b64, encoding: 'base64' } });
+      if (r.status !== 201 && r.status !== 200) throw ghFail(r, '파일 올리기');
+      tree.push({ path: f.path, mode: '100644', type: 'blob', sha: (r.json || {}).sha });
+    }
+    const cr = await ghRequest('GET', `/repos/${owner}/${repo}/git/commits/${baseSha}`);
+    if (cr.status !== 200) throw ghFail(cr, '기준 커밋 확인');
+    const baseTree = ((cr.json || {}).tree || {}).sha;
+    const tr = await ghRequest('POST', `/repos/${owner}/${repo}/git/trees`, { body: { base_tree: baseTree, tree: tree } });
+    if (tr.status !== 201 && tr.status !== 200) throw ghFail(tr, '파일 목록(트리) 만들기');
+    const cm = await ghRequest('POST', `/repos/${owner}/${repo}/git/commits`, {
+      body: { message: message, tree: (tr.json || {}).sha, parents: [baseSha] }
+    });
+    if (cm.status !== 201 && cm.status !== 200) throw ghFail(cm, '커밋 만들기');
+    const newSha = (cm.json || {}).sha;
+    const up = await ghRequest('PATCH', `/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(branch)}`,
+      { body: { sha: newSha, force: false } });
+    if (up.status !== 200) {
+      if (up.status === 422 || up.status === 409) {
+        throw Object.assign(new Error('다른 기기가 먼저 올렸습니다 — 다시 맞춥니다'), { conflict: true });
+      }
+      throw ghFail(up, '저장소에 반영');
+    }
+    return newSha;
+  }
+
+  function githubAdapter() {
+    const st = { owner: '', repo: '', branch: 'main' };
+    return {
+      name: 'github',
+      async open() {
+        if (!settings.ghToken) throw new Error('GitHub 토큰을 먼저 넣고 [연결]을 눌러 주세요');
+        const hu = await ghUserInfo();
+        const login = hu.login || '';
+        settings.ghLogin = login;
+        let parts = ghSplitRepo(settings.ghRepo);
+        let owner = parts.owner;
+        let repo = parts.repo;
+        let autoMade = false;
+        if (!owner || !repo) {
+          owner = login;
+          repo = 'Nurungji-Diary-Sync';
+        }
+        let info = await ghRepoInfo(owner, repo);
+        if (!info) {
+          if (owner !== login) throw new Error(owner + '/' + repo + ' 저장소를 찾지 못했습니다 — 소유자/저장소명을 확인해 주세요');
+          info = await ghCreateRepo(repo);
+          autoMade = true;
+        }
+        if (info.private === false) {
+          throw new Error('공개 저장소에는 기록을 올릴 수 없습니다 — 비공개 저장소를 만들어 주세요 (' + owner + '/' + repo + ')');
+        }
+        st.owner = owner;
+        st.repo = repo;
+        st.branch = info.default_branch || settings.ghBranch || 'main';
+        settings.ghLogin = login;
+        settings.ghRepo = owner + '/' + repo;
+        settings.ghBranch = st.branch;
+        settings.ghNeedsConnect = false;
+        const head = await ghHeadSha(owner, repo, st.branch);
+        const tree = head ? await ghTreeAt(owner, repo, head) : new Map();
+        if (autoMade) toast('GitHub 에 비공개 저장소 ' + owner + '/' + repo + ' 를 만들었습니다', 4600);
+        return { owner, repo, branch: st.branch, head, tree };
+      },
+      async readSync(ctx) {
+        const f = (ctx.tree || new Map()).get(GH_SYNC_PATH);
+        if (!f) return null;
+        const b64 = await ghBlobB64(ctx.owner, ctx.repo, f.sha);
+        return new TextDecoder().decode(b64ToBytes(b64));
+      },
+      listPhotos(ctx) {
+        const map = new Map();
+        const head = GH_PHOTO_DIR + '/' + PHOTO_PREFIX;
+        (ctx.tree || new Map()).forEach((v, path) => {
+          if (String(path).indexOf(head) === 0) {
+            const id = String(path).slice(head.length).replace(/\.[a-z0-9]+$/i, '');
+            map.set(id, { path: path, sha: v.sha, size: v.size });
+          }
+        });
+        return map;
+      },
+      async getPhoto(ref) {
+        return await ghDownloadB64(`${GH_API}/repos/${st.owner}/${st.repo}/git/blobs/${ref.sha}`);
+      },
+      beginWrites(ctx) { return { ctx: ctx, files: [], bytes: 0, sent: 0 }; },
+      async flush(writes) {
+        if (!writes.files.length) return;
+        const batch = writes.files.splice(0, writes.files.length);
+        writes.bytes = 0;
+        const msg = '누룽지 다이어리 · 사진 ' + batch.length + '장 (' + settings.deviceName + ')';
+        let sha;
+        try {
+          sha = await ghCreateCommit(st.owner, st.repo, st.branch, writes.ctx.head, msg, batch);
+        } catch (e) {
+          if (!(e && e.conflict)) throw e;
+          /* 다른 기기가 먼저 올렸다 — 최신 커밋 위에 한 번만 다시 얹는다 (v1.7.0) */
+          const head = await ghHeadSha(st.owner, st.repo, st.branch);
+          writes.ctx.head = head;
+          sha = await ghCreateCommit(st.owner, st.repo, st.branch, head, msg, batch);
+        }
+        writes.ctx.head = sha;
+        settings.ghHead = sha;
+        save();
+      },
+      async addPhoto(writes, id, bytes) {
+        writes.files.push({ path: GH_PHOTO_DIR + '/' + PHOTO_PREFIX + id + '.jpg', b64: bytesToB64(bytes) });
+        writes.bytes += bytes.length;
+        writes.sent++;
+        if (writes.files.length >= GH_BATCH_FILES || writes.bytes >= GH_BATCH_BYTES) await this.flush(writes);
+      },
+      async writeSync(ctx, writes, text) {
+        await this.flush(writes);
+        if (text === null) return false;
+        const b64 = bytesToB64(new TextEncoder().encode(text));
+        const msg = '누룽지 다이어리 · 기록 동기화 (' + settings.deviceName + ')';
+        let sha;
+        try {
+          sha = await ghCreateCommit(st.owner, st.repo, st.branch, ctx.head, msg, [{ path: GH_SYNC_PATH, b64: b64 }]);
+        } catch (e) {
+          if (!(e && e.conflict)) throw e;
+          const head = await ghHeadSha(st.owner, st.repo, st.branch);
+          ctx.head = head;
+          sha = await ghCreateCommit(st.owner, st.repo, st.branch, head, msg, [{ path: GH_SYNC_PATH, b64: b64 }]);
+        }
+        ctx.head = sha;
+        settings.ghHead = sha;
+        return true;
+      },
+      sig(ctx) { return ctx.head || ''; }
+    };
   }
 
   /* ---------------- 동기화 본체 ---------------- */
@@ -932,31 +1409,48 @@
   async function runSync(opts) {
     opts = opts || {};
     if (running) { again = true; return running; }
-    const c = cfg();
-    if (!c.clientId) {
-      setStatus('동기화하려면 구글 클라이언트 ID가 필요합니다 (아래 고급 설정)', 'warn');
-      if (!opts.silent) toast('동기화 클라이언트 ID가 없습니다');
-      return null;
+    const github = settings.provider !== 'drive';
+    if (github) {
+      if (!settings.ghToken) {
+        setStatus('GitHub 토큰을 넣고 [연결]을 눌러 주세요 (아래 GitHub 칸)', 'warn');
+        if (!opts.silent) toast('GitHub 토큰을 먼저 넣어 주세요');
+        return null;
+      }
+      if (settings.ghNeedsConnect) {
+        setStatus('GitHub 토큰이 거부되었습니다 — [다시 연결]을 눌러 주세요', 'warn');
+        if (!opts.silent) toast(settings.lastError || 'GitHub 토큰을 다시 넣어 주세요', 5200);
+        return { ok: false, error: settings.lastError };
+      }
+    } else {
+      const c = cfg();
+      if (!c.clientId) {
+        setStatus('동기화하려면 구글 클라이언트 ID가 필요합니다 (아래 고급 설정)', 'warn');
+        if (!opts.silent) toast('동기화 클라이언트 ID가 없습니다');
+        return null;
+      }
+      /* 토큰이 죽었으면 자동 동기화를 멈추고 [다시 연결] 안내만 남긴다 (v1.5.9) */
+      if (settings.needsReconnect) {
+        setStatus('구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요', 'warn');
+        if (!opts.silent) toast(settings.lastError || '구글 연결이 만료되었습니다', 5200);
+        return { ok: false, error: settings.lastError };
+      }
     }
-    /* 토큰이 죽었으면 자동 동기화를 멈추고 [다시 연결] 안내만 남긴다 (v1.5.9) */
-    if (settings.needsReconnect) {
-      setStatus('구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요', 'warn');
-      if (!opts.silent) toast(settings.lastError || '구글 연결이 만료되었습니다', 5200);
-      return { ok: false, error: settings.lastError };
+    /* 403·429 로 막힌 뒤에는 잠시 자동 동기화를 멈춘다 — 같은 실패를 20초마다 되풀이하지 않게 (v1.7.0) */
+    if (settings.blockedUntil && Date.now() < settings.blockedUntil) {
+      setStatus(settings.lastError || '잠시 뒤 다시 시도합니다', 'warn');
+      return { ok: false, error: settings.lastError, skipped: true };
     }
     running = (async () => {
       try {
         setStatus('동기화 중…');
-        const found = await drive.folder();
-        if (found && settings.folderGate) { settings.folderGate = false; save(); }
-        const folderId = found || (await createSyncFolder());
-        const files = await drive.listFolder(folderId);
-        const syncFile = files.find(f => f.name === SYNC_NAME) || null;
+        const backend = github ? githubAdapter() : driveAdapter();
+        const ctx = await backend.open();
+
         let remote = { days: [], months: [], memos: [] };
         let remotePrefs = null;
-        if (syncFile) {
-          const text = await drive.download(syncFile.id);
-          const obj = readJSON(text);
+        const rawText = await backend.readSync(ctx);
+        if (rawText) {
+          const obj = readJSON(rawText);
           if (obj && (obj.days || obj.months || obj.memos)) {
             remote = { days: obj.days || [], months: obj.months || [], memos: obj.memos || [] };
             remotePrefs = (obj.prefs && typeof obj.prefs === 'object') ? obj.prefs : null;
@@ -970,9 +1464,8 @@
               });
             }
           } else {
-            throw new Error('드라이브 동기화 파일을 읽을 수 없습니다');
+            throw new Error('동기화 파일을 읽을 수 없습니다');
           }
-          settings.remoteModified = syncFile.modifiedTime || '';
         }
 
         const local = await buildLocal();
@@ -1030,11 +1523,13 @@
         const pulled = await applyRemote(merged, local);
         const droppedN = await applyDropped(dropNow);
 
-        // 사진 주고받기
-        const gotPhotos = await pullPhotos(merged, files);
-        const sentPhotos = await pushPhotos(merged, folderId, files);
+        // 사진 주고받기 (방식 공통)
+        const remotePhotos = backend.listPhotos(ctx);
+        const gotPhotos = await pullPhotosVia(backend, merged, remotePhotos);
+        const writes = backend.beginWrites(ctx);
+        const sentPhotos = await pushPhotosVia(backend, writes, merged, new Set(remotePhotos.keys()));
 
-        // 드라이브에 합쳐진 기록 올리기 (바뀐 것이 있을 때만)
+        // 합쳐진 기록 올리기 (바뀐 것이 있을 때만) — GitHub 는 사진과 함께 커밋 하나로
         const changed = md.pulled.length + mm.pulled.length + mo.pulled.length + droppedN + vanishedCount > 0;
         const localNewer = merged.days.some(d => {
           const r = remote.days.find(x => x.date === d.date);
@@ -1045,33 +1540,27 @@
         }) || merged.memos.some(m => {
           const r = remote.memos.find(x => x.month === m.month);
           return !r || (Number(m.updatedAt) || 0) > (Number(r.updatedAt) || 0);
-        }) || vanishedCount > 0 || !syncFile;
+        }) || vanishedCount > 0 || !rawText;
 
+        const needJson = localNewer || changed || prefsNewer;
         let uploaded = false;
-        if (localNewer || changed || prefsNewer) {
+        if (needJson || sentPhotos) {
           const payload = {
             app: 'nurungji-weekly-diary-sync', version: 1, appVersion: VERSION,
+            provider: github ? 'github' : 'drive',
             device: settings.deviceName, deviceId: settings.deviceId,
             exportedAt: nowIso(),
             prefs: localPrefsOf(),                  // 📋 일간 항목 설정 (v1.5.9)
             days: merged.days, months: merged.months, memos: merged.memos,
             tombstones: settings.tombstones
           };
-          const r = await uploadFile({
-            name: SYNC_NAME, mime: 'application/json', parentId: folderId,
-            fileId: syncFile ? syncFile.id : null, text: JSON.stringify(payload)
-          });
-          if (r.status !== 200 && r.status !== 201) {
-            if (needsReconnect(r.status, r.body)) { authExpired(googleErrText(r.status, r.body)); throw new Error('구글 연결이 만료되었습니다. [다시 연결]을 눌러 주세요'); }
-            throw new Error('드라이브에 올리지 못했습니다 · ' + googleErrText(r.status, r.body));
-          }
-          const j = readJSON(r.body) || {};
-          if (j.modifiedTime) settings.remoteModified = j.modifiedTime;
-          uploaded = true;
+          uploaded = await backend.writeSync(ctx, writes, needJson ? JSON.stringify(payload) : null);
         }
+        if (github && ctx.head) settings.ghHead = ctx.head;
 
         settings.lastSyncAt = Date.now();
-        clearReconnect();               // 성공하면 '다시 연결 필요' 상태를 푼다 (v1.5.9)
+        if (github) settings.ghLastSyncAt = settings.lastSyncAt;
+        clearReconnect();               // 성공하면 '다시 연결 필요'·'잠시 멈춤' 상태를 푼다
         settings.sig = await localSig();
         save();
         const parts = [`마지막 동기화 · ${fmtTime(settings.lastSyncAt)}`];
@@ -1085,7 +1574,7 @@
         paint();
         if (pulled.nDays + pulled.nMonths + pulled.nMemos > 0) {
           refreshViews();
-          if (!opts.silent) toast(`드라이브에서 ${pulled.nDays + pulled.nMonths + pulled.nMemos}건을 받았습니다`);
+          if (!opts.silent) toast(`${github ? 'GitHub' : '드라이브'}에서 ${pulled.nDays + pulled.nMonths + pulled.nMemos}건을 받았습니다`);
         } else if (!opts.silent && !gotPhotos && !sentPhotos) {
           toast('동기화 완료 · 이미 같습니다');
         } else if (!opts.silent) {
@@ -1106,11 +1595,19 @@
     return running;
   }
 
-  /** 드라이브 파일의 modifiedTime 만 확인 (가벼운 확인) */
+  /** 원격이 바뀌었는지만 가벼게 본다 (GitHub = 커밋 sha / 드라이브 = modifiedTime) */
   async function checkRemote() {
     if (!isConnected() || running) return false;
+    if (settings.blockedUntil && Date.now() < settings.blockedUntil) return false;
     lastCheck = Date.now();
     try {
+      if (settings.provider !== 'drive') {
+        const parts = ghSplitRepo(settings.ghRepo);
+        if (!parts.owner || !parts.repo || !settings.ghToken) return false;
+        const head = await ghHeadSha(parts.owner, parts.repo, settings.ghBranch || 'main');
+        if (head && head !== settings.ghHead) { await runSync({ silent: true }); return true; }
+        return false;
+      }
       const folderId = settings.folderId || (await drive.folder());
       if (!folderId) return false;
       const files = await drive.listFolder(folderId);
@@ -1140,6 +1637,10 @@
 
   /* ---------------- 연결 ---------------- */
   function isConnected() {
+    /* GitHub 는 '토큰 + 저장소 + 확인된 계정' 이 있으면 연결된 것으로 본다 (v1.7.0) */
+    if (settings.provider !== 'drive') {
+      return !!(settings.ghToken && settings.ghRepo && settings.ghLogin) && !settings.ghNeedsConnect;
+    }
     /* 토큰이 죽어 다시 승인이 필요한 상태면 연결된 것으로 보지 않는다 (v1.5.9)
        — 그래야 자동 동기화가 같은 실패를 20초마다 반복하지 않고,
          카드가 붉은 [다시 연결] 버튼으로 바뀌어 사용자가 바로 풀 수 있다. */
@@ -1329,81 +1830,209 @@
     setStatus('연결을 해제했습니다');
   }
 
+  /* ---------------- GitHub 연결 (v1.7.0) ----------------
+     토큰과 저장소를 확인하고, 저장소가 없으면 비공개로 하나 만들어 준다.
+     한 번만 해 두면 만료가 없다 — 7일마다 다시 승인할 일이 없다. */
+  function ghInput(id) { const el = $('#' + id); return el ? String(el.value || '') : ''; }
+
+  async function ghConnect() {
+    const token = (ghInput('ghToken') || settings.ghToken || '').trim();
+    const repoIn = (ghInput('ghRepo') || '').trim();
+    if (!token) {
+      toast('GitHub 토큰을 먼저 넣어 주세요 (아래 1번 안내)', 4600);
+      return false;
+    }
+    settings.provider = 'github';
+    settings.ghToken = token;
+    settings.ghNeedsConnect = false;
+    if (repoIn) settings.ghRepo = repoIn;
+    save();
+    setStatus('GitHub 저장소를 확인하는 중…');
+    try {
+      const u = await ghUserInfo();
+      settings.ghLogin = u.login || '';
+      const parts = ghSplitRepo(settings.ghRepo);
+      let owner = parts.owner;
+      let name = parts.repo;
+      if (!owner || !name) { owner = settings.ghLogin; name = 'Nurungji-Diary-Sync'; }
+      let info = await ghRepoInfo(owner, name);
+      if (!info) {
+        if (owner !== settings.ghLogin) throw new Error(owner + '/' + name + ' 저장소를 찾지 못했습니다 — 소유자/저장소명을 확인해 주세요');
+        info = await ghCreateRepo(name);
+        toast('비공개 저장소 ' + owner + '/' + name + ' 를 만들었습니다', 4600);
+      }
+      if (info.private === false) {
+        throw new Error('공개 저장소입니다 — 기록은 비공개 저장소에만 올립니다. 저장소를 비공개로 바꾸거나 이름을 새로 넣어 주세요');
+      }
+      settings.ghRepo = owner + '/' + name;
+      settings.ghBranch = info.default_branch || settings.ghBranch || 'main';
+      clearReconnect();
+      save(); paint();
+      setStatus('GitHub 연결됨 · ' + settings.ghLogin + ' · ' + settings.ghRepo);
+      toast('GitHub 연결 완료 · ' + settings.ghRepo, 3600);
+      runSync({ silent: true });
+      return true;
+    } catch (e) {
+      settings.lastError = e.message || String(e);
+      settings.lastErrorKind = 'config';
+      save(); paint();
+      setStatus('연결 실패 · ' + settings.lastError, 'warn');
+      toast('GitHub 연결 실패: ' + settings.lastError, 5400);
+      return false;
+    }
+  }
+
+  function ghDisconnect() {
+    settings.ghToken = '';
+    settings.ghLogin = '';
+    settings.ghHead = '';
+    settings.ghNeedsConnect = false;
+    settings.lastError = '';
+    settings.lastErrorDetail = '';
+    settings.lastErrorKind = '';
+    settings.blockedUntil = 0;
+    save(); paint();
+    setStatus('GitHub 연결을 해제했습니다 — 저장소에 있던 기록은 지우지 않았습니다');
+  }
+
+  /** 동기화 방식 바꾸기 — 기록은 이 기기에 그대로 있고, 고른 방식으로 이어서 맞춘다 */
+  function setProvider(p) {
+    settings.provider = p === 'drive' ? 'drive' : 'github';
+    settings.lastError = '';
+    settings.lastErrorDetail = '';
+    settings.lastErrorKind = '';
+    settings.blockedUntil = 0;
+    save();
+    paint();
+    const gh = settings.provider !== 'drive';
+    setStatus(gh
+      ? (isConnected() ? 'GitHub 동기화를 씁니다' : 'GitHub 토큰을 넣고 [연결]을 눌러 주세요')
+      : (isConnected() ? '구글 드라이브 동기화를 씁니다' : '구글 계정으로 [연결]해 주세요'));
+    if (isConnected()) runSync({ silent: true });
+  }
+
   /* ---------------- 화면 (백업 화면 안에 카드로 붙는다) ---------------- */
   function cardHtml() {
     const web = IS_WEB;
     return `
       <section class="sect sect-sync" id="sectSync">
-        <div class="sect-title">${web ? '☁️ 아이패드 ↔ 폰 · PC 동기화' : '☁️ 폰 ↔ PC 동기화'} <span class="tag" id="syncTag">자동</span></div>
-        <p class="sect-desc">${web
-          ? '구글 드라이브의 <b>누룽지 다이어리 동기화</b> 폴더에 기록을 올려 두고, 아이패드·폰·PC가 서로 최신 내용을 맞춥니다. 아이패드에서는 <b>구글 계정으로 한 번 승인</b>하면 되고(보안 비밀 필요 없음), 승인은 약 <b>1시간</b> 유지됩니다 — 시간이 지나면 아래 <b>연결</b>을 한 번 더 누르세요.'
-          : '구글 드라이브의 <b>누룽지 다이어리 동기화</b> 폴더에 기록을 올려 두고, 폰과 PC가 서로 최신 내용을 맞춥니다. 열 때 · 고친 뒤 몇 초 · 창으로 돌아올 때 저절로 확인하고, 아래 <b>지금 동기화</b> 로 언제든 바로 맞출 수 있습니다.'}</p>
-        <div class="google-card" id="syncCard">
-          <span class="gc-icon">☁️</span>
-          <span class="gc-body">
-            <span class="gc-title" id="syncState">연결 안 됨</span>
-            <span class="gc-sub" id="syncEmail">${web ? '구글 계정으로 승인하면 아이패드·폰·PC가 같은 기록을 봅니다.' : '드라이브에 연결하면 폰과 PC가 같은 기록을 봅니다.'}</span>
-          </span>
-          <button class="btn solid gc-btn" id="syncConnect">연결</button>
+        <div class="sect-title">☁️ ${web ? '아이패드 ↔ 폰 · PC 동기화' : '폰 ↔ PC 동기화'} <span class="tag" id="syncTag">자동</span></div>
+        <p class="sect-desc">기록과 사진을 한 곳에 모아 두고 폰·PC${web ? '·아이패드' : ''}가 서로 최신 내용을 맞춥니다. <b>GitHub 비공개 저장소</b>는 한 번만 넣으면 <b>만료가 없고</b>(추천), <b>구글 드라이브</b>는 동의 화면이 ‘테스트 중’이라 <b>7일마다</b> 다시 승인해야 합니다.</p>
+        <div class="seg" id="syncProviderSeg">
+          <button class="seg-btn" data-prov="github">GitHub 비공개 저장소 · 추천</button>
+          <button class="seg-btn" data-prov="drive">구글 드라이브 · 7일</button>
         </div>
-        <div class="gc-scopes" id="syncScopes">허용 권한 · ${SCOPE_SHORT} (앱이 만든 파일만)</div>
-        ${web
-          ? '<div class="field-note" id="syncWebHint">아이패드·웹은 구글 클라우드 콘솔에서 만든 <b>웹 애플리케이션</b> 클라이언트 ID가 필요합니다 — 아래 <b>고급 · 동기화 클라이언트 ID</b>에 넣고 <b>연결</b>을 누르면 구글 승인 화면이 열립니다.</div>'
-          : '<div class="field-note hidden" id="syncSecretHint">⚠ 폰에서는 <b>보안 비밀(GOCSPX-…)</b>을 아래 고급 설정에 한 번 붙여넣어야 연결됩니다 (PC 패키지 config.json 참고).</div>'}
-        <div class="btn-row">
-          <button class="btn solid" id="syncNowBtn">지금 동기화</button>
-          <button class="btn" id="syncAutoBtn">자동 동기화 끄기</button>
-          <button class="btn ghost" id="syncOffBtn">연결 해제</button>
+
+        <div id="ghPanel">
+          <div class="google-card" id="ghCard">
+            <span class="gc-icon">🐙</span>
+            <span class="gc-body">
+              <span class="gc-title" id="ghState">연결 안 됨</span>
+              <span class="gc-sub" id="ghSub">토큰을 한 번 넣으면 계속 씁니다 (만료 없음)</span>
+            </span>
+            <button class="btn solid gc-btn" id="ghConnectBtn">연결</button>
+          </div>
+          <label class="field">
+            <span class="field-label">1) GitHub 토큰 (PAT)</span>
+            <input type="password" id="ghToken" class="text-input" placeholder="ghp_… / github_pat_…" spellcheck="false" autocomplete="off">
+          </label>
+          <div class="field-note">토큰은 <b>이 기기 안에만</b> 저장되고, 저장소·동기화 파일·공개 릴리즈 어디에도 들어가지 않습니다.</div>
+          <div class="btn-row">
+            <a class="btn" id="ghTokenLink" href="${GH_TOKEN_URL}" target="_blank" rel="noopener">🔑 토큰 발급 페이지 열기</a>
+            <button class="mini-btn" id="ghTokenCopy">주소 복사</button>
+          </div>
+          <ol class="howto">
+            <li>위 <b>토큰 발급 페이지</b>를 엽니다 — GitHub 에 로그인돼 있으면 바로 뜹니다.</li>
+            <li><b>Note</b> 는 그대로, <b>Expiration</b> 은 <b>No expiration</b>, <b>Scopes</b> 는 <b>repo</b> 하나만 체크합니다.</li>
+            <li>맨 아래 <b>Generate token</b> → 나온 <code>ghp_…</code> 를 복사해 위 칸에 붙여넣고 <b>[연결]</b>.</li>
+          </ol>
+          <label class="field">
+            <span class="field-label">2) 저장소 (비워 두면 자동으로 만듭니다)</span>
+            <input type="text" id="ghRepo" class="text-input" placeholder="ju78young/Diary-Sync" spellcheck="false">
+          </label>
+          <div class="field-note">‘소유자/저장소명’ 으로 적습니다. 없으면 <b>비공개</b> 저장소를 만들어 드리고, <b>공개 저장소에는 올리지 않습니다</b>.</div>
+          <div class="btn-row">
+            <button class="btn solid" id="ghSyncBtn">지금 동기화</button>
+            <button class="btn" id="ghAutoBtn">자동 동기화 끄기</button>
+            <button class="btn ghost" id="ghOffBtn">연결 해제</button>
+          </div>
         </div>
+
+        <div id="drivePanel" class="hidden">
+          <div class="google-card" id="syncCard">
+            <span class="gc-icon">☁️</span>
+            <span class="gc-body">
+              <span class="gc-title" id="syncState">연결 안 됨</span>
+              <span class="gc-sub" id="syncEmail">${web ? '구글 계정으로 승인하면 아이패드·폰·PC가 같은 기록을 봅니다.' : '드라이브에 연결하면 폰과 PC가 같은 기록을 봅니다.'}</span>
+            </span>
+            <button class="btn solid gc-btn" id="syncConnect">연결</button>
+          </div>
+          <div class="gc-scopes" id="syncScopes">허용 권한 · ${SCOPE_SHORT} (앱이 만든 파일만)</div>
+          ${web
+            ? '<div class="field-note" id="syncWebHint">아이패드·웹은 구글 클라우드 콘솔에서 만든 <b>웹 애플리케이션</b> 클라이언트 ID가 필요합니다 — 아래 <b>고급 · 동기화 클라이언트 ID</b>에 넣고 <b>연결</b>을 누르면 구글 승인 화면이 열립니다.</div>'
+            : '<div class="field-note hidden" id="syncSecretHint">⚠ 폰에서는 <b>보안 비밀(GOCSPX-…)</b>을 아래 고급 설정에 한 번 붙여넣어야 연결됩니다 (PC 패키지 config.json 참고).</div>'}
+          <div class="btn-row">
+            <button class="btn solid" id="syncNowBtn">지금 동기화</button>
+            <button class="btn" id="syncAutoBtn">자동 동기화 끄기</button>
+            <button class="btn ghost" id="syncOffBtn">연결 해제</button>
+          </div>
+          <div class="sync-gate hidden" id="syncFolderGate" role="alert">
+            <div class="sg-head">🔗 기존 폰·PC 동기화 폴더를 찾지 못했습니다</div>
+            <p class="sg-body">웹은 기본 권한(<b>앱이 만든 파일만</b>)으로는 다른 기기(폰·PC)가 만든
+              <b>누룽지 다이어리 동기화</b> 폴더가 보이지 않습니다. 기존 기록과 이어 쓰려면 권한을
+              <b>드라이브 전체 보기(drive)</b>로 바꾸고 다시 연결해 주세요. 지금 새 폴더를 만들면
+              기록이 두 갈래로 나뉩니다.</p>
+            <div class="btn-row">
+              <button class="btn solid" id="syncScopeFix">권한을 '드라이브 전체 보기'로 바꾸고 다시 연결</button>
+              <button class="btn ghost" id="syncNewFolder">처음부터 — 새 폴더 만들기</button>
+            </div>
+            <div class="field-note">기존 폴더가 정말 없거나 웹에서 새로 시작할 때만 새 폴더를 만드세요.</div>
+          </div>
+          <details class="adv" id="syncClientBox">
+            <summary>고급 · 동기화 클라이언트 ID</summary>
+            <p class="sect-desc">${web
+              ? '아이패드·웹은 구글 클라우드 콘솔의 <b>웹 애플리케이션</b> 클라이언트를 써요. 아래 <b>승인된 리디렉션 URI</b>를 콘솔의 같은 칸에 그대로 넣어야 승인 뒤 다이어리로 돌아옵니다. 보안 비밀은 필요 없습니다.'
+              : '폰과 PC가 <b>같은</b> 구글 OAuth 클라이언트(데스크톱 앱)를 써야 서로의 파일이 보입니다. 두 기기에 같은 값을 넣어 주세요.'}</p>
+            <label class="field">
+              <span class="field-label">OAuth 클라이언트 ID${web ? ' (웹 애플리케이션)' : ''}</span>
+              <input type="text" id="syncClientId" class="text-input" placeholder="0000-xxxx.apps.googleusercontent.com" spellcheck="false">
+            </label>
+            ${web ? `
+            <div class="field-note">승인된 리디렉션 URI · <code id="webRedirectUri">${webRedirectUri()}</code></div>
+            <div class="btn-row"><button class="mini-btn" id="webRedirectCopy">승인 주소 복사</button></div>
+            <label class="field">
+              <span class="field-label">드라이브 권한</span>
+              <select id="syncWebScope" class="text-input">
+                <option value="file">앱이 만든 파일만 (drive.file)</option>
+                <option value="full">드라이브 전체 보기 (기존 폰·PC 파일까지)</option>
+              </select>
+            </label>
+            <div class="field-note">다른 기기에서 만든 동기화 파일이 보이지 않으면 <b>드라이브 전체 보기</b>로 바꾸고 다시 연결하세요. 권한을 바꿀 때에는 구글 승인 화면이 한 번 더 열립니다.</div>
+            ` : `
+            <label class="field" id="syncSecretField">
+              <span class="field-label">클라이언트 보안 비밀 (선택)</span>
+              <input type="password" id="syncClientSecret" class="text-input" placeholder="GOCSPX-..." spellcheck="false" autocomplete="off">
+            </label>
+            `}
+            <div class="field-note" id="syncCfgNote">—</div>
+          </details>
+        </div>
+
         <div class="field-note" id="syncInfo">아직 동기화한 적 없음</div>
         <div class="btn-row">
           <button class="mini-btn" id="syncDiagBtn">🔎 동기화 진단</button>
         </div>
         <div class="field-note hidden" id="syncDiagOut"></div>
-        <div class="sync-gate hidden" id="syncFolderGate" role="alert">
-          <div class="sg-head">🔗 기존 폰·PC 동기화 폴더를 찾지 못했습니다</div>
-          <p class="sg-body">웹은 기본 권한(<b>앱이 만든 파일만</b>)으로는 다른 기기(폰·PC)가 만든
-            <b>누룽지 다이어리 동기화</b> 폴더가 보이지 않습니다. 기존 기록과 이어 쓰려면 권한을
-            <b>드라이브 전체 보기(drive)</b>로 바꾸고 다시 연결해 주세요. 지금 새 폴더를 만들면
-            기록이 두 갈래로 나뉩니다.</p>
-          <div class="btn-row">
-            <button class="btn solid" id="syncScopeFix">권한을 '드라이브 전체 보기'로 바꾸고 다시 연결</button>
-            <button class="btn ghost" id="syncNewFolder">처음부터 — 새 폴더 만들기</button>
-          </div>
-          <div class="field-note">기존 폴더가 정말 없거나 웹에서 새로 시작할 때만 새 폴더를 만드세요.</div>
-        </div>
         <div class="btn-row pc-only-row">
           <button class="btn ghost" id="pcQuitBtn">⏻ 다이어리 끄기</button>
         </div>
-        <details class="adv" id="syncClientBox">
-          <summary>고급 · 동기화 클라이언트 ID</summary>
-          <p class="sect-desc">${web
-            ? '아이패드·웹은 구글 클라우드 콘솔의 <b>웹 애플리케이션</b> 클라이언트를 써요. 아래 <b>승인된 리디렉션 URI</b>를 콘솔의 같은 칸에 그대로 넣어야 승인 뒤 다이어리로 돌아옵니다. 보안 비밀은 필요 없습니다.'
-            : '폰과 PC가 <b>같은</b> 구글 OAuth 클라이언트(데스크톱 앱)를 써야 서로의 파일이 보입니다. 두 기기에 같은 값을 넣어 주세요.'}</p>
-          <label class="field">
-            <span class="field-label">OAuth 클라이언트 ID${web ? ' (웹 애플리케이션)' : ''}</span>
-            <input type="text" id="syncClientId" class="text-input" placeholder="0000-xxxx.apps.googleusercontent.com" spellcheck="false">
-          </label>
-          ${web ? `
-          <div class="field-note">승인된 리디렉션 URI · <code id="webRedirectUri">${webRedirectUri()}</code></div>
-          <div class="btn-row"><button class="mini-btn" id="webRedirectCopy">승인 주소 복사</button></div>
-          <label class="field">
-            <span class="field-label">드라이브 권한</span>
-            <select id="syncWebScope" class="text-input">
-              <option value="file">앱이 만든 파일만 (drive.file)</option>
-              <option value="full">드라이브 전체 보기 (기존 폰·PC 파일까지)</option>
-            </select>
-          </label>
-          <div class="field-note">다른 기기에서 만든 동기화 파일이 보이지 않으면 <b>드라이브 전체 보기</b>로 바꾸고 다시 연결하세요. 권한을 바꿀 때는 구글 승인 화면이 한 번 더 열립니다.</div>
-          ` : `
-          <label class="field" id="syncSecretField">
-            <span class="field-label">클라이언트 보안 비밀 (선택)</span>
-            <input type="password" id="syncClientSecret" class="text-input" placeholder="GOCSPX-..." spellcheck="false" autocomplete="off">
-          </label>
-          `}
-          <div class="field-note" id="syncCfgNote">—</div>
-        </details>
       </section>`;
+  }
+
+  function toggleAuto() {
+    settings.auto = !settings.auto;
+    save(); paint();
+    toast(settings.auto ? '자동 동기화를 켰습니다' : '자동 동기화를 껐습니다 · 지금 동기화로 직접 맞출 수 있어요');
   }
 
   function ensureCard() {
@@ -1418,21 +2047,59 @@
     else if (google) body.appendChild(card);
     else body.insertBefore(card, body.firstChild);
 
-    $('#syncConnect').addEventListener('click', () => {
+    /* ---- 방식 고르기 (v1.7.0) ---- */
+    $$('#syncProviderSeg .seg-btn').forEach(b => b.addEventListener('click', () => setProvider(b.dataset.prov)));
+
+    /* ---- GitHub ---- */
+    const ghBtn = $('#ghConnectBtn');
+    if (ghBtn) ghBtn.addEventListener('click', () => {
+      if (isConnected() && settings.provider !== 'drive') { refreshStatus(true); toast('GitHub 연결됨 · ' + (settings.ghRepo || '')); return; }
+      ghConnect();
+    });
+    const ghTok = $('#ghToken');
+    if (ghTok) {
+      ghTok.addEventListener('input', e => { settings.ghToken = e.target.value.trim(); save(); });
+      ghTok.addEventListener('change', () => {
+        settings.ghToken = ghTok.value.trim();
+        settings.ghNeedsConnect = false;
+        save(); paint();
+      });
+    }
+    const ghRepoEl = $('#ghRepo');
+    if (ghRepoEl) ghRepoEl.addEventListener('change', e => { settings.ghRepo = e.target.value.trim(); save(); paint(); });
+    const ghCopy = $('#ghTokenCopy');
+    if (ghCopy) ghCopy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(GH_TOKEN_URL); toast('토큰 발급 주소를 복사했습니다', 3200); }
+      catch (e) { toast('주소 · ' + GH_TOKEN_URL, 7000); }
+    });
+    const ghSyncBtnEl = $('#ghSyncBtn');
+    if (ghSyncBtnEl) ghSyncBtnEl.addEventListener('click', () => {
+      if (!isConnected()) { ghConnect(); return; }
+      runSync({});
+    });
+    const ghAutoEl = $('#ghAutoBtn');
+    if (ghAutoEl) ghAutoEl.addEventListener('click', toggleAuto);
+    const ghOffEl = $('#ghOffBtn');
+    if (ghOffEl) ghOffEl.addEventListener('click', () => {
+      const ok = window.confirm('GitHub 동기화 연결을 해제할까요?\n토큰만 이 기기에서 지우고, 저장소에 있는 기록은 그대로 둡니다.');
+      if (ok) ghDisconnect();
+    });
+
+    /* ---- 구글 드라이브 (기존) ---- */
+    const cbtn = $('#syncConnect');
+    if (cbtn) cbtn.addEventListener('click', () => {
       if (isConnected()) { refreshStatus(true); return; }
       connect();
     });
-    $('#syncNowBtn').addEventListener('click', () => {
+    const nowBtn = $('#syncNowBtn');
+    if (nowBtn) nowBtn.addEventListener('click', () => {
       if (!isConnected()) { connect(); return; }
       runSync({});
     });
     const diagBtn = $('#syncDiagBtn');
     if (diagBtn) diagBtn.addEventListener('click', () => { diagnose(); });
-    $('#syncAutoBtn').addEventListener('click', () => {
-      settings.auto = !settings.auto;
-      save(); paint();
-      toast(settings.auto ? '자동 동기화를 켰습니다' : '자동 동기화를 껐습니다 · 지금 동기화로 직접 맞출 수 있어요');
-    });
+    const autoBtn = $('#syncAutoBtn');
+    if (autoBtn) autoBtn.addEventListener('click', toggleAuto);
     const quit = $('#pcQuitBtn');
     if (quit) {
       if (!IS_PC) { quit.parentElement.classList.add('hidden'); }
@@ -1444,13 +2111,12 @@
           + '<p style="margin:0;font-size:13px">바탕화면의 <b>누룽지 다이어리</b> 아이콘으로 다시 열 수 있어요.</p></div></div>';
       });
     }
-    $('#syncOffBtn').addEventListener('click', async () => {
+    const offBtn = $('#syncOffBtn');
+    if (offBtn) offBtn.addEventListener('click', async () => {
       const ok = window.confirm('구글 동기화 연결을 해제할까요?\n기록과 사진은 이 기기에 그대로 남습니다.');
       if (ok) await disconnect();
     });
     // v1.5.4 — 기존 폰·PC 동기화 폴더를 못 찾았을 때의 두 갈래 길
-    //   · 권한을 '드라이브 전체 보기'로 바꾸고 바로 다시 연결 (기존 기록과 이어짐)
-    //   · 정말 새로 시작할 때만 새 폴더를 만든다 (기존 기록과 갈라진다는 것을 확인받는다)
     const scopeFix = $('#syncScopeFix');
     if (scopeFix) scopeFix.addEventListener('click', () => {
       settings.webScope = 'full';
@@ -1477,18 +2143,18 @@
         toast('새 폴더를 만들지 못했습니다: ' + (e.message || e), 4400);
       }
     });
-    // v1.5.3 — 클라이언트 ID 는 붙여넣는 즉시(input) 이 기기에 남긴다. 창을 닫거나
-    //   앱이 꺼져 change 가 오지 않아도 다시 열면 그 값으로 승인할 수 있게.
-    $('#syncClientId').addEventListener('input', e => {
-      settings.clientId = e.target.value.trim();
-      save();
-    });
-    $('#syncClientId').addEventListener('change', e => {
-      settings.clientId = e.target.value.trim();
-      save(); paint();
-      if (IS_PC) pushPcConfig();
-    });
-    $('#syncClientSecret') && $('#syncClientSecret').addEventListener('change', e => {
+    // v1.5.3 — 클라이언트 ID 는 붙여넣는 즉시(input) 이 기기에 남긴다.
+    const cidEl = $('#syncClientId');
+    if (cidEl) {
+      cidEl.addEventListener('input', e => { settings.clientId = e.target.value.trim(); save(); });
+      cidEl.addEventListener('change', e => {
+        settings.clientId = e.target.value.trim();
+        save(); paint();
+        if (IS_PC) pushPcConfig();
+      });
+    }
+    const csecEl = $('#syncClientSecret');
+    if (csecEl) csecEl.addEventListener('change', e => {
       settings.clientSecret = e.target.value.trim();
       save();
       if (IS_PC) pushPcConfig();
@@ -1536,56 +2202,105 @@
   }
 
   function paint() {
-    const card = $('#syncCard');
-    if (!card) return;
-    const on = isConnected();
-    const expired = !!settings.needsReconnect;
-    card.classList.toggle('on', on);
-    card.classList.toggle('expired', expired);
-    $('#syncState').textContent = on ? '연결됨' : (expired ? '연결 만료 · 다시 연결해 주세요' : '연결 안 됨');
-    $('#syncEmail').textContent = on
-      ? (settings.email || '연결된 구글 계정')
-      : (expired
-        ? (settings.lastError || '구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요')
-        : (cfg().clientId
-          ? (IS_WEB ? '구글 계정으로 승인하면 아이패드·폰·PC가 같은 기록을 봅니다.' : '구글 계정을 골라 승인하면 폰과 PC가 같은 기록을 봅니다.')
-          : '아래 고급 설정에 동기화 클라이언트 ID를 넣어 주세요.'));
-    $('#syncConnect').textContent = on ? '연결 확인' : (expired ? '다시 연결' : (IS_WEB ? '연결 (구글 승인)' : '연결'));
-    $('#syncConnect').classList.toggle('warn', expired);
-    $('#syncAutoBtn').textContent = settings.auto ? '자동 동기화 끄기' : '자동 동기화 켜기';
-    $('#syncTag').textContent = settings.auto ? '자동' : '수동';
-    const cid = $('#syncClientId'), csec = $('#syncClientSecret');
-    if (cid && document.activeElement !== cid) cid.value = cfg().clientId || '';
-    if (csec && document.activeElement !== csec) csec.value = cfg().clientSecret || '';
-    const hint = $('#syncSecretHint');
-    if (hint) hint.classList.toggle('hidden', !!cfg().clientSecret || IS_PC || IS_WEB);
-    const note = $('#syncCfgNote');
-    if (note) {
-      const idTxt = cfg().clientId ? (cfg().clientId.length > 40 ? cfg().clientId.slice(0, 34) + '…' : cfg().clientId) : '';
-      note.textContent = IS_WEB
-        ? (idTxt ? '이 아이패드 클라이언트 ID · ' + idTxt : '아직 없음 — 웹 애플리케이션 클라이언트 ID를 넣어 주세요')
-        : (idTxt ? '이 기기 클라이언트 ID · ' + idTxt : '아직 없음');
+    const github = settings.provider !== 'drive';
+    /* 방식 버튼 */
+    $$('#syncProviderSeg .seg-btn').forEach(b => b.classList.toggle('on', b.dataset.prov === (github ? 'github' : 'drive')));
+    const ghPanel = $('#ghPanel'), drPanel = $('#drivePanel');
+    if (ghPanel) ghPanel.classList.toggle('hidden', !github);
+    if (drPanel) drPanel.classList.toggle('hidden', github);
+
+    const tag = $('#syncTag');
+    if (tag) tag.textContent = settings.auto ? '자동' : '수동';
+
+    /* ---- GitHub 카드 ---- */
+    const ghCard = $('#ghCard');
+    if (ghCard) {
+      const on = !!settings.ghToken && !!settings.ghRepo && !!settings.ghLogin && !settings.ghNeedsConnect;
+      ghCard.classList.toggle('on', on);
+      ghCard.classList.toggle('expired', !!settings.ghNeedsConnect);
+      const st = $('#ghState'), sub = $('#ghSub'), btn = $('#ghConnectBtn');
+      if (st) st.textContent = on ? '연결됨' : (settings.ghNeedsConnect ? '토큰 다시 확인 필요' : '연결 안 됨');
+      if (sub) {
+        if (on) {
+          const t = settings.ghLastSyncAt ? ' · 마지막 ' + fmtTime(settings.ghLastSyncAt) : '';
+          const full = settings.ghRepo || '';
+          const login = settings.ghLogin || '';
+          /* 소유자가 나와 같으면 저장소 이름만 (폰 폭에서 잘리지 않게) */
+          const short = (login && full.indexOf(login + '/') === 0) ? full.slice(login.length + 1) : full;
+          sub.textContent = (login ? login + ' · ' : '') + short + t;
+        } else if (settings.lastError && github) sub.textContent = settings.lastError;
+        else sub.textContent = '토큰을 한 번 넣으면 계속 씁니다 (만료 없음)';
+      }
+      if (btn) btn.textContent = on ? '연결 확인' : (settings.ghNeedsConnect ? '다시 연결' : '연결');
+      if (btn) btn.classList.toggle('warn', !!settings.ghNeedsConnect);
+      const tok = $('#ghToken');
+      if (tok && document.activeElement !== tok) tok.value = settings.ghToken || '';
+      const rep = $('#ghRepo');
+      if (rep && document.activeElement !== rep) rep.value = settings.ghRepo || '';
+      const gAuto = $('#ghAutoBtn');
+      if (gAuto) gAuto.textContent = settings.auto ? '자동 동기화 끄기' : '자동 동기화 켜기';
     }
-    const gate = $('#syncFolderGate');
-    if (gate) {
-      const showGate = !!(IS_WEB && settings.folderGate);
-      gate.classList.toggle('hidden', !showGate);
-      if (showGate) {
-        const sel = $('#syncWebScope');
-        if (sel) sel.value = settings.webScope === 'full' ? 'full' : 'file';
+
+    /* ---- 구글 드라이브 카드 ---- */
+    const card = $('#syncCard');
+    if (card) {
+      const onDrive = settings.provider === 'drive' && isConnected();
+      const expired = settings.provider === 'drive' && !!settings.needsReconnect;
+      card.classList.toggle('on', onDrive);
+      card.classList.toggle('expired', expired);
+      const st = $('#syncState'), sub = $('#syncEmail'), btn = $('#syncConnect');
+      const phoneErr = googlePhoneError();
+      if (st) st.textContent = onDrive ? '연결됨' : (expired ? '연결 만료 · 다시 연결해 주세요' : '연결 안 됨');
+      if (sub) {
+        sub.textContent = onDrive
+          ? (settings.email || '연결된 구글 계정')
+          : (expired
+            ? (settings.lastError || '구글 연결이 만료되었습니다 — [다시 연결]을 눌러 주세요')
+            : (phoneErr
+              ? phoneErr
+              : (cfg().clientId
+                ? (IS_WEB ? '구글 계정으로 승인하면 아이패드·폰·PC가 같은 기록을 봅니다.' : '구글 계정을 골라 승인하면 폰과 PC가 같은 기록을 봅니다.')
+                : '아래 고급 설정에 동기화 클라이언트 ID를 넣어 주세요.')));
+      }
+      if (btn) btn.textContent = onDrive ? '연결 확인' : ((expired || phoneErr) ? '다시 연결' : (IS_WEB ? '연결 (구글 승인)' : '연결'));
+      if (btn) btn.classList.toggle('warn', expired || !!phoneErr);
+      const auto2 = $('#syncAutoBtn');
+      if (auto2) auto2.textContent = settings.auto ? '자동 동기화 끄기' : '자동 동기화 켜기';
+      const cid = $('#syncClientId'), csec = $('#syncClientSecret');
+      if (cid && document.activeElement !== cid) cid.value = cfg().clientId || '';
+      if (csec && document.activeElement !== csec) csec.value = cfg().clientSecret || '';
+      const hint = $('#syncSecretHint');
+      if (hint) hint.classList.toggle('hidden', !!cfg().clientSecret || IS_PC || IS_WEB);
+      const note = $('#syncCfgNote');
+      if (note) {
+        const idTxt = cfg().clientId ? (cfg().clientId.length > 40 ? cfg().clientId.slice(0, 34) + '…' : cfg().clientId) : '';
+        note.textContent = IS_WEB
+          ? (idTxt ? '이 아이패드 클라이언트 ID · ' + idTxt : '아직 없음 — 웹 애플리케이션 클라이언트 ID를 넣어 주세요')
+          : (idTxt ? '이 기기 클라이언트 ID · ' + idTxt : '아직 없음');
+      }
+      const gate = $('#syncFolderGate');
+      if (gate) {
+        const showGate = !!(IS_WEB && settings.folderGate && settings.provider === 'drive');
+        gate.classList.toggle('hidden', !showGate);
+        if (showGate) {
+          const sel = $('#syncWebScope');
+          if (sel) sel.value = settings.webScope === 'full' ? 'full' : 'file';
+        }
+      }
+      const scopes = $('#syncScopes');
+      if (scopes && IS_WEB) {
+        scopes.textContent = settings.webScope === 'full'
+          ? '허용 권한 · 드라이브 전체 보기 · 이메일 (폰·PC 파일까지 함께)'
+          : '허용 권한 · 드라이브 파일 · 이메일 (앱이 만든 파일만)';
       }
     }
-    const scopes = $('#syncScopes');
-    if (scopes && IS_WEB) {
-      scopes.textContent = settings.webScope === 'full'
-        ? '허용 권한 · 드라이브 전체 보기 · 이메일 (폰·PC 파일까지 함께)'
-        : '허용 권한 · 드라이브 파일 · 이메일 (앱이 만든 파일만)';
-    }
+    /* 상태 줄 — 실패 이유를 방식과 상관없이 그대로 보여 준다 (v1.7.0) */
     if (settings.lastError) setStatus('동기화 실패 · ' + settings.lastError, 'warn');
   }
 
-  /* 🔎 동기화 진단 (v1.5.9) — 어디서 막히는지 단계별로 보여 준다.
-     폰에서 “동기화 실패”만 보이던 때, 원인(토큰·권한·폴더·파일)을 알 수 있게. */
+  /* 🔎 동기화 진단 (v1.5.9·v1.7.0) — 어디서 막히는지 단계별로 보여 준다.
+     GitHub 는 토큰·계정·저장소·공개 여부, 구글은 토큰·폴더·파일을 본다.
+     토큰 값 자체는 절대 찍지 않는다. */
   async function diagnose() {
     const out = $('#syncDiagOut');
     const lines = [];
@@ -1593,8 +2308,44 @@
       lines.push(s);
       if (out) { out.classList.remove('hidden'); out.textContent = lines.join('\n'); }
     };
-    const c = cfg();
     put('· 기기: ' + (IS_WEB ? '웹(아이패드·브라우저)' : IS_PC ? 'Windows PC' : '폰(안드로이드)'));
+    put('· 방식: ' + (settings.provider !== 'drive' ? 'GitHub 비공개 저장소' : '구글 드라이브'));
+    if (settings.provider !== 'drive') {
+      put('· 토큰: ' + (settings.ghToken ? '있음' : '없음'));
+      put('· 계정: ' + (settings.ghLogin || '확인 안 됨'));
+      put('· 저장소: ' + (settings.ghRepo || '없음') + (settings.ghBranch ? ' · ' + settings.ghBranch : ''));
+      if (!settings.ghToken) { put('→ GitHub 토큰을 넣고 [연결]을 눌러 주세요'); return lines.join('\n'); }
+      try {
+        const u = await ghUserInfo();
+        put('· 토큰 확인: OK · ' + (u.login || ''));
+        const parts = ghSplitRepo(settings.ghRepo);
+        if (parts.owner && parts.repo) {
+          const info = await ghRepoInfo(parts.owner, parts.repo);
+          put('· 저장소: ' + (info ? (info.private ? '비공개 · 있음' : '⚠ 공개 · 있음(올릴 수 없음)') : '없음(연결하면 만듭니다)'));
+          if (info) {
+            const head = await ghHeadSha(parts.owner, parts.repo, info.default_branch || 'main');
+            put('· 마지막 커밋: ' + (head ? head.slice(0, 7) : '없음'));
+            const tree = head ? await ghTreeAt(parts.owner, parts.repo, head) : new Map();
+            const syncF = tree.get(GH_SYNC_PATH);
+            put('· 동기화 파일: ' + (syncF ? '있음' : '없음'));
+            let photos = 0;
+            tree.forEach((v, p) => { if (String(p).indexOf(GH_PHOTO_DIR + '/') === 0) photos++; });
+            put('· 사진: ' + photos + '장');
+          }
+        } else {
+          put('· 저장소: 아직 지정 안 됨 — 연결하면 비공개로 만듭니다');
+        }
+        const rl = await ghRequest('GET', '/rate_limit');
+        if (rl.status === 200 && rl.json && rl.json.resources && rl.json.resources.core) {
+          put('· 요청 한도: 남은 ' + rl.json.resources.core.remaining + '/' + rl.json.resources.core.limit);
+        }
+      } catch (e) { put('· GitHub 확인 실패: ' + (e.message || e)); }
+      put('· 마지막 동기화: ' + (settings.ghLastSyncAt ? fmtTime(settings.ghLastSyncAt) : '없음'));
+      if (settings.lastErrorDetail) put('· 마지막 오류: ' + settings.lastErrorDetail);
+      put('→ 이 내용을 그대로 알려 주시면 원인을 바로 찾을 수 있습니다');
+      return lines.join('\n');
+    }
+    const c = cfg();
     put('· 클라이언트 ID: ' + (c.clientId ? c.clientId.slice(0, 20) + '…' : '없음'));
     put('· 보안 비밀: ' + (c.clientSecret ? '있음' : '없음'));
     put('· 연결 상태: ' + (isConnected() ? '연결됨' : '연결 안 됨') + (settings.needsReconnect ? ' (다시 연결 필요)' : ''));
@@ -1602,7 +2353,7 @@
     if (!isConnected() && !IS_PC) { put('→ 위의 [다시 연결]을 먼저 눌러 주세요'); return lines.join('\n'); }
     try {
       const r = await http('GET', `${API}/oauth2/v3/userinfo`);
-      if (needsReconnect(r.status, r.body)) { authExpired(googleErrText(r.status, r.body)); put('→ 토큰이 만료되었습니다 — [다시 연결]을 눌러 주세요'); return lines.join('\n'); }
+      if (isAuthExpired(r.status, r.body)) { authExpired(googleErrText(r.status, r.body)); put('→ 토큰이 만료되었습니다 — [다시 연결]을 눌러 주세요'); return lines.join('\n'); }
       const j = readJSON(r.body) || {};
       put('· 계정 확인: ' + (r.status === 200 ? ('OK · ' + (j.email || '이메일 없음')) : googleErrText(r.status, r.body)));
     } catch (e) { put('· 계정 확인 실패: ' + (e.message || e)); }
@@ -1613,6 +2364,7 @@
         const files = await drive.listFolder(folderId);
         const f = files.find(x => x.name === SYNC_NAME);
         put('· 동기화 파일: ' + (f ? ('있음 · ' + (f.modifiedTime ? fmtTime(Date.parse(f.modifiedTime)) : '?')) : '없음'));
+        put('· 사진: ' + files.filter(x => x.name && x.name.indexOf(PHOTO_PREFIX) === 0).length + '장');
       }
     } catch (e) { put('· 드라이브 확인 실패: ' + (e.message || e)); }
     put('· 마지막 동기화: ' + (settings.lastSyncAt ? fmtTime(settings.lastSyncAt) : '없음'));
@@ -1628,6 +2380,15 @@
         window.__syncConnected = !!s.connected;
         if (s.email) settings.email = s.email;
         if (s.clientId && !settings.clientId) settings.clientId = s.clientId;
+        /* PC 서버가 알려 준 실패 이유를 그대로 화면에 올린다 (v1.7.0)
+           — 예전에는 연결만 끊고 이유를 숨서 '왜 또 만료?'가 됐다 */
+        if (!s.connected && s.error) {
+          settings.lastError = s.error;
+          settings.lastErrorDetail = s.error;
+          if (s.errorKind === 'client') settings.lastErrorKind = 'config';
+          else if (s.errorKind === 'expired') { settings.lastErrorKind = 'auth'; settings.needsReconnect = true; }
+          else settings.lastErrorKind = s.errorKind || '';
+        }
         save();
       }
     }
@@ -1901,6 +2662,19 @@
     setClient: (id, secret) => { settings.clientId = id || ''; if (secret !== undefined) settings.clientSecret = secret || ''; save(); paint(); if (IS_PC) pushPcConfig(); },
     localBackup: () => pcLocalBackup('manual'),
     isConnected,
+    /* v1.7.0 — 방식 고르기와 GitHub 동기화 */
+    provider: () => settings.provider,
+    setProvider,
+    gh: {
+      connect: ghConnect,
+      disconnect: ghDisconnect,
+      request: ghRequest,
+      user: ghUserInfo,
+      repoInfo: ghRepoInfo,
+      head: () => ghHeadSha(ghSplitRepo(settings.ghRepo).owner, ghSplitRepo(settings.ghRepo).repo, settings.ghBranch || 'main'),
+      splitRepo: ghSplitRepo,
+      tokenUrl: GH_TOKEN_URL
+    },
     // 미리보기·점검용 (v1.5.4) — 새 버전 배너
     sw: {
       bannerVisible: () => !!swBanner,
@@ -1918,7 +2692,11 @@
       email: () => WEB.email || '',
       handleReturn: handleWebReturn
     },
-    _debug: { buildLocal, mergeKind, drive, http, uploadFile, applyRemote }
+    _debug: {
+      buildLocal, mergeKind, drive, http, uploadFile, applyRemote,
+      errInfo, isAuthExpired, httpFailed, explainGoogle, noteBlocked,
+      pullPhotosVia, pushPhotosVia, driveAdapter, githubAdapter, ghRequest, ghCreateCommit
+    }
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

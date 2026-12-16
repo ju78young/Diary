@@ -63,8 +63,28 @@ class GoogleAuth(private val activity: Activity) {
     private val prefs: SharedPreferences =
         activity.getSharedPreferences("nurungji_google", Context.MODE_PRIVATE)
 
-    fun isConnected(clientId: String): Boolean =
-        clientId.isNotEmpty() && prefs.contains("at_$clientId")
+    fun isConnected(clientId: String): Boolean {
+        if (clientId.isEmpty()) return false
+        if (!prefs.contains("at_$clientId")) return false
+        /* v1.7.0 — 리프레시 토큰 없이 이미 만료된 액세스 토큰만 남아 있으면
+           '연결됨'으로 보지 않는다. (예전에는 이 상태에서 sync 가 401 을 받고
+           '연결 만료'와 '연결됨'을 오가며 헷갈리게 만들었다) */
+        val refresh = prefs.getString("rt_$clientId", "") ?: ""
+        val exp = prefs.getLong("exp_$clientId", 0L)
+        return refresh.isNotEmpty() || System.currentTimeMillis() < exp - 60_000L
+    }
+
+    /** 마지막으로 겪은 구글 인증 오류 — 화면(동기화 카드)이 그대로 보여 준다 (v1.7.0) */
+    fun lastError(clientId: String): String =
+        if (clientId.isEmpty()) "" else (prefs.getString("err_$clientId", "") ?: "")
+
+    private fun setLastError(clientId: String, msg: String) {
+        prefs.edit().putString("err_$clientId", msg.take(220)).apply()
+    }
+
+    private fun clearLastError(clientId: String) {
+        prefs.edit().remove("err_$clientId").apply()
+    }
 
     fun disconnect(clientId: String) {
         prefs.edit()
@@ -72,6 +92,7 @@ class GoogleAuth(private val activity: Activity) {
             .remove("rt_$clientId")
             .remove("exp_$clientId")
             .remove("sec_$clientId")
+            .remove("err_$clientId")
             .apply()
     }
 
@@ -91,6 +112,7 @@ class GoogleAuth(private val activity: Activity) {
         val refresh = prefs.getString("rt_$clientId", null)
         if (refresh.isNullOrEmpty()) {
             // 액세스 토큰만 있고 리프레시 토큰이 없으면 갱신할 길이 없다 — 죽은 토큰으로 실패를 반복하지 않게 지운다
+            setLastError(clientId, "구글 연결이 만료되었습니다 — 다시 연결해 주세요")
             clearTokens(clientId)
             return null
         }
@@ -114,6 +136,12 @@ class GoogleAuth(private val activity: Activity) {
             if (msg.contains("invalid_grant", true) || msg.contains("invalid_client", true) ||
                 msg.contains("unauthorized_client", true) || msg.contains("expired", true)
             ) {
+                /* v1.7.0 — 왜 끊겼는지 그대로 남긴다. invalid_client 면 클라이언트 ID·보안 비밀
+                   짝이 맞지 않는다는 뜻이라, 다시 연결해도 같은 곳에서 또 막힌다. */
+                val why = if (msg.contains("invalid_client", true))
+                    "구글 클라이언트 설정이 맞지 않습니다 (invalid_client) — 고급 설정의 클라이언트 ID·보안 비밀을 확인하고 다시 연결해 주세요"
+                else "구글 연결이 만료되었습니다 (7일) — 다시 연결해 주세요"
+                setLastError(clientId, why)
                 clearTokens(clientId)
                 null
             } else {
@@ -230,6 +258,7 @@ class GoogleAuth(private val activity: Activity) {
                 saveTokens(clientId, clientSecret, json, null)
                 // 계정 이메일도 함께 남긴다 — 동기화 카드에 누구 계정인지 보이고,
                 //   다시 연결할 때 login_hint 로 계정 고르기를 건너뛴다 (v1.5.9)
+                clearLastError(clientId)
                 try {
                     val token = prefs.getString("at_$clientId", "") ?: ""
                     val mail = if (token.isNotEmpty()) fetchEmail(token) else null
@@ -342,6 +371,14 @@ class GoogleAuth(private val activity: Activity) {
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()?.use { it.readText() } ?: ""
             if (text.isBlank()) throw IllegalStateException("응답이 비어 있습니다 (HTTP $code)")
+            /* v1.7.0 — 실패 응답도 그대로 돌려주면 호출한 쪽이 error_description 만 보고
+               'invalid_client' 같은 진짜 이유를 놓친다. 실패는 코드와 함께 오류로 만든다. */
+            if (code !in 200..299) {
+                val j = try { JSONObject(text) } catch (e: Throwable) { null }
+                val err = j?.optString("error", "") ?: ""
+                val desc = j?.optString("error_description", "") ?: ""
+                throw IllegalStateException(("HTTP $code $err $desc").trim())
+            }
             return JSONObject(text)
         } finally {
             conn.disconnect()

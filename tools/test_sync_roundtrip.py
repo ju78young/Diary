@@ -192,6 +192,7 @@ def main():
             pc.set_default_timeout(90000)
             pc.goto(BASE, wait_until="networkidle")
             pc.wait_for_timeout(1000)
+            pc.evaluate("() => window.NurungjiSync.setProvider('drive')")   # v1.7.0 — 기본은 GitHub, 이 점검은 드라이브 길
             pc.evaluate("() => window.NurungjiSync.setClient(%s, '')" % json.dumps(CID))
             pc.evaluate("() => window.NurungjiSync.connect()")
             pc.wait_for_timeout(1500)
@@ -212,6 +213,7 @@ def main():
             phone.goto(BASE, wait_until="networkidle")
             phone.wait_for_timeout(1000)
             phone.evaluate(SEED_DAY, {"date": "2026-11-27", "memo": "폰에서 쓴 일기", "photo": True})
+            phone.evaluate("() => window.NurungjiSync.setProvider('drive')")  # v1.7.0
             phone.evaluate("() => window.NurungjiSync.setClient(%s, '')" % json.dumps(CID))
             phone.evaluate("() => window.NurungjiSync.connect()")
             phone.wait_for_timeout(1200)

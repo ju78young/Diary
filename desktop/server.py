@@ -67,7 +67,7 @@ DATA = os.path.join(HERE, "데이터")
 CONFIG_PATH = os.path.join(HERE, "config.json")
 TOKEN_PATH = os.path.join(DATA, "구글토큰.json")
 BACKUP_PATH = os.path.join(DATA, "누룽지_다이어리_로컬백업.json")
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 if updater is not None:
     updater.CURRENT_FALLBACK = APP_VERSION
 
@@ -100,6 +100,7 @@ STATE = {
     "device_name": "",
     "pending": None,      # 진행 중인 OAuth (state, verifier, redirect)
     "last_error": "",
+    "last_error_kind": "",   # expired | client | transient | canceled  (v1.7.0)
     "lock": threading.Lock(),
     # 업데이트 진행 상태 (v1.5.5) — 화면이 /api/update/status 로 물어본다
     "update": {"stage": "", "got": 0, "total": 0, "error": "", "done": False, "name": ""},
@@ -173,14 +174,65 @@ def token_post(params):
         return json.loads(resp.read().decode("utf-8"))
 
 
+class TokenFail(Exception):
+    """구글 토큰 교환/갱신 실패 — 종류를 나눠 화면에 이유를 그대로 전한다 (v1.7.0).
+       · expired   : 리프레시 토큰이 죽었다(7일 만료·사용자 철회) → 다시 연결하면 풀린다
+       · client    : 클라이언트 ID·보안 비밀 짝이 맞지 않는다 → 설정을 고쳐야 한다
+       · transient : 구글이 잠깐 막혔다(5xx·429) → 토큰은 살려 두고 다음에 다시
+    """
+
+    def __init__(self, kind, message, status=0, detail=""):
+        super().__init__(message)
+        self.kind = kind
+        self.status = status
+        self.detail = detail
+
+
+def _token_error(status, raw):
+    """토큰 응답 본문을 읽어 실패 종류를 정한다"""
+    try:
+        j = json.loads(raw or "{}")
+    except Exception:
+        j = {}
+    err = str(j.get("error") or "")
+    desc = str(j.get("error_description") or "")
+    detail = ("HTTP %s · %s %s" % (status, err, desc)).strip()
+    if err == "invalid_client" or status == 401:
+        if not STATE.get("client_secret"):
+            msg = ("이 PC 설정에 클라이언트 보안 비밀이 없습니다 — 개인용 설치본으로 덮어설치하거나 "
+                   "설정 → 고급 칸에 GOCSPX-… 를 넣어 주세요 (HTTP 401 invalid_client)")
+        else:
+            msg = ("구글 클라이언트 ID·보안 비밀이 맞지 않습니다 (HTTP 401 invalid_client) — "
+                   "설정의 두 칸을 Google Cloud 콘솔 값과 같게 맞춰 주세요")
+        return TokenFail("client", msg, status, detail)
+    if err in ("invalid_grant", "unauthorized_client") or status in (400, 403):
+        msg = ("구글 연결이 만료되었습니다 (7일) — [다시 연결]을 눌러 한 번만 다시 승인해 주세요"
+               + (" · %s" % desc if desc else ""))
+        return TokenFail("expired", msg, status, detail)
+    if status == 429 or status >= 500:
+        return TokenFail("transient", "구글 서버가 잠시 응답하지 않습니다 — 잠시 뒤 자동으로 다시 시도합니다", status, detail)
+    msg = "구글 토큰을 갱신하지 못했습니다" + (" — %s" % (desc or err) if (desc or err) else "")
+    return TokenFail("expired", msg, status, detail)
+
+
 def access_token(force=False):
     t = token_load()
     if not t.get("access_token"):
+        return None
+    # 이 PC 의 설정(클라이언트 ID)과 다른 클라이언트로 발급된 토큰이면, 갱신해도 계속 401 이 난다 (v1.7.0)
+    tok_cid = str(t.get("client_id") or "").strip()
+    cur_cid = str(STATE["client_id"] or "").strip()
+    if tok_cid and cur_cid and tok_cid != cur_cid:
+        STATE["last_error"] = ("이 PC 에 저장된 구글 토큰은 다른 클라이언트 ID(%s…)로 발급됐습니다 — "
+                               "[다시 연결]을 눌러 지금 설정으로 다시 승인해 주세요" % tok_cid[:16])
+        STATE["last_error_kind"] = "expired"
         return None
     if not force and float(t.get("expires_at") or 0) > time.time() + 90:
         return t["access_token"]
     rt = t.get("refresh_token")
     if not rt:
+        STATE["last_error"] = "구글 연결이 만료되었습니다 (7일) — [다시 연결]을 눌러 주세요"
+        STATE["last_error_kind"] = "expired"
         return None if force else t.get("access_token")
     params = {"client_id": STATE["client_id"], "refresh_token": rt, "grant_type": "refresh_token"}
     if STATE["client_secret"]:
@@ -190,16 +242,23 @@ def access_token(force=False):
         t["access_token"] = j.get("access_token") or t.get("access_token")
         t["expires_at"] = time.time() + float(j.get("expires_in") or 3500)
         token_save(t)
+        if STATE["last_error_kind"] in ("transient", ""):
+            STATE["last_error"] = ""
+            STATE["last_error_kind"] = ""
         return t["access_token"]
     except urllib.error.HTTPError as e:
         try:
             detail = e.read().decode("utf-8", "replace")
         except Exception:
             detail = ""
-        # refresh token 이 만료/폐기됨 → 다시 연결해야 한다
-        STATE["last_error"] = "구글 연결이 만료되었습니다. 다시 연결해 주세요"
+        fail = _token_error(e.code, detail)
+        STATE["last_error"] = str(fail)
+        STATE["last_error_kind"] = fail.kind
         return None
     except Exception:
+        # 네트워크·시간 초과 — 토큰은 살리고 이유만 남긴다
+        STATE["last_error"] = "구글에 연결하지 못했습니다 — 인터넷 연결을 확인해 주세요"
+        STATE["last_error_kind"] = "transient"
         return t.get("access_token")
 
 
@@ -266,6 +325,8 @@ class Handler(BaseHTTPRequestHandler):
                 "clientId": STATE["client_id"], "clientConfigured": bool(STATE["client_id"]),
                 "connected": bool(t.get("access_token")),
                 "email": t.get("email", ""),
+                "clientSecretSet": bool(STATE["client_secret"]),
+                "lastErrorKind": STATE.get("last_error_kind") or "",
                 "deviceName": STATE["device_name"] or socket.gethostname(),
                 "dataDir": DATA,
             })
@@ -275,11 +336,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(dict(STATE["update"], current=APP_VERSION))
         if path == "/api/oauth/status":
             t = token_load()
+            kind = STATE.get("last_error_kind") or ""
             return self._json({
-                "connected": bool(t.get("access_token")) and not STATE["last_error"],
+                # 'client'(설정 불일치)·'expired'(다시 연결) 일 때만 연결이 끊긴 것으로 본다 —
+                # 잠시 막힌 것(transient)은 연결을 유지한다 (v1.7.0)
+                "connected": bool(t.get("access_token")) and kind not in ("expired", "client", "canceled"),
                 "email": t.get("email", ""),
                 "clientId": STATE["client_id"],
+                "clientSecret": bool(STATE["client_secret"]),
                 "error": STATE["last_error"],
+                "errorKind": kind,
             })
         if path == "/api/local/backup":
             try:
@@ -529,7 +595,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"status": 0, "error": "허용되지 않은 주소"})
         token = access_token()
         if not token:
-            return self._json({"status": 401, "body": "not_connected",
+            kind = STATE.get("last_error_kind") or ""
+            if kind == "transient":                 # 잠시 막힘 — 토큰을 지우지말고 그대로 다시 시도하게 (v1.7.0)
+                return self._json({"status": 503, "body": "transient", "error": STATE["last_error"]})
+            return self._json({"status": 401, "body": "not_connected", "errorKind": kind,
                                "error": STATE["last_error"] or "구글 연결이 필요합니다"})
         method = str(reqj.get("method") or "GET").upper()
         body = reqj.get("body")
@@ -551,7 +620,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"status": 0, "error": "허용되지 않은 주소"})
         token = access_token()
         if not token:
-            return self._json({"status": 401, "body": "not_connected",
+            kind = STATE.get("last_error_kind") or ""
+            if kind == "transient":
+                return self._json({"status": 503, "body": "transient", "error": STATE["last_error"]})
+            return self._json({"status": 401, "body": "not_connected", "errorKind": kind,
                                "error": STATE["last_error"] or "구글 연결이 필요합니다"})
         try:
             data = base64.b64decode(reqj.get("dataB64") or "")
@@ -684,6 +756,7 @@ class Handler(BaseHTTPRequestHandler):
         redirect = "http://127.0.0.1:%d/oauth2callback" % STATE["port"]
         STATE["pending"] = {"state": state, "verifier": verifier, "redirect": redirect}
         STATE["last_error"] = ""
+        STATE["last_error_kind"] = ""
         q = {
             "client_id": cid,
             "redirect_uri": redirect,
@@ -730,6 +803,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
         STATE["last_error"] = ""
+        STATE["last_error_kind"] = ""
         return self._json({"ok": True})
 
     def _oauth_callback(self, query):
@@ -740,6 +814,7 @@ class Handler(BaseHTTPRequestHandler):
         pending = STATE["pending"] or {}
         if err or not code or state != pending.get("state"):
             STATE["last_error"] = "연결이 취소되었습니다" if not err else err
+            STATE["last_error_kind"] = "canceled"
             return self._send(200, self._page("연결하지 못했습니다", "다이어리 창에서 다시 연결해 주세요.", False),
                               "text/html; charset=utf-8")
         try:
@@ -765,11 +840,13 @@ class Handler(BaseHTTPRequestHandler):
             }
             token_save(t)
             STATE["last_error"] = ""
+            STATE["last_error_kind"] = ""
             STATE["pending"] = None
             return self._send(200, self._page("연결되었습니다", "이 창을 닫고 다이어리로 돌아가세요. 잠시 뒤 저절로 닫힙니다.", True),
                               "text/html; charset=utf-8")
         except Exception as e:
             STATE["last_error"] = "연결 실패: %s" % e
+            STATE["last_error_kind"] = "client" if "invalid_client" in str(e) else "expired"
             return self._send(200, self._page("연결하지 못했습니다", str(e), False), "text/html; charset=utf-8")
 
     def _page(self, title, desc, ok):
