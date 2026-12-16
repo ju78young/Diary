@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.7.0';
-    } catch (e) { return '1.7.0'; }
+      return v || '1.7.1';
+    } catch (e) { return '1.7.1'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -812,7 +812,10 @@
     weatherPlace: null,               // ☁️ 날씨 지역 { name, lat, lon } — 비어 있으면 서울 (v1.5.7)
     dayFields: null,                  // 📋 일간 화면에 보일 항목 (v1.5.9) — null 이면 모두 보임
     dayFieldsAt: 0,                   // 이 설정을 마지막으로 바꾼 시각 (동기화에서 새것이 이긴다)
-    lastExportAt: 0, lastBackupAt: 0, lastSyncAt: 0
+    lastExportAt: 0, lastBackupAt: 0, lastSyncAt: 0,
+    /* 📅 구글 캘린더 비공개 iCal 주소 (v1.7.1) — 개인 비밀 주소라 이 기기 localStorage 에만 둔다.
+       동기화 파일·백업 JSON·공개 저장소에는 절대 넣지 않는다. */
+    icsUrl: '', icsLastFetchAt: 0, icsLastCount: 0, icsLastAdded: 0, icsLastError: ''
   }, readJSON(localStorage.getItem(SETTINGS_KEY)) || {});
   function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* 용량 초과 등 */ } }
 
@@ -3789,7 +3792,7 @@
           <button class="box" data-act="toggle" aria-label="완료">✓</button>
           <span class="sch-time">${esc(s.time || '—')}</span>
           <span class="sch-title">${esc(s.title)}</span>
-          ${s.src === 'google' ? '<span class="sch-src">캘린더</span>' : ''}
+          ${(s.src === 'google' || s.src === 'icsurl') ? '<span class="sch-src">캘린더</span>' : ''}
           <button class="sch-del" data-act="del" aria-label="삭제">✕</button>
         </div>`).join('');
       $$('.sch-item', host).forEach(row => {
@@ -7921,90 +7924,689 @@
     } finally { busy(false); }
   }
 
-  /* ---------------- .ics 가져오기 ---------------- */
+  /* ---------------- 구글 캘린더 .ics (파일 · 비공개 주소) ----------------
+     v1.7.1 — 구글 캘린더 'iCal 형식의 비공개 주소'를 한 번 넣어 두면 만료 없이
+     일정을 계속 불러온다. 주소(.ics URL)는 개인 비밀 주소라 이 기기 설정
+     (localStorage 의 nurungji.settings.v1)에만 두고, 동기화 파일·백업 JSON·공개 저장소에는
+     넣지 않는다. 불러온 일정 자체는 기존 다이어리 일정(day.schedules)에 합쳐서
+     다른 기록과 똑같이 GitHub 동기화로 기기 간에 함께 본다. */
+  const ICAL_SETTINGS_URL = 'https://calendar.google.com/calendar/u/0/r/settings';
+  const ICS_REFRESH_MS = 6 * 60 * 60 * 1000;      // 자동으로 다시 불러오는 간격 (6시간)
+  const ICS_MAX_EVENTS = 4000;                    // 한 번에 넣는 최대 일정 수
+  const ICS_MAX_OCCURRENCES = 800;                // 일정(반복) 하나에서 펼치는 최대 횟수
+  const ICS_CORS_NOTE = 'iPad 웹에서는 보안상 직접 읽기가 막힐 수 있어, 폰/PC에서 불러온 일정이 GitHub 동기화로 함께 보입니다';
+  const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+  /* ── 날짜 글자(YYYY-MM-DD) 다루기 — 기기 시간대와 상관없이 그 날짜 그대로 ── */
+  function icsYmdMs(ds) {
+    const a = String(ds || '').split('-').map(Number);
+    return Date.UTC(a[0] || 1970, (a[1] || 1) - 1, a[2] || 1);
+  }
+  function icsMsYmd(ms) {
+    const d = new Date(ms);
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+  }
+  function icsAddDate(ds, n) { return icsMsYmd(icsYmdMs(ds) + n * 86400000); }
+  function icsDateDiff(a, b) { return Math.round((icsYmdMs(b) - icsYmdMs(a)) / 86400000); }
+  function icsDaysInMonth(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+  function icsAddMonths(y, m, k) {
+    const t = (y * 12) + (m - 1) + k;
+    return { y: Math.floor(t / 12), m: ((t % 12) + 12) % 12 + 1 };
+  }
+  const ICS_WD = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
+
+  /* ── 글자 풀기 · 이스케이프 해제 ── */
   function unfoldICS(text) {
-    const raw = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const raw = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
     const out = [];
     for (const line of raw) {
+      // 줄바꿈 접힘: 다음 줄이 공백·탭으로 시작하면 앞 줄에 이어 붙인다 (RFC 5545 §3.1)
       if (/^[ \t]/.test(line) && out.length) out[out.length - 1] += line.slice(1);
       else out.push(line);
     }
     return out;
   }
   function decodeICSText(v) {
-    return v
-      .replace(/\\n/gi, ' ').replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\\\/g, '\\')
+    return String(v == null ? '' : v)
+      .replace(/\\([nN,;\\])/g, (m, c) => (c === ',' ? ',' : c === ';' ? ';' : c === '\\' ? '\\' : '\n'))
       .replace(/=\?UTF-8\?B\?([^?]+)\?=/gi, (m, b64) => {
         try { return new TextDecoder().decode(b64ToBytes(b64)); } catch (e) { return m; }
       });
   }
-  function icsDateTime(raw) {
-    const m = String(raw).match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/);
-    if (!m) return null;
-    const [, y, mo, d, hh, mi, ss, z] = m;
-    if (hh === undefined) return { date: `${y}-${mo}-${d}`, time: '' };
-    if (z) {
-      const dt = new Date(Date.UTC(+y, +mo - 1, +d, +hh, +mi, +(ss || 0)));
-      return { date: ymd(dt), time: pad(dt.getHours()) + ':' + pad(dt.getMinutes()) };
-    }
-    return { date: `${y}-${mo}-${d}`, time: `${hh}:${mi}` };
+  /** 일정 제목 — 줄바꿈·여러 공백을 한 칸으로 */
+  function icsTitleText(v) { return decodeICSText(v).replace(/\s+/g, ' ').trim(); }
+
+  /* ── 시간대: 한국 시간(UTC+9) 기준으로 맞춘다 ── */
+  function icsKstFromMs(ms) {
+    const d = new Date(ms + KST_OFFSET_MS);
+    return {
+      date: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`,
+      time: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
+    };
   }
-  function parseICS(text) {
+  /** 그 지역(IANA 이름)의 벽시계 → UTC ms. 서울·일본은 고정 +9, 모르는 이름도 한국 시간으로 본다 */
+  function icsZonedToUtcMs(y, mo, d, hh, mi, ss, tzid) {
+    const guess = Date.UTC(y, mo - 1, d, hh, mi, ss || 0);
+    if (!tzid) return guess - KST_OFFSET_MS;
+    if (/^(UTC|Etc\/UTC|GMT|Etc\/GMT|Zulu)$/i.test(tzid)) return guess;
+    if (/^(Asia\/Seoul|Asia\/Pyongyang|ROK|Japan|Asia\/Tokyo)$/i.test(tzid)) return guess - KST_OFFSET_MS;
+    try {
+      const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: tzid, hour12: false, hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+      });
+      let utc = guess;
+      for (let i = 0; i < 2; i++) {
+        const p = {};
+        fmt.formatToParts(new Date(utc)).forEach(x => { p[x.type] = x.value; });
+        const wall = Date.UTC(+p.year, +p.month - 1, +p.day, (+p.hour) % 24, +p.minute, +p.second);
+        utc = guess - (wall - utc);
+      }
+      return utc;
+    } catch (e) {
+      return guess - KST_OFFSET_MS;
+    }
+  }
+  /** DTSTART/DTEND 값 읽기 — 날짜만(VALUE=DATE)이면 종일 일정 */
+  function icsDateTimeParts(raw, params) {
+    const s = String(raw || '').trim();
+    const m = s.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/);
+    if (!m) return null;
+    const isDateOnly = m[4] === undefined || /^DATE$/i.test(String((params && params.VALUE) || ''));
+    if (isDateOnly) {
+      return { allDay: true, date: `${m[1]}-${m[2]}-${m[3]}`, time: '', hh: 0, mi: 0, ss: 0, z: false, tzid: '' };
+    }
+    return {
+      allDay: false, date: `${m[1]}-${m[2]}-${m[3]}`, time: `${m[4]}:${m[5]}`,
+      hh: +m[4], mi: +m[5], ss: +(m[6] || 0), z: !!m[7],
+      tzid: String((params && params.TZID) || '')
+    };
+  }
+  /** UTC(Z)·TZID·서울/기기 시간 → 한국 시간의 {date, time} */
+  function icsStartToKst(p) {
+    if (!p) return null;
+    if (p.allDay) return { date: p.date, time: '', allDay: true };
+    const a = p.date.split('-').map(Number);
+    if (p.z) {
+      const k = icsKstFromMs(Date.UTC(a[0], a[1] - 1, a[2], p.hh, p.mi, p.ss || 0));
+      return { date: k.date, time: k.time, allDay: false };
+    }
+    const tz = p.tzid || '';
+    if (!tz || /^(Asia\/Seoul|Asia\/Pyongyang|ROK)$/i.test(tz)) return { date: p.date, time: p.time, allDay: false };
+    const k = icsKstFromMs(icsZonedToUtcMs(a[0], a[1], a[2], p.hh, p.mi, p.ss || 0, tz));
+    return { date: k.date, time: k.time, allDay: false };
+  }
+  /** 그 값이 가리키는 실제 시각(UTC ms) — UNTIL 비교용 */
+  function icsPartInstantMs(p) {
+    const a = p.date.split('-').map(Number);
+    if (p.allDay) return Date.UTC(a[0], a[1] - 1, a[2], 23, 59, 59);
+    if (p.z) return Date.UTC(a[0], a[1] - 1, a[2], p.hh, p.mi, p.ss || 0);
+    const tz = p.tzid || '';
+    if (!tz || /^(Asia\/Seoul|Asia\/Pyongyang|ROK)$/i.test(tz)) {
+      return Date.UTC(a[0], a[1] - 1, a[2], p.hh, p.mi, p.ss || 0) - KST_OFFSET_MS;
+    }
+    return icsZonedToUtcMs(a[0], a[1], a[2], p.hh, p.mi, p.ss || 0, tz);
+  }
+  /** 반복 일정의 그 지역 날짜(YYYY-MM-DD)에 시작 시각을 얹어 한국 시간으로 */
+  function icsLocalDateToKstStart(ev, localDate) {
+    const s = ev.start;
+    if (s.allDay) return { date: localDate, time: '', allDay: true };
+    const a = localDate.split('-').map(Number);
+    if (s.z) {
+      const k = icsKstFromMs(Date.UTC(a[0], a[1] - 1, a[2], s.hh, s.mi, 0));
+      return { date: k.date, time: k.time, allDay: false };
+    }
+    const tz = s.tzid || '';
+    if (!tz || /^(Asia\/Seoul|Asia\/Pyongyang|ROK)$/i.test(tz)) return { date: localDate, time: s.time, allDay: false };
+    const k = icsKstFromMs(icsZonedToUtcMs(a[0], a[1], a[2], s.hh, s.mi, 0, tz));
+    return { date: k.date, time: k.time, allDay: false };
+  }
+
+  /* ── VCALENDAR / VEVENT 읽기 ── */
+  function icsSplitHead(head) {
+    const parts = [];
+    let cur = '', q = false;
+    for (const ch of String(head || '')) {
+      if (ch === '"') { q = !q; cur += ch; }
+      else if (ch === ';' && !q) { parts.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    parts.push(cur);
+    const out = { name: String(parts.shift() || '').trim().toUpperCase(), params: {} };
+    for (const seg of parts) {
+      const i = seg.indexOf('=');
+      if (i < 0) continue;
+      out.params[seg.slice(0, i).trim().toUpperCase()] = seg.slice(i + 1).trim().replace(/^"|"$/g, '');
+    }
+    return out;
+  }
+  function icsDurationDays(dur) {
+    const m = String(dur || '').toUpperCase().match(/^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
+    if (!m) return 1;
+    const hours = (+(m[3] || 0)) + (+(m[4] || 0)) / 60 + (+(m[5] || 0)) / 3600;
+    return Math.max(1, (+(m[1] || 0) * 7) + (+(m[2] || 0)) + Math.floor(hours / 24));
+  }
+  function parseRRule(raw) {
+    const r = { freq: '', interval: 1, count: 0, untilRaw: '', byday: [], bymonthday: [], bymonth: [], wkst: 'MO' };
+    for (const seg of String(raw || '').split(';')) {
+      const i = seg.indexOf('=');
+      if (i < 0) continue;
+      const k = seg.slice(0, i).trim().toUpperCase(), v = seg.slice(i + 1).trim();
+      if (k === 'FREQ') r.freq = v.toUpperCase();
+      else if (k === 'INTERVAL') r.interval = Math.max(1, parseInt(v, 10) || 1);
+      else if (k === 'COUNT') r.count = Math.max(0, parseInt(v, 10) || 0);
+      else if (k === 'UNTIL') r.untilRaw = v;
+      else if (k === 'BYDAY') r.byday = v.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+      else if (k === 'BYMONTHDAY') r.bymonthday = v.split(',').map(s => parseInt(s, 10)).filter(n => n !== 0);
+      else if (k === 'BYMONTH') r.bymonth = v.split(',').map(s => parseInt(s, 10)).filter(n => n >= 1 && n <= 12);
+      else if (k === 'WKST') r.wkst = v.toUpperCase();
+    }
+    return /^(DAILY|WEEKLY|MONTHLY|YEARLY)$/.test(r.freq) ? r : null;
+  }
+  function icsFinishEvent(cur) {
+    const start = icsDateTimeParts(cur.dtstart, cur.dtstartParams);
+    if (!start) return null;
+    const end = cur.dtend ? icsDateTimeParts(cur.dtend, cur.dtendParams) : null;
+    const ev = {
+      uid: cur.uid || ('ics-' + Math.random().toString(36).slice(2, 10)),
+      summary: icsTitleText(cur.rawSummary) || '(제목 없음)',
+      location: decodeICSText(cur.rawLocation || '').replace(/\s+/g, ' ').trim(),
+      description: decodeICSText(cur.rawDescription || '').trim(),
+      status: cur.status || 'CONFIRMED',
+      start, end, allDay: start.allDay, spanDays: 1,
+      rrule: cur.rruleRaw ? parseRRule(cur.rruleRaw) : null,
+      exdates: [], recurrenceId: null
+    };
+    if (start.allDay) {
+      /* 종일 일정의 DTEND;VALUE=DATE 는 '다음 날 0시' — 마지막 날은 -1일 한 날짜다 */
+      let incl = start.date;
+      if (end && end.date) incl = icsAddDate(end.date, -1);
+      else if (cur.durationRaw) incl = icsAddDate(start.date, icsDurationDays(cur.durationRaw) - 1);
+      if (incl < start.date) incl = start.date;
+      ev.endDateIncl = incl;
+      ev.spanDays = icsDateDiff(start.date, incl) + 1;
+    }
+    for (const ex of (cur.exdatesRaw || [])) {
+      for (const v of String(ex.val).split(',')) {
+        const p = icsDateTimeParts(v, ex.params);
+        if (p) ev.exdates.push(icsStartToKst(p));
+      }
+    }
+    if (cur.recurrenceIdRaw) {
+      const rid = icsDateTimeParts(cur.recurrenceIdRaw, cur.recurrenceIdParams);
+      if (rid) ev.recurrenceId = icsStartToKst(rid);
+    }
+    return ev;
+  }
+  function parseICSEvents(text) {
     const lines = unfoldICS(text);
     const events = [];
-    let cur = null;
+    let cur = null, nested = 0;
     for (const line of lines) {
-      const up = line.trim().toUpperCase();
-      if (up === 'BEGIN:VEVENT') { cur = {}; continue; }
-      if (up === 'END:VEVENT') { if (cur) events.push(cur); cur = null; continue; }
+      const t = line.trim();
+      if (/^BEGIN:VEVENT$/i.test(t)) {
+        cur = { uid: '', rawSummary: '', rawLocation: '', rawDescription: '', status: 'CONFIRMED',
+                dtstart: '', dtstartParams: {}, dtend: '', dtendParams: {}, durationRaw: '',
+                rruleRaw: '', exdatesRaw: [], recurrenceIdRaw: '', recurrenceIdParams: {} };
+        nested = 0;
+        continue;
+      }
+      if (/^END:VEVENT$/i.test(t)) {
+        if (cur) { const ev = icsFinishEvent(cur); if (ev) events.push(ev); }
+        cur = null; continue;
+      }
       if (!cur) continue;
+      if (/^BEGIN:/i.test(t)) { nested++; continue; }     // VALARM 같은 안쪽 블록
+      if (/^END:/i.test(t)) { if (nested > 0) nested--; continue; }
+      if (nested > 0) continue;
       const idx = line.indexOf(':');
       if (idx < 0) continue;
-      const head = line.slice(0, idx);
+      const head = icsSplitHead(line.slice(0, idx));
       const val = line.slice(idx + 1);
-      const key = head.split(';')[0].toUpperCase();
-      if (key === 'SUMMARY') cur.summary = decodeICSText(val);
-      else if (key === 'DTSTART') cur.start = icsDateTime(val);
-      else if (key === 'DTEND') cur.end = icsDateTime(val);
-      else if (key === 'LOCATION') cur.location = decodeICSText(val);
-      else if (key === 'UID') cur.uid = val;
+      if (head.name === 'UID') cur.uid = val.trim();
+      else if (head.name === 'SUMMARY') cur.rawSummary = val;
+      else if (head.name === 'LOCATION') cur.rawLocation = val;
+      else if (head.name === 'DESCRIPTION') cur.rawDescription = val;
+      else if (head.name === 'STATUS') cur.status = val.trim().toUpperCase();
+      else if (head.name === 'DTSTART') { cur.dtstart = val; cur.dtstartParams = head.params; }
+      else if (head.name === 'DTEND') { cur.dtend = val; cur.dtendParams = head.params; }
+      else if (head.name === 'DURATION') cur.durationRaw = val.trim();
+      else if (head.name === 'RRULE') cur.rruleRaw = val.trim();
+      else if (head.name === 'EXDATE') cur.exdatesRaw.push({ val, params: head.params });
+      else if (head.name === 'RECURRENCE-ID') { cur.recurrenceIdRaw = val; cur.recurrenceIdParams = head.params; }
     }
-    return events.filter(e => e.start && e.summary);
+    return events;
   }
+
+  /* ── RRULE 반복 일정 펼치기 ── */
+  function icsBydayInMonth(y, mo, token) {
+    const m = String(token || '').toUpperCase().match(/^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/);
+    if (!m) return [];
+    const ord = m[1] ? parseInt(m[1], 10) : 0;
+    const wd = ICS_WD[m[2]];
+    const dim = icsDaysInMonth(y, mo);
+    const days = [];
+    for (let d = 1; d <= dim; d++) {
+      if (new Date(Date.UTC(y, mo - 1, d)).getUTCDay() === wd) days.push(d);
+    }
+    if (!ord) return days;
+    const idx = ord > 0 ? ord - 1 : days.length + ord;
+    return (idx >= 0 && idx < days.length) ? [days[idx]] : [];
+  }
+  function icsWeekMsOf(ms, wkst) {
+    const wd = new Date(ms).getUTCDay();
+    return ms - ((wd - wkst + 7) % 7) * 86400000;
+  }
+  function icsLocalInstantMs(ev, ds, hh, mi, ss) {
+    const a = String(ds).split('-').map(Number);
+    if (ev.start.allDay) return Date.UTC(a[0], a[1] - 1, a[2]);
+    if (ev.start.z) return Date.UTC(a[0], a[1] - 1, a[2], hh, mi, ss || 0);
+    const tz = ev.start.tzid || '';
+    if (!tz || /^(Asia\/Seoul|Asia\/Pyongyang|ROK)$/i.test(tz)) {
+      return Date.UTC(a[0], a[1] - 1, a[2], hh, mi, ss || 0) - KST_OFFSET_MS;
+    }
+    return icsZonedToUtcMs(a[0], a[1], a[2], hh, mi, ss || 0, tz);
+  }
+  function icsUntilOk(ev, localDate) {
+    const r = ev.rrule;
+    if (!r || !r.untilRaw) return true;
+    const p = icsDateTimeParts(r.untilRaw, {});
+    if (!p) return true;
+    if (ev.start.allDay || p.allDay) return localDate <= p.date;
+    return icsLocalInstantMs(ev, localDate, ev.start.hh, ev.start.mi, 0) <= icsPartInstantMs(p);
+  }
+  /** 반복 일정이 그 이벤트 지역 달력에서 만들어 내는 날짜 목록 (fromDate~toDate) */
+  function icsRecurDates(ev, fromDate, toDate) {
+    const r = ev.rrule;
+    if (!r) return [];
+    const baseDate = ev.start.date;
+    const baseMs = icsYmdMs(baseDate);
+    const fromMs = icsYmdMs(fromDate), toMs = icsYmdMs(toDate);
+    const interval = Math.max(1, r.interval || 1);
+    const out = [];
+    const skipAhead = !r.count;      // COUNT 가 있으면 처음부터 세야 하므로 건너뛰지 않는다
+    if (r.freq === 'DAILY') {
+      let ms = baseMs;
+      if (skipAhead && ms < fromMs) ms += Math.ceil((fromMs - ms) / (86400000 * interval)) * 86400000 * interval;
+      for (let i = 0; i < 20000 && ms <= toMs; i++, ms += 86400000 * interval) {
+        if (r.count && i + 1 > r.count) break;
+        const ds = icsMsYmd(ms);
+        if (!icsUntilOk(ev, ds)) break;
+        if (ms >= fromMs) out.push(ds);
+      }
+      return out;
+    }
+    if (r.freq === 'WEEKLY') {
+      const wkst = ICS_WD[r.wkst] !== undefined ? ICS_WD[r.wkst] : 1;
+      const baseWd = new Date(baseMs).getUTCDay();
+      const days = (r.byday.length ? r.byday.map(t => ICS_WD[String(t).slice(-2)]) : [baseWd]).filter(n => n !== undefined);
+      let ws = icsWeekMsOf(baseMs, wkst);
+      if (skipAhead) {
+        const fws = icsWeekMsOf(fromMs, wkst);
+        if (ws < fws) ws += Math.ceil((fws - ws) / (7 * 86400000 * interval)) * 7 * 86400000 * interval;
+      }
+      let count = 0;
+      for (let iter = 0; iter < 8000; iter++, ws += 7 * 86400000 * interval) {
+        if (ws > toMs) break;
+        if (ws + 6 * 86400000 < baseMs) continue;
+        const cands = [];
+        for (let i = 0; i < 7; i++) {
+          const ms = ws + i * 86400000;
+          if (ms < baseMs) continue;
+          if (days.indexOf(new Date(ms).getUTCDay()) < 0) continue;
+          cands.push(ms);
+        }
+        cands.sort((a, b) => a - b);
+        for (const ms of cands) {
+          count++;
+          if (r.count && count > r.count) return out;
+          const ds = icsMsYmd(ms);
+          if (!icsUntilOk(ev, ds)) return out;
+          if (ms >= fromMs && ms <= toMs) out.push(ds);
+        }
+      }
+      return out;
+    }
+    if (r.freq === 'MONTHLY') {
+      const baseY = +baseDate.slice(0, 4), baseM = +baseDate.slice(5, 7);
+      let k = 0;
+      if (skipAhead) {
+        const fm = (+fromDate.slice(0, 4) * 12) + (+fromDate.slice(5, 7) - 1);
+        const bm = (baseY * 12) + (baseM - 1);
+        if (fm > bm) k = Math.floor((fm - bm) / interval) * interval;
+      }
+      let count = 0;
+      for (let iter = 0; iter < 2400; iter++, k += interval) {
+        const mm = icsAddMonths(baseY, baseM, k);
+        if (Date.UTC(mm.y, mm.m - 1, 1) > toMs) break;
+        if (r.bymonth.length && r.bymonth.indexOf(mm.m) < 0) continue;
+        const dim = icsDaysInMonth(mm.y, mm.m);
+        let days = [];
+        if (r.bymonthday.length) {
+          for (const md of r.bymonthday) {
+            const d = md > 0 ? md : dim + md + 1;
+            if (d >= 1 && d <= dim) days.push(d);
+          }
+        } else if (r.byday.length) {
+          for (const tok of r.byday) days = days.concat(icsBydayInMonth(mm.y, mm.m, tok));
+        } else {
+          const bd = +baseDate.slice(8, 10);
+          if (bd <= dim) days.push(bd);
+        }
+        days = days.filter((d, i, a) => a.indexOf(d) === i).sort((a, b) => a - b);
+        for (const d of days) {
+          const ms = Date.UTC(mm.y, mm.m - 1, d);
+          if (ms < baseMs) continue;
+          count++;
+          if (r.count && count > r.count) return out;
+          const ds = icsMsYmd(ms);
+          if (!icsUntilOk(ev, ds)) return out;
+          if (ms >= fromMs && ms <= toMs) out.push(ds);
+        }
+      }
+      return out;
+    }
+    if (r.freq === 'YEARLY') {
+      const baseY = +baseDate.slice(0, 4), baseM = +baseDate.slice(5, 7), baseD = +baseDate.slice(8, 10);
+      let y = baseY;
+      if (skipAhead) {
+        const fy = +fromDate.slice(0, 4);
+        if (y < fy) y += Math.floor((fy - y) / interval) * interval;
+      }
+      let count = 0;
+      for (let iter = 0; iter < 400; iter++, y += interval) {
+        if (Date.UTC(y, 0, 1) > toMs) break;
+        const months = r.bymonth.length ? r.bymonth.slice().sort((a, b) => a - b) : [baseM];
+        let cands = [];
+        for (const mo of months) {
+          const dim = icsDaysInMonth(y, mo);
+          let days = [];
+          if (r.bymonthday.length) {
+            for (const md of r.bymonthday) { const d = md > 0 ? md : dim + md + 1; if (d >= 1 && d <= dim) days.push(d); }
+          } else if (r.byday.length) {
+            for (const tok of r.byday) days = days.concat(icsBydayInMonth(y, mo, tok));
+          } else if (baseD <= dim) {
+            days.push(baseD);
+          }
+          for (const d of days) cands.push(Date.UTC(y, mo - 1, d));
+        }
+        cands = cands.filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b);
+        for (const ms of cands) {
+          if (ms < baseMs) continue;
+          count++;
+          if (r.count && count > r.count) return out;
+          const ds = icsMsYmd(ms);
+          if (!icsUntilOk(ev, ds)) return out;
+          if (ms >= fromMs && ms <= toMs) out.push(ds);
+        }
+      }
+      return out;
+    }
+    return out;
+  }
+
+  /** 이벤트 목록 → 기간(rangeFrom~rangeTo, 한국 날짜) 안의 일정 목록.
+      STATUS:CANCELLED 제외 · EXDATE 제외 · RECURRENCE-ID 변경 일정 반영 · 종일 일정 여러 날 펼침 */
+  function expandICSEvents(events, rangeFrom, rangeTo) {
+    const out = [];
+    if (!rangeFrom || !rangeTo || rangeTo < rangeFrom) return out;
+    const masters = [];
+    const overrides = new Map();       // uid → Map(회차 키 → 이벤트)
+    const occKey = ks => ks.date + (ks.allDay ? '' : ' ' + ks.time);
+    for (const ev of (events || [])) {
+      if (!ev || !ev.start) continue;
+      if (ev.recurrenceId) {
+        if (!ev.uid) continue;
+        let m = overrides.get(ev.uid);
+        if (!m) { m = new Map(); overrides.set(ev.uid, m); }
+        m.set(occKey(ev.recurrenceId), ev);
+        continue;
+      }
+      if (ev.status === 'CANCELLED') continue;
+      masters.push(ev);
+    }
+    const fromPad = icsAddDate(rangeFrom, -2), toPad = icsAddDate(rangeTo, 2);
+    const emit = (ev, date, time) => {
+      if (date < rangeFrom || date > rangeTo) return;
+      if (out.length >= ICS_MAX_EVENTS) return;
+      out.push({ date, time: time || '', title: ev.summary, uid: ev.uid, allDay: !!ev.allDay });
+    };
+    const emitStart = (ev, ks) => {
+      if (ev.allDay) {
+        const span = Math.max(1, ev.spanDays || 1);
+        for (let i = 0; i < span; i++) emit(ev, icsAddDate(ks.date, i), '');
+      } else {
+        emit(ev, ks.date, ks.time);
+      }
+    };
+    const exHit = (ev, ks) => (ev.exdates || []).some(x => x && x.date === ks.date && (ev.allDay || x.allDay || x.time === ks.time));
+    for (const ev of masters) {
+      const ks = icsStartToKst(ev.start);
+      if (!ks) continue;
+      if (!ev.rrule) {
+        if (!exHit(ev, ks)) emitStart(ev, ks);
+        continue;
+      }
+      const dates = icsRecurDates(ev, fromPad, toPad);
+      const ov = overrides.get(ev.uid) || null;
+      for (const localDate of dates) {
+        const kst = icsLocalDateToKstStart(ev, localDate);
+        if (!kst) continue;
+        if (exHit(ev, kst)) continue;
+        if (ov && ov.has(occKey(kst))) continue;     // 그 회차는 RECURRENCE-ID 일정이 따로 대신한다
+        emitStart(ev, kst);
+      }
+    }
+    /* RECURRENCE-ID 로 따로 온 일정 (그 회차만 시간·제목을 바꾼 것) */
+    for (const m of overrides.values()) {
+      for (const ev of m.values()) {
+        if (!ev.start || ev.status === 'CANCELLED') continue;
+        const ks = icsStartToKst(ev.start);
+        if (ks) emitStart(ev, ks);
+      }
+    }
+    out.sort((a, b) => (a.date === b.date ? String(a.time || '').localeCompare(String(b.time || '')) : a.date.localeCompare(b.date)));
+    return out;
+  }
+
+  /** 이벤트 목록 → 날짜별 일정 묶음 (같은 날 같은 시간·제목은 하나만) */
+  function icsGroupOccurrences(occ) {
+    const byDate = new Map();
+    for (const o of occ) {
+      const title = String(o.title || '').replace(/\s+/g, ' ').trim();
+      if (!title) continue;
+      const time = /^\d{2}:\d{2}$/.test(o.time || '') ? o.time : '';
+      const key = time + '|' + title;
+      let arr = byDate.get(o.date);
+      if (!arr) { arr = []; byDate.set(o.date, arr); }
+      if (arr.some(x => x.key === key)) continue;     // 한 번 불러온 안에서의 중복
+      arr.push({ key, time, title });
+    }
+    return byDate;
+  }
+  /** 날짜별 일정을 다이어리 일정(day.schedules)에 합친다 — 이미 있는 (시간|제목)은 건너뛴다 */
+  async function applyICSEvents(occ, src) {
+    const byDate = icsGroupOccurrences(occ);
+    let added = 0, daysChanged = 0, shiftSet = 0;
+    for (const [dateStr, items] of byDate) {
+      const day = await getDay(dateStr);
+      const seen = new Set(day.schedules.map(s => (s.time || '') + '|' + String(s.title || '').replace(/\s+/g, ' ').trim()));
+      let changed = false;
+      for (const it of items) {
+        if (seen.has(it.key)) continue;
+        seen.add(it.key);
+        day.schedules.push({ id: newId(), time: it.time, title: it.title, done: false, src: src || 'ics' });
+        added++; changed = true;
+      }
+      if (!day.shift) {
+        for (const it of items) {
+          const sh = shiftFromTitle(it.title);
+          if (sh) { day.shift = sh; shiftSet++; changed = true; break; }
+        }
+      }
+      if (changed) { await putDay(day); daysChanged++; }
+    }
+    return { added, daysChanged, shiftSet, days: byDate.size };
+  }
+  function refreshAfterICS() {
+    if (state.view === 'month') return renderMonth();
+    return refreshCurrentView();
+  }
+
+  /* ── .ics 파일 가져오기 (기존 방식) ── */
   async function importICS(text) {
-    const events = parseICS(text);
+    const events = parseICSEvents(text);
     if (!events.length) { toast('.ics 파일에서 일정을 찾지 못했습니다', 3500); return; }
-    const byDate = {};
-    for (const ev of events) (byDate[ev.start.date] = byDate[ev.start.date] || []).push(ev);
-    const ok = await confirmDialog('.ics 가져오기', `${events.length}개 일정(${Object.keys(byDate).length}일)을 가져옵니다. 같은 날짜 기록에 일정을 더하고, 근무조가 비어 있으면 제목에서 자동으로 채웁니다.`);
+    /* 파일에 담긴 가장 이른 날 ~ (내년 말 또는 파일의 마지막 날) — 반복 일정이 끝없이 늘지 않게 */
+    let minDate = '', maxDate = '';
+    for (const ev of events) {
+      const k = icsStartToKst(ev.start);
+      if (!k) continue;
+      if (!minDate || k.date < minDate) minDate = k.date;
+      const last = ev.allDay ? icsAddDate(k.date, Math.max(1, ev.spanDays || 1) - 1) : k.date;
+      if (!maxDate || last > maxDate) maxDate = last;
+    }
+    const year = new Date().getFullYear();
+    const defTo = `${year + 1}-12-31`;
+    const from = minDate || `${year}-01-01`;
+    const to = maxDate > defTo ? maxDate : defTo;
+    const occ = expandICSEvents(events, from, to);
+    const byDate = icsGroupOccurrences(occ);
+    const ok = await confirmDialog('.ics 가져오기', `${events.length}개 일정(${byDate.size}일)을 가져옵니다. 같은 날짜 기록에 일정을 더하고, 근무조가 비어 있으면 제목에서 자동으로 채웁니다.`);
     if (!ok) return;
     busy(true, '일정을 정리하는 중…');
     try {
-      let added = 0, shiftSet = 0;
-      for (const dateStr of Object.keys(byDate)) {
-        const day = await getDay(dateStr);
-        const seen = new Set(day.schedules.map(s => (s.time || '') + '|' + s.title));
-        for (const ev of byDate[dateStr]) {
-          const title = ev.summary.trim();
-          const key = ev.start.time + '|' + title;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          day.schedules.push({ id: newId(), time: ev.start.time, title, done: false, src: 'ics' });
-          added++;
-        }
-        if (!day.shift) {
-          for (const ev of byDate[dateStr]) {
-            const s = shiftFromTitle(ev.summary);
-            if (s) { day.shift = s; shiftSet++; break; }
-          }
-        }
-        await putDay(day);
-      }
-      toast(`.ics 가져오기 완료 · 일정 ${added}개, 근무조 ${shiftSet}일`, 4000);
-      $('#icsState').textContent = `마지막 가져오기 · ${new Date().toLocaleString('ko-KR')} · 일정 ${added}개`;
-      await refreshCurrentView();
+      const res = await applyICSEvents(occ, 'ics');
+      toast(`.ics 가져오기 완료 · 일정 ${res.added}개, 근무조 ${res.shiftSet}일`, 4000);
+      const st = $('#icsState');
+      if (st) st.textContent = `마지막 가져오기 · ${new Date().toLocaleString('ko-KR')} · 일정 ${res.added}개`;
+      await refreshAfterICS();
     } catch (e) { toast('가져오기 실패: ' + e.message, 4000); }
     finally { busy(false); }
+  }
+
+  /* ── 구글 캘린더 비공개 주소(.ics URL)로 자동 불러오기 (v1.7.1) ──
+     · 폰(Android): NurungjiBridge.http 로 직접 GET (네이티브 — CORS 없음)
+     · PC(server.py): /api/ics 프록시 (urllib, http/https 만 · 10MB 제한)
+     · 아이패드 웹: 브라우저가 직접 fetch — 구글 캘린더는 CORS 로 막으므로 막히면 안내 */
+  function icsUrlValid(u) {
+    const s = String(u || '').trim();
+    return /^https?:\/\/[^\s]+$/i.test(s) && s.length <= 4096;
+  }
+  function icsRange() {
+    const y = new Date().getFullYear();
+    return { from: `${y}-01-01`, to: `${y + 1}-12-31` };
+  }
+  async function icsFetchText(url) {
+    const u = String(url || '').trim();
+    if (!u) throw new Error('구글 캘린더 비공개 주소를 먼저 넣어 주세요');
+    if (!icsUrlValid(u)) throw new Error('https:// 로 시작하는 구글 캘린더 .ics 주소를 넣어 주세요');
+    if (hasBridge) {
+      const res = await netRequest('', 'GET', u, { Accept: 'text/calendar, text/plain, */*' });
+      if (!(res.status >= 200 && res.status < 300)) throw new Error('주소를 읽지 못했습니다 (HTTP ' + res.status + ')');
+      return res.body || '';
+    }
+    if (IS_PC) {
+      let res;
+      try {
+        res = await fetch('/api/ics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: u }) });
+      } catch (e) { throw new Error('PC 서버가 응답하지 않습니다'); }
+      let j = null;
+      try { j = await res.json(); } catch (e) { j = null; }
+      if (!j) throw new Error('PC 서버가 응답하지 않습니다');
+      if (j.error) throw new Error(j.error);
+      if (!(j.status >= 200 && j.status < 300)) throw new Error('주소를 읽지 못했습니다 (HTTP ' + j.status + ')');
+      return j.body || '';
+    }
+    /* 아이패드·웹 — 브라우저가 직접 부른다. 구글 캘린더는 CORS 를 막아 두어 대개 여기서 막힌다 */
+    try {
+      const res = await fetch(u, { method: 'GET' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.text();
+    } catch (e) {
+      throw new Error(ICS_CORS_NOTE);
+    }
+  }
+  function icsLastText() {
+    if (!settings.icsUrl) return '아직 구글 캘린더 주소를 넣지 않았습니다';
+    if (!settings.icsLastFetchAt) {
+      return settings.icsLastError ? ('불러오기 실패 · ' + settings.icsLastError)
+        : '주소가 저장되었습니다 — [지금 불러오기]를 누르면 일정을 가져옵니다';
+    }
+    const parts = [
+      `마지막 불러오기 · ${new Date(settings.icsLastFetchAt).toLocaleString('ko-KR')}`,
+      `불러온 일정 ${Number(settings.icsLastCount || 0)}개`,
+      `새로 더한 일정 ${Number(settings.icsLastAdded || 0)}개`
+    ];
+    if (settings.icsLastError) parts.push('※ ' + settings.icsLastError);
+    return parts.join(' · ');
+  }
+  function paintICS() {
+    const card = $('#icsCard');
+    const on = !!settings.icsUrl;
+    const failed = !!settings.icsLastError;
+    if (card) {
+      card.classList.toggle('on', on && !failed);
+      card.classList.toggle('expired', failed);
+    }
+    const st = $('#icsCardState'), sub = $('#icsCardSub');
+    if (st) st.textContent = !on ? '연결 안 됨' : (failed ? '불러오기 실패' : (settings.icsLastFetchAt ? '연결됨' : '주소 저장됨'));
+    if (sub) sub.textContent = on ? icsLastText() : '주소를 넣으면 구글 캘린더 일정을 자동으로 불러옵니다';
+    const input = $('#icsUrl');
+    if (input && document.activeElement !== input) input.value = settings.icsUrl || '';
+    const note = $('#icsUrlState');
+    if (note) note.textContent = icsLastText();
+  }
+  async function syncICSFromUrl(opts) {
+    opts = opts || {};
+    const url = String(opts.url != null ? opts.url : (settings.icsUrl || '')).trim();
+    if (!url) {
+      if (!opts.silent) toast('구글 캘린더 비공개 주소(.ics)를 먼저 넣어 주세요', 3200);
+      return { ok: false, error: '주소 없음' };
+    }
+    if (!icsUrlValid(url)) {
+      settings.icsLastError = 'https:// 로 시작하는 구글 캘린더 .ics 주소를 넣어 주세요';
+      saveSettings(); paintICS();
+      if (!opts.silent) toast(settings.icsLastError, 3600);
+      return { ok: false, error: settings.icsLastError };
+    }
+    if (url !== settings.icsUrl) { settings.icsUrl = url; saveSettings(); }
+    if (!opts.silent) busy(true, '구글 캘린더에서 일정을 불러오는 중…');
+    try {
+      const text = await icsFetchText(url);
+      if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error('.ics 형식이 아닙니다 — 구글 캘린더의 iCal 비공개 주소를 확인해 주세요');
+      const events = parseICSEvents(text);
+      const range = icsRange();
+      const occ = expandICSEvents(events, range.from, range.to);
+      const res = await applyICSEvents(occ, 'icsurl');
+      settings.icsLastFetchAt = Date.now();
+      settings.icsLastCount = occ.length;
+      settings.icsLastAdded = res.added;
+      settings.icsLastError = '';
+      saveSettings();
+      paintICS();
+      if (!opts.silent) {
+        toast(`구글 캘린더에서 일정 ${occ.length}개를 불러왔습니다 · 새로 ${res.added}개` +
+          (res.shiftSet ? ` · 근무조 ${res.shiftSet}일` : ''), 4200);
+      }
+      await refreshAfterICS();
+      return { ok: true, events: events.length, occurrences: occ.length, added: res.added, days: res.days, shiftSet: res.shiftSet };
+    } catch (e) {
+      settings.icsLastError = String((e && e.message) || e);
+      saveSettings(); paintICS();
+      if (!opts.silent) toast('캘린더 불러오기 실패: ' + settings.icsLastError, 4800);
+      return { ok: false, error: settings.icsLastError };
+    } finally { if (!opts.silent) busy(false); }
+  }
+  let icsAutoRunning = false;
+  async function maybeAutoICSFetch() {
+    if (icsAutoRunning || !settings.icsUrl) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const last = Number(settings.icsLastFetchAt || 0);
+    if (last && (Date.now() - last) < ICS_REFRESH_MS) return;
+    icsAutoRunning = true;
+    try { await syncICSFromUrl({ silent: true }); } finally { icsAutoRunning = false; }
   }
 
   /* ---------------- 구글 드라이브 백업 ---------------- */
@@ -8139,6 +8741,7 @@
     paintAccMode();
     paintDayFields();
     paintWeatherPlace();
+    paintICS();
     refreshGoogleState();
     fillYearOptions().catch(() => { /* 목록을 채우지 못해도 창은 열린다 */ });
   }
@@ -9328,6 +9931,46 @@
       const text = await f.text();
       await importICS(text);
     });
+    /* v1.7.1 — 구글 캘린더 비공개 주소(.ics URL) 자동 불러오기 */
+    const icsUrlEl = $('#icsUrl');
+    if (icsUrlEl) {
+      icsUrlEl.addEventListener('input', e => { settings.icsUrl = e.target.value.trim(); saveSettings(); paintICS(); });
+      icsUrlEl.addEventListener('change', () => { settings.icsUrl = icsUrlEl.value.trim(); saveSettings(); paintICS(); });
+    }
+    const icsShowBtn = $('#icsUrlShow');
+    if (icsShowBtn) icsShowBtn.addEventListener('click', () => {
+      const el = $('#icsUrl');
+      if (!el) return;
+      const show = el.type === 'password';
+      el.type = show ? 'text' : 'password';
+      icsShowBtn.textContent = show ? '🙈 숨기기' : '👁 보기';
+    });
+    const icsCopyBtn = $('#icsUrlCopy');
+    if (icsCopyBtn) icsCopyBtn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(ICAL_SETTINGS_URL); toast('캘린더 설정 주소를 복사했습니다', 3200); }
+      catch (e) { toast('주소 · ' + ICAL_SETTINGS_URL, 7000); }
+    });
+    const icsSaveBtn = $('#icsSaveFetch');
+    if (icsSaveBtn) icsSaveBtn.addEventListener('click', async () => {
+      const v = ($('#icsUrl') ? $('#icsUrl').value : '').trim();
+      if (!v) { toast('구글 캘린더 비공개 주소(.ics)를 먼저 넣어 주세요', 3200); if ($('#icsUrl')) $('#icsUrl').focus(); return; }
+      settings.icsUrl = v; saveSettings();
+      await syncICSFromUrl({ url: v });
+    });
+    const icsNowBtn = $('#icsFetchNow');
+    if (icsNowBtn) icsNowBtn.addEventListener('click', async () => {
+      const v = (settings.icsUrl || '').trim();
+      if (!v) { toast('먼저 구글 캘린더 비공개 주소를 넣고 [저장 및 불러오기]를 눌러 주세요', 3600); return; }
+      await syncICSFromUrl({ url: v });
+    });
+    const icsClearBtn = $('#icsClear');
+    if (icsClearBtn) icsClearBtn.addEventListener('click', async () => {
+      const ok = await confirmDialog('구글 캘린더 주소 지우기', '이 기기에서 구글 캘린더 주소만 지웁니다. 이미 불러온 일정은 다이어리에 그대로 남습니다.');
+      if (!ok) return;
+      settings.icsUrl = ''; settings.icsLastFetchAt = 0; settings.icsLastCount = 0; settings.icsLastAdded = 0; settings.icsLastError = '';
+      saveSettings(); paintICS();
+      toast('구글 캘린더 주소를 지웠습니다 — 불러온 일정은 그대로 남아 있습니다', 3600);
+    });
     $('#wipeAll').addEventListener('click', async () => {
       const ok = await confirmDialog('모든 기록 삭제', '이 기기에 저장된 모든 날짜 기록과 사진을 지웁니다. 드라이브 백업이 있으면 나중에 복원할 수 있습니다.');
       if (!ok) return;
@@ -9451,6 +10094,21 @@
   // 미리보기(브라우저)에서만 열리는 점검용 창구 — 드라이브 패치 병합을 자동 점검에 쓴다.
   if (!hasBridge) window.NurungjiTest = {
     applyAccountPatch,
+    // v1.7.1 — 구글 캘린더 .ics (파싱·펼치기·비공개 주소 불러오기) 점검용
+    unfoldICS,
+    decodeICSText,
+    icsTitleText,
+    parseICSEvents,
+    expandICSEvents,
+    parseRRule,
+    icsFetchText,
+    syncICSFromUrl,
+    icsState: () => ({
+      url: settings.icsUrl || '', lastFetchAt: Number(settings.icsLastFetchAt || 0),
+      lastCount: Number(settings.icsLastCount || 0), lastAdded: Number(settings.icsLastAdded || 0),
+      lastError: settings.icsLastError || '', range: icsRange()
+    }),
+    icsSettingsUrl: () => ICAL_SETTINGS_URL,
     // v1.6.0 — 월간 달력 점검용
     openDay,
     monthState: () => ({
@@ -9829,6 +10487,10 @@
     await updateSyncLabels();
     await setView('week', { silent: true });
     autoCheckUpdate();
+    /* v1.7.1 — 구글 캘린더 .ics 주소가 있으면 앱을 열 때 · 돌아올 때 · 30분마다 (6시간 지났으면) 조용히 다시 불러온다 */
+    setTimeout(() => { maybeAutoICSFetch(); }, 3500);
+    setInterval(() => { maybeAutoICSFetch(); }, 30 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') maybeAutoICSFetch(); });
   }
   init().catch(e => {
     console.error(e);

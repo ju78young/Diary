@@ -12,9 +12,11 @@
   · 앱 화면의 구글 드라이브 요청을 대신 보내 준다 (/api/google, /api/upload)
   · 앱 화면이 만든 JSON 사본을 데이터/ 폴더에 자동으로 남긴다 (/api/local/backup)
   · 화면이 직접 부를 수 없는 시세·날씨 API 를 대신 불러 준다 (/api/net, 허용 주소만 · v1.5.7)
+  · 사용자가 넣은 구글 캘린더 비공개 iCal(.ics) 주소를 대신 불러 준다 (/api/ics · v1.7.1,
+    http/https 주소만 · 10MB 제한 · 이 기기 화면에서만 부를 수 있음)
 
-외부로 나가는 통신은 googleapis.com 과 아래 NET_ALLOWED 의 시세·날씨 주소뿐입니다
-(127.0.0.1 에서만 접속 허용 · 읽기(GET)만).
+외부로 나가는 통신은 googleapis.com, 아래 NET_ALLOWED 의 시세·날씨 주소, 그리고
+사용자가 직접 넣은 iCal(.ics) 주소뿐입니다 (127.0.0.1 에서만 접속 허용 · 읽기(GET)만).
 """
 import base64
 import hashlib
@@ -67,7 +69,7 @@ DATA = os.path.join(HERE, "데이터")
 CONFIG_PATH = os.path.join(HERE, "config.json")
 TOKEN_PATH = os.path.join(DATA, "구글토큰.json")
 BACKUP_PATH = os.path.join(DATA, "누룽지_다이어리_로컬백업.json")
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 if updater is not None:
     updater.CURRENT_FALLBACK = APP_VERSION
 
@@ -90,6 +92,12 @@ NET_ALLOWED = (
 )
 NET_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
           "(KHTML, like Gecko) Chrome/126.0 Safari/537.36 NurungjiDiary/" + APP_VERSION)
+
+# ── v1.7.1 ── 구글 캘린더 'iCal 형식의 비공개 주소'(.ics)를 PC 서버가 대신 불러 준다.
+#   화면(127.0.0.1)이 calendar.google.com 을 직접 부르면 CORS 로 막히므로 여기서 받아 온다.
+#   http/https 주소만 · 한 파일 10MB 까지 (기본 외부 통신에 더해지는 유일한 예외다).
+ICS_MAX_BYTES = 10 * 1024 * 1024
+ICS_TIMEOUT = 30
 
 MOCK = {"on": False, "files": {}, "seq": 0, "connected": False}
 
@@ -390,6 +398,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._local_backup()
             if path == "/api/net":
                 return self._net()
+            if path == "/api/ics":
+                return self._ics()
             if path == "/api/update/apply":
                 return self._update_apply()
             if path == "/api/quit":
@@ -432,6 +442,48 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"status": 0, "error": "%s: %s" % (type(e).__name__, e)})
         return self._json({"status": code, "contentType": ctype,
                            "body": raw.decode("utf-8", "replace")})
+
+    # --- 구글 캘린더 .ics 대신 불러 주기 (v1.7.1)
+    def _ics_url_ok(self, url):
+        """iCal 주소인지 — http(https) 만 · 4096자 이하 · .ics/ical 모양의 주소"""
+        if not url or len(url) > 4096:
+            return False
+        try:
+            p = urllib.parse.urlparse(url)
+        except Exception:
+            return False
+        if p.scheme not in ("http", "https") or not p.netloc:
+            return False
+        low = ((p.path or "") + "?" + (p.query or "")).lower()
+        host = (p.hostname or "").lower()
+        return (".ics" in low) or ("ical" in low) or host.endswith("calendar.google.com")
+
+    def _ics(self):
+        try:
+            reqj = json.loads(self._body().decode("utf-8") or "{}")
+        except Exception:
+            return self._json({"status": 0, "error": "요청을 읽을 수 없습니다"})
+        url = str(reqj.get("url") or "").strip()
+        if not self._ics_url_ok(url):
+            return self._json({"status": 0, "error": "https:// 로 시작하는 iCal(.ics) 주소만 불러올 수 있습니다"})
+        req = urllib.request.Request(url, method="GET")
+        req.add_header("User-Agent", NET_UA)
+        req.add_header("Accept", "text/calendar, text/plain, */*")
+        try:
+            with urllib.request.urlopen(req, timeout=ICS_TIMEOUT) as resp:
+                cl = resp.headers.get("Content-Length") or ""
+                if cl.isdigit() and int(cl) > ICS_MAX_BYTES:
+                    return self._json({"status": 413, "error": "10MB 를 넘는 .ics 는 불러올 수 없습니다"})
+                raw = resp.read(ICS_MAX_BYTES + 1)
+                code = resp.status
+        except urllib.error.HTTPError as e:
+            return self._json({"status": e.code or 0,
+                               "error": "주소를 읽지 못했습니다 (HTTP %d)" % (e.code or 0)})
+        except Exception as e:
+            return self._json({"status": 0, "error": "%s: %s" % (type(e).__name__, e)})
+        if len(raw) > ICS_MAX_BYTES:
+            return self._json({"status": 413, "error": "10MB 를 넘는 .ics 는 불러올 수 없습니다"})
+        return self._json({"status": code, "bytes": len(raw), "body": raw.decode("utf-8", "replace")})
 
     # --- 업데이트 (v1.5.5)
     def _update_unavailable(self):

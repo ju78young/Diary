@@ -2235,3 +2235,10 @@ body.dp-open{overflow:hidden}
   .mo-wname{font-size:15px}
   .month-view{padding:12px 14px calc(16px + var(--safe-b))}
 }
+
+/* ── v1.7.1 구글 캘린더 비공개 주소(.ics) 칸 — 입력 + 보기 버튼 한 줄 ─────────────── */
+.ics-url-row{display:flex;gap:8px;align-items:stretch;min-width:0}
+.ics-url-row .text-input{flex:1 1 auto;min-width:0}
+.ics-url-row .mini-btn{flex:0 0 auto;white-space:nowrap}
+#icsUrlSect .howto{background:var(--sun-soft);border:1px solid #EFD79E;border-radius:10px;padding:9px 12px 9px 28px;color:var(--ink-2)}
+#icsUrlSect .howto li{margin:2px 0}

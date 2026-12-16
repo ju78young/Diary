@@ -7,18 +7,18 @@
 - 앱 이름: **누룽지 다이어리**
 - 패키지: `com.nurungji.weeklydiary`
 - 최소 지원: Android 8.0(API 26) / 대상: Android 14(API 34)
-- 버전: 1.7.0 (versionCode 44)
+- 버전: 1.7.1 (versionCode 45)
 
 ---
 
-## 💻 Windows PC 판 (v1.7.0)
+## 💻 Windows PC 판 (v1.7.1)
 
 폰과 같은 화면을 Windows 노트북에서도 쓰고, **GitHub 비공개 저장소**(또는 구글 드라이브)로 **폰 ↔ PC 기록을 서로 맞춥니다.**
 
 | 배포 파일 | 설명 |
 |---|---|
-| `Nurungji-Diary-PC-Setup-v1.7.0.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
-| `Nurungji-Diary-PC-v1.7.0.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
+| `Nurungji-Diary-PC-Setup-v1.7.1.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
+| `Nurungji-Diary-PC-v1.7.1.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
 
 - PC 판 소스·빌드 도구는 [`desktop/`](desktop/) 에 있습니다(`server.py`, `sync.js`, `pc.css`, `build_pc.py`, `build_setup.py`).
 - 화면은 폰과 같은 `assets/www` 한 벌이고, PC 에서는 `pc.css` 로 넓은 화면 배치만 더합니다.
@@ -31,6 +31,21 @@
   - **구글 드라이브 (기존 · 7일 재연결)** — 드라이브 `누룽지 다이어리 동기화` 폴더에 같은 이름의 파일을 둡니다.
     동의 화면이 '테스트 중'이라 7일마다 [다시 연결]을 눌러야 합니다.
   같은 날짜는 **나중에 고친 쪽**이 남고, 지운 날짜는 양쪽에서 함께 지워집니다.
+
+#### 구글 캘린더 비공개 주소(.ics) 자동 불러오기 (v1.7.1)
+
+구글 캘린더의 **비공개 iCal 주소**를 한 번 넣어 두면 만료 없이 일정이 다이어리의 **일간·주간·월간 달력**에 자동으로 들어옵니다.
+
+1. 다이어리 `⚙️ 설정` → **📅 구글 캘린더 비공개 주소 (.ics)** → **`📅 설정 페이지 열기`** (폰은 브라우저 메뉴의 **데스크톱 보기**)
+2. 왼쪽 **내 캘린더의 설정 → 내 캘린더 → 캘린더 통합** → **`iCal 형식의 비공개 주소`** 복사
+3. 주소를 위 칸에 붙여넣고 **[저장 및 불러오기]** — 앱을 열 때와 6시간마다 자동으로 다시 불러옵니다.
+
+- 주소(.ics URL)는 **개인 비밀 주소**라 이 기기 `localStorage` 에만 저장되고 GitHub 동기화 파일·백업 JSON·공개 저장소에는 들어가지 않습니다.
+  불러온 **일정 데이터**는 다른 기록처럼 다이어리 일정(`day.schedules`)에 합쳐져 GitHub 동기화로 기기 간에 함께 봅니다(같은 시간·제목은 중복으로 넣지 않음).
+- 파서: 줄바꿈 접힘(unfolding) · `SUMMARY` 이스케이프(\n \, \;) · 종일 일정 **배타적 종료일 -1일** · `TZID=Asia/Seoul`/UTC(Z) → 한국 시간 · `RRULE`(매일·매주·매월·매년, COUNT·UNTIL·INTERVAL·BYDAY·BYMONTHDAY·BYMONTH) · `EXDATE` · `RECURRENCE-ID` 변경 · `STATUS:CANCELLED` 제외.
+- 플랫폼: **폰(APK)** 은 `NurungjiBridge.http` 로 직접 GET(CORS 없음) · **PC** 는 로컬 서버 `POST /api/ics` 프록시(`http/https` 주소만 · 10MB 제한) · **아이패드 웹**은 브라우저가 직접 fetch 하며 CORS 로 막히면
+  "iPad 웹에서는 보안상 직접 읽기가 막힐 수 있어, 폰/PC에서 불러온 일정이 GitHub 동기화로 함께 보입니다" 안내를 띄웁니다.
+- 이번 판의 테스트: `tools/test_v171.py` — 아래 "점검" 절 참고.
 
 #### GitHub 동기화 — 처음 한 번만 (1분)
 

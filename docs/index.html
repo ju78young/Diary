@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
-<link rel="stylesheet" href="styles.css?v=1.7.0">
+<link rel="stylesheet" href="styles.css?v=1.7.1">
 <style id="pageRule"></style>
 </head>
 <body>
@@ -543,8 +543,46 @@
         </section>
 
 
+        <section class="sect" id="icsUrlSect">
+          <div class="sect-title">📅 구글 캘린더 비공개 주소 (.ics) <span class="tag">만료 없음</span></div>
+          <p class="sect-desc">구글 캘린더의 <b>비공개 iCal 주소</b>를 한 번 넣어 두면 만료 없이 일정을 계속 불러와 다이어리의 <b>일간·주간·월간 달력</b>에 더합니다. 앱을 열 때와 6시간마다 <b>자동으로</b> 다시 불러옵니다. (일정 보기 전용 — 다이어리에서 적은 내용은 구글 캘린더로 올라가지 않습니다.)</p>
+
+          <div class="google-card" id="icsCard">
+            <span class="gc-icon">📅</span>
+            <span class="gc-body">
+              <span class="gc-title" id="icsCardState">연결 안 됨</span>
+              <span class="gc-sub" id="icsCardSub">주소를 넣으면 구글 캘린더 일정을 자동으로 불러옵니다</span>
+            </span>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="icsUrl">구글 캘린더 비공개 주소 (.ics) · 만료 없음</label>
+            <span class="ics-url-row">
+              <input type="password" id="icsUrl" class="text-input" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"
+                spellcheck="false" autocomplete="off" autocapitalize="none" inputmode="url">
+              <button type="button" class="mini-btn" id="icsUrlShow" aria-label="주소 보기">👁 보기</button>
+            </span>
+          </div>
+          <div class="field-note">주소는 <b>이 기기 안에만</b> 저장되고, GitHub 동기화 파일·공개 저장소·릴리즈 어디에도 들어가지 않습니다. (불러온 일정은 다른 기록처럼 동기화됩니다.)</div>
+          <div class="btn-row">
+            <a class="btn" id="icsSettingsLink" href="https://calendar.google.com/calendar/u/0/r/settings" target="_blank" rel="noopener">📅 설정 페이지 열기</a>
+            <button type="button" class="mini-btn" id="icsUrlCopy">주소 복사</button>
+          </div>
+          <ol class="howto" id="icsUrlHowto">
+            <li>위 <b>설정 페이지 열기</b> — 구글 캘린더 설정이 열립니다. 폰에서는 브라우저 메뉴의 <b>컴퓨터 버전 보기(데스크톱 보기)</b>로 엽니다.</li>
+            <li>왼쪽 <b>내 캘린더의 설정 → 내 캘린더 → 캘린더 통합</b> → <b>iCal 형식의 비공개 주소</b>를 복사합니다.</li>
+            <li>복사한 주소를 위 칸에 붙여넣고 <b>[저장 및 불러오기]</b> — 일정이 다이어리 달력에 자동으로 들어옵니다.</li>
+          </ol>
+          <div class="btn-row">
+            <button class="btn solid" id="icsSaveFetch">저장 및 불러오기</button>
+            <button class="btn" id="icsFetchNow">지금 불러오기</button>
+            <button class="btn ghost" id="icsClear">주소 지우기</button>
+          </div>
+          <div class="field-note" id="icsUrlState">아직 구글 캘린더 주소를 넣지 않았습니다</div>
+        </section>
+
         <section class="sect">
-          <div class="sect-title">.ics 파일 가져오기</div>
+          <div class="sect-title">.ics 파일 가져오기 (한 번만)</div>
           <p class="sect-desc">구글 캘린더 → 설정 → 캘린더 내보내기로 받은 <code>.ics</code> 파일을 고르면 날짜별 일정과 근무조가 한 번에 채워집니다. 연결 설정 없이도 됩니다.</p>
           <div class="btn-row">
             <button class="btn" id="icsImport">.ics 파일 고르기</button>
@@ -814,7 +852,7 @@
 <!-- 1년 다이어리 인쇄 전용 영역 — 화면에는 보이지 않고 인쇄에만 쓰인다(#app 밖에 둬야 인쇄에서 숨김에 걸리지 않는다) -->
 <div id="yearPrint" class="year-print hidden" aria-hidden="true"></div>
 
-<script src="app.js?v=1.7.0"></script>
-<script src="sync.js?v=1.7.0"></script>
+<script src="app.js?v=1.7.1"></script>
+<script src="sync.js?v=1.7.1"></script>
 </body>
 </html>
