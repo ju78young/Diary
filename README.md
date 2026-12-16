@@ -45,7 +45,7 @@
 - 파서: 줄바꿈 접힘(unfolding) · `SUMMARY` 이스케이프(\n \, \;) · 종일 일정 **배타적 종료일 -1일** · `TZID=Asia/Seoul`/UTC(Z) → 한국 시간 · `RRULE`(매일·매주·매월·매년, COUNT·UNTIL·INTERVAL·BYDAY·BYMONTHDAY·BYMONTH) · `EXDATE` · `RECURRENCE-ID` 변경 · `STATUS:CANCELLED` 제외.
 - 플랫폼: **폰(APK)** 은 `NurungjiBridge.http` 로 직접 GET(CORS 없음) · **PC** 는 로컬 서버 `POST /api/ics` 프록시(`http/https` 주소만 · 10MB 제한) · **아이패드 웹**은 브라우저가 직접 fetch 하며 CORS 로 막히면
   "iPad 웹에서는 보안상 직접 읽기가 막힐 수 있어, 폰/PC에서 불러온 일정이 GitHub 동기화로 함께 보입니다" 안내를 띄웁니다.
-- 이번 판의 테스트: `tools/test_v171.py` — 아래 "점검" 절 참고.
+- 이번 판의 점검: `python3 tools/test_v171.py` — **123/123 통과** (파서 · PC `/api/ics` · 저장/중복 제거 · 일간/주간/월간 표시 · `.ics` 주소 비공개 · 자동 불러오기 · Android 브리지 · iPad CORS 안내 · 스크린샷).
 
 #### GitHub 동기화 — 처음 한 번만 (1분)
 
