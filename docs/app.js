@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.7.1';
-    } catch (e) { return '1.7.1'; }
+      return v || '1.7.2';
+    } catch (e) { return '1.7.2'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -811,6 +811,7 @@
     accountMode: 'auto',              // auto | off | always
     weatherPlace: null,               // ☁️ 날씨 지역 { name, lat, lon } — 비어 있으면 서울 (v1.5.7)
     dayFields: null,                  // 📋 일간 화면에 보일 항목 (v1.5.9) — null 이면 모두 보임
+    dayOrder: null,                   // ⇅ 일간 화면 카드 순서 (v1.7.2) — null 이면 기본 순서
     dayFieldsAt: 0,                   // 이 설정을 마지막으로 바꾼 시각 (동기화에서 새것이 이긴다)
     lastExportAt: 0, lastBackupAt: 0, lastSyncAt: 0,
     /* 📅 구글 캘린더 비공개 iCal 주소 (v1.7.1) — 개인 비밀 주소라 이 기기 localStorage 에만 둔다.
@@ -869,12 +870,97 @@
     saveSettings();
     paintDayFields();
   }
-  /** 일간 화면의 카드 중 꺼 둔 항목을 숨긴다 (계좌 카드의 개장일 규칙과 겹치지 않게 클래스로만) */
+  /* ============================================================
+     ⇅ 일간 화면 카드 순서 바꾸기 (v1.7.2)
+     — settings.dayOrder 에 항목 키 12개의 차례를 저장한다(null 이면 기본 순서).
+     — 화면에는 각 카드의 CSS order 로만 반영해 DOM 구조·기존 저장 구조는 그대로 둔다.
+     — 저장: localStorage(settings.dayOrder) · JSON 백업(prefs) · 드라이브/GitHub 동기화(prefs)
+     ============================================================ */
+  function normalizeDayOrder(list) {
+    const out = [];
+    (Array.isArray(list) ? list : []).forEach(k => {
+      if (DAY_FIELD_KEYS.indexOf(k) >= 0 && out.indexOf(k) < 0) out.push(k);
+    });
+    DAY_FIELD_KEYS.forEach(k => { if (out.indexOf(k) < 0) out.push(k); });
+    return out;
+  }
+  function dayOrderList() { return normalizeDayOrder(settings.dayOrder); }
+  function isDefaultDayOrder(list) {
+    const l = normalizeDayOrder(list || settings.dayOrder);
+    return l.every((k, i) => k === DAY_FIELD_KEYS[i]);
+  }
+  function setDayOrder(list) {
+    const next = normalizeDayOrder(list);
+    settings.dayOrder = isDefaultDayOrder(next) ? null : next;
+    settings.dayFieldsAt = Date.now();    // 항목 표시 설정과 같은 시각 하나로 동기화 경쟁을 가린다
+    saveSettings();
+    paintDayFields();
+  }
+  function resetDayOrder() {
+    settings.dayOrder = null;
+    settings.dayFieldsAt = Date.now();
+    saveSettings();
+    paintDayFields();
+  }
+  function moveDayField(key, dir) {
+    const list = dayOrderList();
+    const i = list.indexOf(key);
+    const j = i + (dir < 0 ? -1 : 1);
+    if (i < 0 || j < 0 || j >= list.length) return false;
+    const t = list[i]; list[i] = list[j]; list[j] = t;
+    setDayOrder(list);
+    return true;
+  }
+  function dayFieldDef(k) {
+    return DAY_FIELD_DEFS.find(d => d.k === k) || { k: k, label: k, desc: '' };
+  }
+  /** 카드를 저장한 차례대로 놓는다 — .day-scroll 이 flex(폰)든 grid(넓은 PC)든 order 가 먹는다 */
+  function applyDayOrder() {
+    const list = dayOrderList();
+    $$('#dayView [data-field]').forEach(el => {
+      const i = list.indexOf(el.dataset.field);
+      el.style.order = i >= 0 ? String(i + 1) : '';
+    });
+    const bar = document.querySelector('#dayView .day-order-bar');
+    if (bar) bar.style.order = '0';
+    const foot = document.querySelector('#dayView .day-foot');
+    if (foot) foot.style.order = '99';
+  }
+  function paintDayOrderPanel() {
+    const host = $('#dayOrderList');
+    if (!host) return;
+    const list = dayOrderList();
+    host.innerHTML = list.map((k, i) => {
+      const d = dayFieldDef(k);
+      return `<div class="do-row" data-order-key="${k}">
+        <span class="do-num">${i + 1}</span>
+        <span class="do-label">${d.label}</span>
+        <span class="do-btns">
+          <button type="button" class="mini-btn do-btn do-up" data-order-key="${k}" data-dir="-1"${i === 0 ? ' disabled' : ''} aria-label="${esc(d.label)} 위로">▲ 위로</button>
+          <button type="button" class="mini-btn do-btn do-down" data-order-key="${k}" data-dir="1"${i === list.length - 1 ? ' disabled' : ''} aria-label="${esc(d.label)} 아래로">▼ 아래로</button>
+        </span>
+      </div>`;
+    }).join('');
+    $$('#dayOrderList .do-btn').forEach(b => b.addEventListener('click', () => {
+      const key = b.dataset.orderKey, dir = Number(b.dataset.dir);
+      if (!moveDayField(key, dir)) return;
+      const again = document.querySelector(`#dayOrderList .do-btn[data-order-key="${key}"][data-dir="${dir}"]`);
+      if (again && !again.disabled) { try { again.focus(); } catch (e) { /* 무시 */ } }
+    }));
+    const note = $('#dayOrderNote');
+    if (note) {
+      note.textContent = isDefaultDayOrder(list)
+        ? '기본 순서입니다'
+        : '바꾼 순서가 이 기기에 저장되었습니다 · 동기화하면 다른 기기에도 함께 적용됩니다';
+    }
+  }
+  /** 일간 화면의 카드 중 꺼 둔 항목을 숨기고(계좌 카드의 개장일 규칙과 겹치지 않게 클래스로만) 저장한 차례로 놓는다 */
   function paintDayFields() {
     $$('#dayView [data-field]').forEach(el => {
       const k = el.dataset.field;
       el.classList.toggle('field-off', !dayFieldsOn(k));
     });
+    applyDayOrder();
     paintDayFieldsPanel();
   }
   function paintDayFieldsPanel() {
@@ -899,6 +985,7 @@
         ? `${off}개 항목을 숨겼습니다 · 적어 둔 내용은 그대로 저장되어 있습니다`
         : '모든 항목을 보입니다 (기본값)';
     }
+    paintDayOrderPanel();
   }
   /** 항목을 켜고 끈 뒤 지금 보는 화면을 다시 그린다 — 주간 종이·PDF 도 같은 설정을 쓴다 */
   function refreshAfterFieldChange() {
@@ -907,15 +994,23 @@
     if (state.view === 'week') { renderWeek().catch(() => {}); }
     if (state.view === 'month') { renderMonth().catch(() => {}); }
   }
-  /** 동기화·백업에서 받은 항목 설정 — 더 새것일 때만 이 기기에 적용한다 */
+  /** 동기화·백업에서 받은 항목·순서 설정 — 더 새것일 때만 이 기기에 적용한다 (v1.5.9 · dayOrder v1.7.2) */
   function applyPrefs(prefs) {
     if (!prefs || typeof prefs !== 'object') return false;
     const ts = Number(prefs.updatedAt || prefs.dayFieldsAt || 0);
-    if (!prefs.dayFields || typeof prefs.dayFields !== 'object') return false;
+    const hasFields = !!(prefs.dayFields && typeof prefs.dayFields === 'object');
+    const hasOrder = Array.isArray(prefs.dayOrder);
+    if (!hasFields && !hasOrder) return false;
     if (ts && ts <= Number(settings.dayFieldsAt || 0)) return false;
-    const next = {};
-    DAY_FIELD_KEYS.forEach(k => { next[k] = prefs.dayFields[k] !== false; });
-    settings.dayFields = next;
+    if (hasFields) {
+      const next = {};
+      DAY_FIELD_KEYS.forEach(k => { next[k] = prefs.dayFields[k] !== false; });
+      settings.dayFields = next;
+    }
+    if (hasOrder) {
+      const ord = normalizeDayOrder(prefs.dayOrder);
+      settings.dayOrder = isDefaultDayOrder(ord) ? null : ord;
+    }
     settings.dayFieldsAt = ts || Date.now();
     saveSettings();
     paintDayFields();
@@ -923,7 +1018,11 @@
     return true;
   }
   function prefsPayload() {
-    return { dayFields: dayFieldsComplete(), updatedAt: Number(settings.dayFieldsAt || 0) };
+    return {
+      dayFields: dayFieldsComplete(),
+      dayOrder: dayOrderList(),
+      updatedAt: Number(settings.dayFieldsAt || 0)
+    };
   }
 
   /* ---------------- 안드로이드 브리지 ---------------- */
@@ -9161,6 +9260,24 @@
       refreshAfterFieldChange();
       toast('일간 항목을 모두 보이게 되돌렸습니다', 2400);
     });
+    /* ⇅ 일간 화면 카드 순서 바꾸기 (v1.7.2) — 일간 화면의 [순서 변경] 단추와 설정의 [카드 순서 바꾸기]가 같은 창을 연다 */
+    const openDayOrder = () => { paintDayOrderPanel(); $('#dayOrderModal').classList.remove('hidden'); };
+    const closeDayOrder = () => { $('#dayOrderModal').classList.add('hidden'); };
+    const doOpen1 = $('#dayOrderBtn');
+    if (doOpen1) doOpen1.addEventListener('click', openDayOrder);
+    const doOpen2 = $('#dayOrderOpen');
+    if (doOpen2) doOpen2.addEventListener('click', openDayOrder);
+    const doDone = $('#dayOrderDone');
+    if (doDone) doDone.addEventListener('click', closeDayOrder);
+    const doClose = $('#dayOrderClose');
+    if (doClose) doClose.addEventListener('click', closeDayOrder);
+    const doReset = $('#dayOrderReset');
+    if (doReset) doReset.addEventListener('click', () => {
+      resetDayOrder();
+      toast('일간 카드 순서를 기본값으로 되돌렸습니다', 2200);
+    });
+    const doModal = $('#dayOrderModal');
+    if (doModal) doModal.addEventListener('click', e => { if (e.target.id === 'dayOrderModal') closeDayOrder(); });
     $('#settingsBtn').addEventListener('click', openSettings);
     // 월간 달력 — 이번 달로 돌아오기 (v1.6.0)
     const moToday = $('#moTodayBtn');
@@ -10007,6 +10124,7 @@
         if ($('#searchModal') && !$('#searchModal').classList.contains('hidden')) { closeSearch(); return true; }
         if (!$('#lightbox').classList.contains('hidden')) { closeLightbox(); return true; }
         if (!$('#confirmModal').classList.contains('hidden')) { $('#confirmModal').classList.add('hidden'); return true; }
+        if (!$('#dayOrderModal').classList.contains('hidden')) { $('#dayOrderModal').classList.add('hidden'); return true; }
         if (!$('#settingsModal').classList.contains('hidden')) { closeSettings(); return true; }
         if (state.view === 'day') { setView(state.prevView === 'day' ? 'week' : state.prevView); return true; }
         if (state.view === 'memo') { setView('week'); return true; }
@@ -10087,7 +10205,11 @@
     prefs: () => prefsPayload(),
     dayFields: () => dayFieldsComplete(),
     setDayField: (k, on) => { setDayField(k, on); return dayFieldsComplete(); },
-    resetDayFields: () => { resetDayFields(); return dayFieldsComplete(); }
+    resetDayFields: () => { resetDayFields(); return dayFieldsComplete(); },
+    dayOrder: () => dayOrderList(),
+    setDayOrder: list => { setDayOrder(list); return dayOrderList(); },
+    resetDayOrder: () => { resetDayOrder(); return dayOrderList(); },
+    moveDayField: (k, d) => { return moveDayField(k, d) ? dayOrderList() : null; }
   };
 
   /* ---------------- 시작 ---------------- */
@@ -10163,6 +10285,11 @@
     dayFields: () => dayFieldsComplete(),
     setDayField: (k, on) => { setDayField(k, on); return dayFieldsComplete(); },
     resetDayFields: () => { resetDayFields(); return dayFieldsComplete(); },
+    // ⇅ 일간 카드 순서 (v1.7.2)
+    dayOrder: () => dayOrderList(),
+    setDayOrder: list => { setDayOrder(list); return dayOrderList(); },
+    resetDayOrder: () => { resetDayOrder(); return dayOrderList(); },
+    moveDayField: (k, d) => { return moveDayField(k, d) ? dayOrderList() : null; },
     applyPrefs: p => applyPrefs(p),
     prefs: () => prefsPayload(),
     openCropModal,

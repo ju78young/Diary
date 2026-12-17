@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
-<link rel="stylesheet" href="styles.css?v=1.7.1">
+<link rel="stylesheet" href="styles.css?v=1.7.2">
 <style id="pageRule"></style>
 </head>
 <body>
@@ -179,6 +179,12 @@
     <!-- ---------- 일간 ---------- -->
     <section id="dayView" class="view day-view hidden" aria-hidden="true">
       <div class="day-scroll" id="dayScroll">
+
+        <!-- ⇅ 일간 카드 순서 바꾸기 (v1.7.2) — 카드를 위·아래로 옮긴 차례는 이 기기에 저장된다 -->
+        <div class="day-order-bar" id="dayOrderBar">
+          <span class="dob-hint">카드 차례를 바꿀 수 있어요</span>
+          <button type="button" class="mini-btn do-open" id="dayOrderBtn" title="일간 화면 카드의 순서를 바꿉니다">⇅ 순서 변경</button>
+        </div>
 
         <div class="card" data-field="weather">
           <div class="card-head">
@@ -491,6 +497,7 @@
           <p class="sect-desc">필요 없는 항목은 꺼 두세요. 꺼둔 항목은 <b>일간 화면 카드</b>와 <b>주간 종이·PDF 의 그 줄</b>에서 함께 빠집니다. 기본값은 <b>모두 보임</b>이고, 적어 둔 내용은 항목을 꺼도 그대로 저장됩니다.</p>
           <div class="day-fields" id="dayFieldsList"></div>
           <div class="btn-row">
+            <button class="btn" id="dayOrderOpen">⇅ 카드 순서 바꾸기</button>
             <button class="btn ghost" id="dayFieldsReset">전부 보이기로 되돌리기</button>
           </div>
           <div class="field-note" id="dayFieldsNote">모든 항목을 보입니다 (기본값)</div>
@@ -845,6 +852,25 @@
     </div>
   </div>
 
+  <!-- ============ 📋 일간 화면 순서 변경 (v1.7.2) ============ -->
+  <div class="modal-backdrop hidden" id="dayOrderModal">
+    <div class="sheet small order-sheet" role="dialog" aria-modal="true" aria-labelledby="dayOrderTitle">
+      <div class="sheet-head">
+        <h3 id="dayOrderTitle">📋 일간 화면 순서</h3>
+        <button type="button" class="icon-btn small" id="dayOrderClose" aria-label="순서 변경 닫기">✕</button>
+      </div>
+      <div class="sheet-body order-body">
+        <p class="sect-desc">일간 화면 카드의 차례를 바꿉니다. <b>▲ 위로 · ▼ 아래로</b> 로 옮기면 바로 저장되고, 앱을 껐다 켜도 그대로 유지됩니다.</p>
+        <div class="day-order-list" id="dayOrderList"></div>
+        <div class="btn-row">
+          <button type="button" class="btn ghost" id="dayOrderReset">기본 순서로 되돌리기</button>
+          <button type="button" class="btn solid" id="dayOrderDone">완료</button>
+        </div>
+        <div class="field-note" id="dayOrderNote">기본 순서입니다</div>
+      </div>
+    </div>
+  </div>
+
   <div class="busy hidden" id="busy"><div class="spinner"></div><div id="busyText">처리 중…</div></div>
 
 </div>
@@ -852,7 +878,7 @@
 <!-- 1년 다이어리 인쇄 전용 영역 — 화면에는 보이지 않고 인쇄에만 쓰인다(#app 밖에 둬야 인쇄에서 숨김에 걸리지 않는다) -->
 <div id="yearPrint" class="year-print hidden" aria-hidden="true"></div>
 
-<script src="app.js?v=1.7.1"></script>
-<script src="sync.js?v=1.7.1"></script>
+<script src="app.js?v=1.7.2"></script>
+<script src="sync.js?v=1.7.2"></script>
 </body>
 </html>

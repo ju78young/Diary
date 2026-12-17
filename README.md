@@ -7,18 +7,18 @@
 - 앱 이름: **누룽지 다이어리**
 - 패키지: `com.nurungji.weeklydiary`
 - 최소 지원: Android 8.0(API 26) / 대상: Android 14(API 34)
-- 버전: 1.7.1 (versionCode 45)
+- 버전: 1.7.2 (versionCode 46)
 
 ---
 
-## 💻 Windows PC 판 (v1.7.1)
+## 💻 Windows PC 판 (v1.7.2)
 
 폰과 같은 화면을 Windows 노트북에서도 쓰고, **GitHub 비공개 저장소**(또는 구글 드라이브)로 **폰 ↔ PC 기록을 서로 맞춥니다.**
 
 | 배포 파일 | 설명 |
 |---|---|
-| `Nurungji-Diary-PC-Setup-v1.7.1.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
-| `Nurungji-Diary-PC-v1.7.1.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
+| `Nurungji-Diary-PC-Setup-v1.7.2.exe` | **설치형** — `%LOCALAPPDATA%\NurungjiDiary` 에 설치, 바탕화면·시작 메뉴 바로가기·제거 프로그램. **파이썬 내장**(PC 에 파이썬이 없어도 실행) |
+| `Nurungji-Diary-PC-v1.7.2.zip` | **무설치 포터블** — 압축을 풀고 `누룽지 다이어리 실행.bat` |
 
 - PC 판 소스·빌드 도구는 [`desktop/`](desktop/) 에 있습니다(`server.py`, `sync.js`, `pc.css`, `build_pc.py`, `build_setup.py`).
 - 화면은 폰과 같은 `assets/www` 한 벌이고, PC 에서는 `pc.css` 로 넓은 화면 배치만 더합니다.
@@ -46,6 +46,15 @@
 - 플랫폼: **폰(APK)** 은 `NurungjiBridge.http` 로 직접 GET(CORS 없음) · **PC** 는 로컬 서버 `POST /api/ics` 프록시(`http/https` 주소만 · 10MB 제한) · **아이패드 웹**은 브라우저가 직접 fetch 하며 CORS 로 막히면
   "iPad 웹에서는 보안상 직접 읽기가 막힐 수 있어, 폰/PC에서 불러온 일정이 GitHub 동기화로 함께 보입니다" 안내를 띄웁니다.
 - 이번 판의 점검: `python3 tools/test_v171.py` — **123/123 통과** (파서 · PC `/api/ics` · 저장/중복 제거 · 일간/주간/월간 표시 · `.ics` 주소 비공개 · 자동 불러오기 · Android 브리지 · iPad CORS 안내 · 스크린샷).
+
+#### 오늘 버튼 확대 · 일간 카드 순서 바꾸기 (v1.7.2)
+
+- **📌 오늘 버튼 확대** — 상단 `오늘` 버튼을 폰·아이패드·PC 모두에서 더 크고 누르기 쉽게 키웠습니다(폰 360px 에서 높이 50px · 글자 17.5px, 넓은 화면 높이 50px · 글자 19px, 다른 버튼보다 넓게 차지). 360px 폰에서도 네 버튼이 한 줄에 겹치지 않고 글자가 잘리지 않습니다.
+- **⇅ 일간 카드 순서 바꾸기** — 일간 화면 맨 위 **[⇅ 순서 변경]** (또는 `⚙️ 설정 → 📋 일간 화면에 보일 항목 → [⇅ 카드 순서 바꾸기]`)을 누르면 카드 12개의 차례를 **▲ 위로 · ▼ 아래로** 로 옮길 수 있습니다.
+  - 바꾼 순서는 바로 저장되어 **앱을 껐다 켜도 유지**되고, `[기본 순서로 되돌리기]` 로 처음 차례로 돌아갑니다.
+  - 화면에는 CSS `order` 로만 반영하므로 저장 구조·기존 기록·계좌 3칸·일정·일지·식단·처방약·충전·사진은 그대로입니다.
+  - 순서는 `localStorage`(`nurungji.settings.v1.dayOrder`) 에 저장되고 JSON 백업·GitHub/드라이브 동기화의 `prefs.dayOrder` 로 다른 기기에도 함께 갑니다(옛 버전·옛 백업과 호환 — `dayOrder` 가 없으면 지금 순서를 지킵니다).
+- 이번 판의 점검: `python3 tools/test_v172.py` — **121/121 통과** (오늘 버튼 크기 360/390/768/1024/1440 · 순서 변경 모달 · 새로고침 유지 · field-off 함께 쓰기 · prefs/백업 동기화 · 입력·저장 · 가로 넘침 · 스크린샷).
 
 #### GitHub 동기화 — 처음 한 번만 (1분)
 
