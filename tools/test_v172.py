@@ -474,7 +474,9 @@ def shot_checks(browser, c):
       return { over: bad.slice(0, 4).map(n => n.id || n.className || n.tagName), sheetW: Math.round(sheet.width), vw: window.innerWidth };
     }""")
     c.ok(not ov2["over"], "360px 순서 변경 창 가로 넘침 없음", str(ov2))
-    # 순서를 바꿔서 화면에 보이게 (메모를 위로 3번 → 6번째)
+    # 순서를 바꿔서 화면에 보이게 — 날씨를 ▼ 한 번(근무현황이 맨 위로), 메모를 ▲ 3번(6번째)
+    pg.click('#dayOrderList .do-btn[data-order-key="weather"][data-dir="1"]')
+    pg.wait_for_timeout(250)
     for _ in range(3):
         pg.click('#dayOrderList .do-btn[data-order-key="memo"][data-dir="-1"]')
         pg.wait_for_timeout(220)
@@ -482,7 +484,8 @@ def shot_checks(browser, c):
     pg.wait_for_timeout(350)
     order = pg.evaluate("() => window.NurungjiTest.dayOrder()")
     vis = pg.evaluate(VIS_ORDER_JS)["visible"]
-    c.ok(order == vis and order.index("memo") == 5, "360 폰 — 메모를 6번째로 옮긴 차례가 화면과 일치", str(vis))
+    c.ok(order == vis and order.index("memo") == 5 and order[0] == "shift",
+         "360 폰 — 근무현황이 첫 카드 · 메모를 6번째로 옮긴 차례가 화면과 일치", str(vis))
     pg.screenshot(path=str(SHOT / "v172_phone360_order_changed.png"))
     pg.evaluate("() => { const el = document.querySelector('#dayView [data-field=\"memo\"]'); if (el) el.scrollIntoView({block:'center'}); }")
     pg.wait_for_timeout(350)
