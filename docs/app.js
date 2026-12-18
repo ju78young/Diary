@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.7.2';
-    } catch (e) { return '1.7.2'; }
+      return v || '1.7.3';
+    } catch (e) { return '1.7.3'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -6171,19 +6171,23 @@
     const moods = dayFieldsOn('mood') ? moodOpts(day) : [];
     const parts = [];
 
-    // 날짜 머리 — 날짜 · 요일 · 날씨 · 오늘 · 근무현황
-    parts.push('<div class="mo-chead">' +
-      `<span class="mo-dnum">${date.getDate()}</span>` +
-      `<span class="mo-dwd">${WEEKDAYS[wd]}</span>` +
-      (we ? `<span class="mo-we" title="${we.label}">${we.e}</span>` : '') +
-      (isToday ? '<span class="mo-today">오늘</span>' : '') +
-      '</div>');
-    // 둘째 줄 — 근무현황 · 기분 · 공휴일 (좁은 칸에서도 글자가 잘리지 않게 두 글자로)
+    // 날짜 머리 — 날짜 · 요일 · 날씨 (v1.7.3: 넓은 화면에서는 근무형태·기분·공휴일도 이 줄에 함께)
     const sub = [];
     if (sh) sub.push(`<span class="mo-sh ${sh.cls}" title="${sh.label}">${sh.mini}</span>`);
     if (moods.length) sub.push(`<span class="mo-mood" title="${moodTitle(day)}">${moodEmojis(day, 2)}</span>`);
     if (hol) sub.push(`<span class="mo-hol">${esc(hol)}</span>`);
-    if (sub.length) parts.push('<div class="mo-csub">' + sub.join('') + '</div>');
+    // 컴퓨터(넓은 화면)에서는 날짜·요일·날씨 뒤에 근무형태·이모티콘·공휴일·오늘을 한 줄로 몰고,
+    // 그만큼 비워지는 둘째 줄 자리에 일정을 더 많이 보여 준다.
+    // 폰(좁은 칸)은 지금처럼 둘째 줄(.mo-csub)로 나눈다.
+    parts.push('<div class="mo-chead">' +
+      `<span class="mo-dnum">${date.getDate()}</span>` +
+      `<span class="mo-dwd">${WEEKDAYS[wd]}</span>` +
+      (we ? `<span class="mo-we" title="${we.label}">${we.e}</span>` : '') +
+      (!compact ? sub.join('') : '') +
+      (isToday ? '<span class="mo-today">오늘</span>' : '') +
+      '</div>');
+    // 둘째 줄 — 폰(좁은 칸)에서만 근무현황 · 기분 · 공휴일 (글자가 잘리지 않게 두 글자로)
+    if (compact && sub.length) parts.push('<div class="mo-csub">' + sub.join('') + '</div>');
 
     // 꼬리 표시에 쓸 것들 — 사진 장수 · 일지 · 손글씨/필기
     const nPhoto = dayFieldsOn('photos') ? (day.photos || []).length : 0;
@@ -6250,7 +6254,7 @@
     const map = await getDaysRange(ymd(days[0]), ymd(days[days.length - 1]));
     const tstr = todayStr();
     const narrow = window.innerWidth < 560;
-    const opts = { month: first.getMonth(), compact: narrow, maxSched: narrow ? 2 : 4, maxJournal: narrow ? 1 : 2 };
+    const opts = { month: first.getMonth(), compact: narrow, maxSched: narrow ? 2 : 7, maxJournal: narrow ? 1 : 2 };
     const cells = [];
     const agenda = [];
     let recDays = 0, photos = 0, scheds = 0;
@@ -6292,7 +6296,7 @@
     }
     const num = $('#moMonthNum'), yr = $('#moYear');
     if (num) num.textContent = String(first.getMonth() + 1);
-    if (yr) yr.textContent = String(first.getFullYear());
+    if (yr) yr.textContent = String(first.getFullYear()) + '년';
     const todayBtn = $('#moTodayBtn');
     if (todayBtn) todayBtn.classList.toggle('hidden', state.monthFirst === monthKeyOf(new Date()));
     $$('#monthView .mo-cell, #monthView .mo-ag').forEach(b => {
@@ -9279,12 +9283,16 @@
     const doModal = $('#dayOrderModal');
     if (doModal) doModal.addEventListener('click', e => { if (e.target.id === 'dayOrderModal') closeDayOrder(); });
     $('#settingsBtn').addEventListener('click', openSettings);
-    // 월간 달력 — 이번 달로 돌아오기 (v1.6.0)
+    // 월간 달력 — 이번 달로 돌아오기 (v1.6.0) · 이전/다음 달 이동 (v1.7.3, 가운데 ◀ ▶)
     const moToday = $('#moTodayBtn');
     if (moToday) moToday.addEventListener('click', () => {
       state.monthFirst = monthKeyOf(new Date());
       renderMonth().catch(() => {});
     });
+    const moPrev = $('#moPrevBtn');
+    if (moPrev) moPrev.addEventListener('click', () => monthStep(-1));
+    const moNext = $('#moNextBtn');
+    if (moNext) moNext.addEventListener('click', () => monthStep(1));
     // v1.5.5 — 설정 [업데이트 확인]
     const updBtn = $('#updateCheckBtn');
     if (updBtn) updBtn.addEventListener('click', () => { checkForUpdate({ silent: false }); });

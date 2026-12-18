@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
-<link rel="stylesheet" href="styles.css?v=1.7.2">
+<link rel="stylesheet" href="styles.css?v=1.7.3">
 <style id="pageRule"></style>
 </head>
 <body>
@@ -163,12 +163,20 @@
          날짜 칸에 근무현황·일정·사진·필기·일지 유무를 한눈에 보여 주고,
          칸을 누르면 그날 일간 기록으로 바로 들어간다. 폰에서는 아래에 ‘이 달 기록’ 목록을 덧붙인다. -->
     <section id="monthView" class="view month-view hidden" aria-live="polite">
+      <!-- v1.7.3 — 이전 달 · 12월 2026년 · 다음 달을 가운데에 모으고 [이번 달]은 오른쪽에 -->
       <div class="mo-bar">
-        <div class="mo-title">
-          <span class="mo-mnum" id="moMonthNum">12</span><span class="mo-mword">월</span>
-          <span class="mo-year" id="moYear">2026</span>
+        <span class="mo-side" aria-hidden="true"></span>
+        <div class="mo-nav" id="moNav" role="group" aria-label="달 이동">
+          <button type="button" class="mini-btn mo-step" id="moPrevBtn" aria-label="이전 달" title="이전 달">◀</button>
+          <div class="mo-title">
+            <span class="mo-mnum" id="moMonthNum">12</span><span class="mo-mword">월</span>
+            <span class="mo-year" id="moYear">2026년</span>
+          </div>
+          <button type="button" class="mini-btn mo-step" id="moNextBtn" aria-label="다음 달" title="다음 달">▶</button>
         </div>
-        <button type="button" class="mini-btn mo-today-btn" id="moTodayBtn">이번 달</button>
+        <span class="mo-side mo-side-r">
+          <button type="button" class="mini-btn mo-today-btn" id="moTodayBtn">이번 달</button>
+        </span>
       </div>
       <div class="mo-weekdays" id="moWeekdays" aria-hidden="true"></div>
       <div class="mo-grid" id="moGrid"></div>
@@ -878,7 +886,7 @@
 <!-- 1년 다이어리 인쇄 전용 영역 — 화면에는 보이지 않고 인쇄에만 쓰인다(#app 밖에 둬야 인쇄에서 숨김에 걸리지 않는다) -->
 <div id="yearPrint" class="year-print hidden" aria-hidden="true"></div>
 
-<script src="app.js?v=1.7.2"></script>
-<script src="sync.js?v=1.7.2"></script>
+<script src="app.js?v=1.7.3"></script>
+<script src="sync.js?v=1.7.3"></script>
 </body>
 </html>

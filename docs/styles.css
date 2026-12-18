@@ -2306,3 +2306,55 @@ body.web-mode .topbar-actions .chip.today{flex:0 0 auto}
 @media print{
   .day-order-bar{display:none !important}
 }
+
+/* ══ v1.7.3 ══════════════════════════════════════════════════════════
+   🖥️ PC(컴퓨터 모드) 월간 달력
+   · 이전 달 ◀ · 12월 2026년 · 다음 달 ▶ 을 가운데에 모으고 [이번 달]은 오른쪽
+   · 넓은 화면에서는 근무형태·기분 이모티콘·공휴일을 날짜 줄 한 줄에 몰아
+     둘째 줄을 없애고, 그 자리에 일정을 더 많이 보여 준다 (7건까지)
+   · 폰(<560px)의 점 표시·이 달 기록 목록은 그대로 둔다
+   ──────────────────────────────────────────────────────────────────── */
+
+/* 달 이동 머리줄 — 가운데 정렬 (양옆 1fr 이라 화면이 넓든 좁든 늘 가운데) */
+.mo-bar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:0 2px}
+.mo-side{display:flex;align-items:center;min-width:0}
+.mo-side-r{justify-content:flex-end}
+.mo-nav{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0}
+.mo-step{
+  flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;
+  width:34px;height:34px;padding:0;font-size:12px;line-height:1;border-radius:999px;
+}
+.mo-step:active{transform:scale(.94)}
+
+/* 넓은 화면 — 근무형태·기분·공휴일을 날짜 줄(.mo-chead) 안으로 합쳐 한 줄로 */
+@media (min-width:560px){
+  .mo-chead{flex-wrap:wrap;row-gap:2px;column-gap:3px}
+  .mo-chead .mo-dnum{font-size:20px}
+  .mo-chead .mo-dwd{font-size:11px}
+  .mo-chead .mo-we{font-size:13px}
+  .mo-chead .mo-sh{font-size:10.5px;padding:0 4px;line-height:1.4}
+  .mo-chead .mo-mood{font-size:11px}
+  .mo-chead .mo-hol{font-size:10px}
+  .mo-chead .mo-today{font-size:9.5px;padding:1px 5px}
+  /* 일정이 더 많이 보이도록 칸 높이·간격을 조금 키운다 */
+  .mo-grid{gap:8px}
+  .mo-cell{min-height:108px;padding:8px 9px 9px}
+  .mo-cbody{gap:2px}
+}
+
+@media (min-width:900px){
+  /* 달 머리줄 — 글자 조금 크게 */
+  .mo-step{width:36px;height:36px;font-size:13px}
+  .mo-nav{gap:10px}
+  .mo-chead{column-gap:4px}
+  .mo-chead .mo-dnum{font-size:22px}
+  .mo-chead .mo-dwd{font-size:12px}
+  .mo-chead .mo-we{font-size:14px}
+  .mo-chead .mo-sh{font-size:11px;padding:1px 5px}
+  .mo-chead .mo-mood{font-size:12px}
+  .mo-chead .mo-hol{font-size:10.5px}
+  /* 빈 날 칸은 낮추고, 일정이 많은 날 칸만 내용만큼 커지게 — 달 전체가 PC 창(1440×940)에 들어온다 */
+  .mo-grid{gap:9px}
+  .mo-cell{min-height:104px;padding:9px 10px 10px}
+  .mo-sch,.mo-jn,.mo-memo{line-height:1.4}
+}

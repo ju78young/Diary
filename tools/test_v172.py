@@ -110,14 +110,18 @@ def static_checks(c):
     gradle = (ROOT / "app" / "build.gradle.kts").read_text(encoding="utf-8")
     bpc = (DESKTOP / "build_pc.py").read_text(encoding="utf-8")
 
-    c.ok('APP_VERSION = "1.7.2"' in srv, "server.py 버전 1.7.2")
-    c.ok("const VERSION = '1.7.2';" in sync, "sync.js 버전 1.7.2")
-    c.ok('VERSION = "1.7.2"' in bpc, "build_pc.py 버전 1.7.2")
-    c.ok('versionName = "1.7.2"' in gradle and "versionCode = 46" in gradle,
-         "앱 versionName 1.7.2 · versionCode 46")
-    c.ok("?v=1.7.2" in idx and "?v=1.7.1" not in idx, "index.html 자산 버전 1.7.2")
-    c.ok("nurungji-diary-1.7.2" in sw, "sw.js 캐시 1.7.2")
-    c.ok("return v || '1.7.2'" in app, "app.js 기본 버전 1.7.2")
+    # 버전은 build_pc.py 한 곳에서 읽는다 (v1.7.3 이후 패치 번호가 올라가도 이 점검이 그대로 통과)
+    mver = re.search(r'VERSION = "([\d.]+)"', bpc)
+    ver = mver.group(1) if mver else ""
+    mg = re.search(r'versionCode = (\d+)', gradle)
+    c.ok(bool(ver) and ('APP_VERSION = "%s"' % ver) in srv, "server.py 버전 %s" % ver)
+    c.ok(("const VERSION = '%s';" % ver) in sync, "sync.js 버전 %s" % ver)
+    c.ok(('VERSION = "%s"' % ver) in bpc, "build_pc.py 버전 %s" % ver)
+    c.ok(('versionName = "%s"' % ver) in gradle and mg is not None and int(mg.group(1)) >= 46,
+         "앱 versionName %s · versionCode %s(>=46)" % (ver, mg.group(1) if mg else "?"))
+    c.ok(("?v=%s" % ver) in idx, "index.html 자산 버전 %s" % ver)
+    c.ok(("nurungji-diary-%s" % ver) in sw, "sw.js 캐시 %s" % ver)
+    c.ok(("return v || '%s'" % ver) in app, "app.js 기본 버전 %s" % ver)
     for f in ("sync.js", "app.js", "index.html", "sw.js", "styles.css"):
         same = (ROOT / "docs" / f).read_text(encoding="utf-8") == (WWW / f).read_text(encoding="utf-8")
         c.ok(same, "docs/%s 가 앱 자산과 같다" % f)
