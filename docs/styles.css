@@ -327,7 +327,7 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer;border
 .week-diary{padding:8px 12px calc(14px + var(--safe-b));display:flex;flex-direction:column;gap:7px}
 .wd-scroll{
   overflow:auto;-webkit-overflow-scrolling:touch;
-  max-height:calc(100dvh - 215px - var(--wk-nav-h, 46px));
+  max-height:calc(100dvh - 215px);
   border-radius:14px;
   background:var(--paper-3);
   padding:12px;
@@ -1848,7 +1848,7 @@ body.web-mode .views{padding-bottom:calc(6px + var(--safe-b))}
 .week-diary.pen-mode .wd-dbody.ink-on{box-shadow:inset 0 0 0 1.5px rgba(185,107,69,.85)}
 .week-diary.pen-mode .wd-wm-body.ink-on{box-shadow:inset 0 0 0 1.5px rgba(185,107,69,.85)}
 /* 필기 중에는 아래 도구 막대(약 80px)가 종이를 가리지 않게 스크롤 영역을 그만큼 줄인다 */
-.week-diary.pen-mode .wd-scroll{max-height:calc(100dvh - 215px - 86px - var(--wk-nav-h, 46px))}
+.week-diary.pen-mode .wd-scroll{max-height:calc(100dvh - 215px - 86px)}
 /* 필기 도구 막대 — 화면 아래에 떠 있는 작은 막대 (스크롤·확대해도 따라온다) */
 .wd-penbar{
   position:fixed;left:50%;bottom:calc(8px + var(--safe-b));transform:translateX(-50%);
@@ -2359,40 +2359,53 @@ body.web-mode .topbar-actions .chip.today{flex:0 0 auto}
   .mo-sch,.mo-jn,.mo-memo{line-height:1.4}
 }
 
-/* ══ v1.7.4 ══════════════════════════════════════════════════════════
-   📅 주간 화면 — 월간과 같은 자리(가운데)에 ◀ 12월 3주차 ▶ , [이번 주]는 오른쪽
-   · 값은 월간 머리줄(.mo-bar · .mo-nav · .mo-step · .mo-mnum …)과 똑같이 맞춘다. 월간 값을 바꾸면 여기도 같이 바꾼다.
-   · grid 1fr auto 1fr → [이번 주]가 나타나고 사라져도 ◀ ▶ 는 늘 정확히 가운데
-   · 새 줄이 생긴 만큼 세로 종이 영역(.wd-scroll max-height)을 줄였다
+/* ══ v1.7.5 ══════════════════════════════════════════════════════════
+   📅 날짜 이동은 맨 위 한 줄만 — 주간·월간 아래 중복 머리줄(◀ N월 ▶) 제거.
+   · 크기는 없앤 아래 줄 정도: 이동 버튼 54px 동그라미, 제목 24px(넓은 화면 28px)
+   · 제목은 늘 정확히 가운데 (버튼 두 개가 같은 폭)
    ──────────────────────────────────────────────────────────────────── */
-:root{--wk-nav-h:46px}
-.wk-nav-bar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:10px 14px 0}
-.wk-nside{display:flex;align-items:center;min-width:0}
-.wk-nside-r{justify-content:flex-end}
-.wk-nnav{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0}
-.wk-nstep{
-  flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;
-  width:34px;height:34px;padding:0;font-size:12px;line-height:1;border-radius:999px;
+.topbar-row{display:flex;align-items:center;justify-content:center;gap:10px}
+.topbar-title{flex:0 1 auto;min-width:0}
+.topbar .nav-step{
+  width:54px;height:54px;justify-self:center;border-radius:999px;
+  font-size:18px;color:var(--accent-2);background:#F7EDE4;border:1px solid #EAD9C8;
 }
-.wk-nstep:active{transform:scale(.94)}
-.wk-ntitle{display:flex;align-items:baseline;gap:4px;min-width:0}
-.wk-nmnum{font-size:28px;font-weight:900;color:var(--accent-2);letter-spacing:-.04em;line-height:1}
-.wk-nmword{font-size:15px;font-weight:850;color:var(--ink-2)}
-.wk-nlbl{font-size:14px;font-weight:800;color:var(--ink-3);margin-left:6px}
-.wk-ntoday{font-size:13px}
-@media (max-width:559px){ .wk-nmnum{font-size:24px} }
-@media (min-width:560px){ .wk-nmnum{font-size:32px} }
-@media (min-width:900px){
-  .wk-nstep{width:36px;height:36px;font-size:13px}
-  .wk-nnav{gap:10px}
-  .wk-nmnum{font-size:34px}
+.topbar .nav-step:active{transform:scale(.94)}
+.topbar h1{font-size:24px;font-weight:900;color:var(--accent-2);line-height:1.15}
+.topbar .subtitle{font-size:12.5px}
+@media (min-width:560px){
+  .topbar h1{font-size:28px}
+}
+@media (orientation:landscape), (min-width:680px){
+  /* 넓은 화면 한 줄 배치에서도 날짜 이동은 이 하나만, 누르기 쉽게 */
+  .topbar-row{display:flex;gap:6px}
+  .topbar .nav-step{width:40px;height:40px;font-size:13px}
+  .topbar h1{font-size:19px}
+  .topbar-title{max-width:280px}
 }
 @media (max-height:520px) and (orientation:landscape){
-  /* 가로(낮은) 화면 — 머리줄만 조금 낮게 */
-  .wk-nav-bar{padding:4px 8px 0}
-  .wk-nstep{width:30px;height:30px}
-  .wk-nmnum{font-size:22px}
+  .topbar .nav-step{width:34px;height:34px;font-size:12px}
+  .topbar h1{font-size:16px}
 }
-@media print{
-  .wk-nav-bar{display:none !important}
+
+/* ── v1.7.5 폰 터치 — 사진 배치·자르기 손잡이와 버튼을 크게 ──
+   손잡이는 보이는 점보다 넓은 투명 터치 영역(::after)을 가진다. */
+.wd-ph-handle{width:16px;height:16px;right:-8px;bottom:-8px}
+.wms-handle{width:16px;height:16px;right:-8px;bottom:-8px}
+.mm-handle{width:24px;height:24px;right:-12px;bottom:-12px}
+.wd-ph-handle::after,.wms-handle::after,.mm-handle::after{
+  content:"";position:absolute;inset:-16px;border-radius:50%;
 }
+.crop-stage{overflow:visible}
+.crop-stage img{border-radius:8px}
+.cb-h{width:26px;height:26px;border-radius:6px}
+.cb-h[data-h="nw"]{left:-13px;top:-13px}
+.cb-h[data-h="ne"]{right:-13px;top:-13px}
+.cb-h[data-h="sw"]{left:-13px;bottom:-13px}
+.cb-h[data-h="se"]{right:-13px;bottom:-13px}
+.cb-h::after{content:"";position:absolute;inset:-15px}
+.crop-ratios .mini-btn{font-size:14px;padding:11px 16px;min-height:44px}
+.crop-body .btn{min-height:48px;padding:12px 22px;font-size:15px}
+.wd-photo-bar .mini-btn{min-height:42px;padding:9px 13px;font-size:13.5px}
+.memo-tools .mini-btn{min-height:42px;padding:9px 12px;font-size:13px}
+.memo-topbar .mini-btn{min-height:42px;padding:9px 13px;font-size:13.5px}

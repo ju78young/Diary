@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.7.4';
-    } catch (e) { return '1.7.4'; }
+      return v || '1.7.5';
+    } catch (e) { return '1.7.5'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1554,35 +1554,12 @@
   }
 
   /* ---------------- 화면 전환 ---------------- */
-  /** 주간 화면 가운데 머리줄 — 월간의 ‘◀ 12월 2026년 ▶ · [이번 달]’ 과 같은 자리·같은 모양 (v1.7.4)
-      ◀ ▶ 는 상단 공통 ‹ › 와 같은 함수(navPrev/navNext)를 써서 다이어리·목록·○월 메모 장 어디서나 똑같이 움직인다. */
-  function paintWeekNav() {
-    const bar = $('#wkNavBar');
-    if (!bar) return;
-    const on = state.view === 'week';
-    bar.classList.toggle('hidden', !on);
-    if (!on) return;
-    const num = $('#wkMonthNum'), lbl = $('#wkWeekLbl'), todayBtn = $('#wkTodayBtn');
-    let isCurrent = false;
-    if (state.weekMode === 'diary' && state.diaryPage === 'memo') {
-      const ym = memoYearMonth(state.diaryMonth || memoMonthKey(new Date()));
-      if (num) num.textContent = String(ym.month);
-      if (lbl) lbl.textContent = '메모';
-    } else {
-      const p = weekLabelParts(state.weekStart);
-      if (num) num.textContent = String(p.month);
-      if (lbl) lbl.textContent = `${p.nth}주차`;
-      isCurrent = ymd(state.weekStart) === ymd(weekStartOfDate(new Date()));
-    }
-    if (todayBtn) todayBtn.classList.toggle('hidden', isCurrent);      // 이번 주를 보고 있으면 숨김
-  }
   function updateHeader() {
     const t = $('#viewTitle'), r = $('#viewRange');
     // v1.4.1 — 화면과 탭을 하나로: ○월 메모 장이면 상단도 ‘월별 메모’가 켜진다
     const tabView = (state.view === 'week' && state.weekMode === 'diary' && state.diaryPage === 'memo')
       ? 'memo' : state.view;
     $$('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === tabView));
-    paintWeekNav();
     if (state.view === 'week' && state.weekMode === 'diary' && state.diaryPage === 'memo') {
       const ym = memoYearMonth(state.diaryMonth || memoMonthKey(new Date()));
       t.textContent = `${ym.year}년 ${ym.month}월 메모`;
@@ -2814,11 +2791,9 @@
     const item = diaryMemoItem(el.dataset.id);
     if (!rec || !item || !$('#wmsStage')) return;
     const onHandle = !!(ev.target.closest && ev.target.closest('.wms-handle'));
-    const sel = state.photoSel;
-    const wasSel = !!(sel && sel.kind === 'diaryMemo' && sel.itemId === item.id);
     ev.preventDefault();
     ev.stopPropagation();
-    if (!wasSel) { selectDiaryMemoPhoto(item.id, item.photoId); return; }   // 먼저 선택만 — 끌어도 움직이지 않는다
+    selectDiaryMemoPhoto(item.id, item.photoId);   // v1.7.5 — 선택과 끌기를 한 번의 터치로 (첫 끌기가 안 먹던 문제)
     diaryMemoDragStart(ev, el, item, onHandle ? 'resize' : 'move');
   }
   function diaryMemoDragStart(ev, el, item, mode) {
@@ -3044,14 +3019,7 @@
       미선택 상태에서는 자리가 그대로이고, 선택된 사진을 다시 끌면 그때 이동·크기 조절된다. */
   function photoDragStart(ev, el, mode) {
     if (ev.button !== undefined && ev.button !== 0) return;
-    const sel = state.photoSel;
-    const wasSel = !!(sel && sel.kind !== 'diaryMemo' && sel.date === el.dataset.date && sel.pid === el.dataset.pid);
-    if (!wasSel) {                       // 미선택 → 선택만 (끌어도 움직이지 않는다)
-      if (ev.cancelable) ev.preventDefault();
-      ev.stopPropagation();
-      selectPhoto(el.dataset.date, el.dataset.pid);
-      return;
-    }
+    // v1.7.5 — 미선택 사진도 누른 채 바로 끌 수 있게 (선택만 되고 안 움직이던 첫 터치 제거)
     delete el.dataset.auto;              // 손으로 잡으면 자동 배치에서 빠진다 (v1.5.2)
     const lb = photoLayerOf(el);
     if (!lb) return;
@@ -3466,10 +3434,7 @@
         return;                       // 글자 영역은 memoNoteTextDown 이 직접 다룬다
       }
       ev.preventDefault();
-      // v1.2.1 — 선택되지 않은 사진·글상자는 먼저 선택만 한다.
-      // (건드리기만 해도 바로 끌려가던 문제: 손가락을 살짝 끌어도 미선택이면 움직이지 않는다)
-      if (!wasSel) { selectMemoItem(item.id); return; }
-      selectMemoItem(item.id);
+      selectMemoItem(item.id);   // v1.7.5 — 선택과 끌기를 한 번의 터치로
       memoDragStart(ev, item, onHandle ? 'resize' : 'move', already);
     });
     return el;
@@ -3497,11 +3462,7 @@
     if (ev.button !== undefined && ev.button !== 0) return;
     if (!state.memo.photoMode) return;        // 종이 보기에서는 글자 고치기·이동 없음 (v1.2.2)
     const wasSel = state.memo.sel === item.id;
-    if (!wasSel) {
-      selectMemoItem(item.id);
-      if (ev.cancelable) ev.preventDefault();     // 첫 톡은 선택만 (글자 편집·이동은 다시 톡·끌기)
-      return;
-    }
+    if (!wasSel) selectMemoItem(item.id);   // v1.7.5 — 끌면 바로 이동, 톡이면 선택만
     const sx = ev.clientX, sy = ev.clientY;
     let dragging = false;
     const cleanup = () => {
@@ -6301,11 +6262,6 @@
     if (foot) {
       foot.textContent = `기록 ${recDays}일 · 일정 ${scheds}건 · 사진 ${photos}장 · 칸을 누르면 그날 일간으로 이동합니다`;
     }
-    const num = $('#moMonthNum'), yr = $('#moYear');
-    if (num) num.textContent = String(first.getMonth() + 1);
-    if (yr) yr.textContent = String(first.getFullYear()) + '년';
-    const todayBtn = $('#moTodayBtn');
-    if (todayBtn) todayBtn.classList.toggle('hidden', state.monthFirst === monthKeyOf(new Date()));
     $$('#monthView .mo-cell, #monthView .mo-ag').forEach(b => {
       b.addEventListener('click', () => { openDay(b.dataset.date).catch(() => {}); });
     });
@@ -9290,23 +9246,6 @@
     const doModal = $('#dayOrderModal');
     if (doModal) doModal.addEventListener('click', e => { if (e.target.id === 'dayOrderModal') closeDayOrder(); });
     $('#settingsBtn').addEventListener('click', openSettings);
-    // 월간 달력 — 이번 달로 돌아오기 (v1.6.0) · 이전/다음 달 이동 (v1.7.3, 가운데 ◀ ▶)
-    const moToday = $('#moTodayBtn');
-    if (moToday) moToday.addEventListener('click', () => {
-      state.monthFirst = monthKeyOf(new Date());
-      renderMonth().catch(() => {});
-    });
-    const moPrev = $('#moPrevBtn');
-    if (moPrev) moPrev.addEventListener('click', () => monthStep(-1));
-    const moNext = $('#moNextBtn');
-    if (moNext) moNext.addEventListener('click', () => monthStep(1));
-    // 주간 화면 — 가운데 ◀ ▶ 로 이전/다음 주, [이번 주] 로 돌아오기 (v1.7.4) · 상단 공통 ‹ › 와 같은 동작
-    const wkPrev = $('#wkPrevBtn');
-    if (wkPrev) wkPrev.addEventListener('click', () => navPrev());
-    const wkNext = $('#wkNextBtn');
-    if (wkNext) wkNext.addEventListener('click', () => navNext());
-    const wkToday = $('#wkTodayBtn');
-    if (wkToday) wkToday.addEventListener('click', () => goToday());
     // v1.5.5 — 설정 [업데이트 확인]
     const updBtn = $('#updateCheckBtn');
     if (updBtn) updBtn.addEventListener('click', () => { checkForUpdate({ silent: false }); });
@@ -10259,8 +10198,8 @@
       first: state.monthFirst,
       cells: $$('#monthView .mo-cell').length,
       agenda: $$('#monthView .mo-ag').length,
-      month: ($('#moMonthNum') || {}).textContent || '',
-      year: ($('#moYear') || {}).textContent || '',
+      month: String(monthFirstOf(state.monthFirst).getMonth() + 1),
+      year: String(monthFirstOf(state.monthFirst).getFullYear()) + '년',
       foot: ($('#moFoot') || {}).textContent || '',
       title: ($('#viewTitle') || {}).textContent || '',
       visible: !!($('#monthView') && !$('#monthView').classList.contains('hidden'))
