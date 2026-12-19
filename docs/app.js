@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.7.5';
-    } catch (e) { return '1.7.5'; }
+      return v || '1.7.6';
+    } catch (e) { return '1.7.6'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1232,7 +1232,9 @@
     if (long && long <= SCREEN_PHOTO_KEEP) return src;        // 원본이 이미 충분히 선명하다
     const hit = screenPhotoCache.get(rec.id);
     if (hit && hit.src === src && hit.blob) return hit.blob;
-    if (rec.screen) {                                          // 지난번에 만들어 둔 사본
+    // 지난번에 만들어 둔 사본 — 단, 썸네일만 한 사본은 예전 버그(v1.7.5 이하: 사본 만들기에
+    // 실패하면 썸네일을 사본으로 저장해 사진이 계속 희미하게 보였다)로 잘못 담긴 것이니 버린다 (v1.7.6)
+    if (rec.screen && rec.screen.size > (rec.thumb ? rec.thumb.size * 2 : 0)) {
       screenPhotoCache.set(rec.id, { src, blob: rec.screen });
       return rec.screen;
     }
@@ -1251,7 +1253,9 @@
         try { img.src = ''; } catch (e) { /* 무시 */ }
         URL.revokeObjectURL(url);
       } catch (e) { out = null; }
-      if (!out) out = rec.thumb || src;                        // 못 줄였으면 지금 있는 것으로
+      // 못 줄였으면 썸네일이 아니라 원본을 쓴다 — 썸네일을 사본으로 저장하면
+      // 그 사진이 영영 희미하게 보인다 (v1.7.6, 자르기 직후 메모리 부족 때 실제로 발생)
+      if (!out) return src;
       screenPhotoCache.set(rec.id, { src, blob: out });
       if (out !== src) {
         // 다음에 열 때 다시 만들지 않게 사본을 사진 기록에 함께 담아 둔다 (원본이 그대로일 때만)
@@ -1452,20 +1456,27 @@
     const sy = Math.max(0, Math.round(c.box.y / 100 * c.nh));
     const cw = Math.max(8, Math.min(Math.round(c.box.w / 100 * c.nw), c.nw - sx));
     const ch = Math.max(8, Math.min(Math.round(c.box.h / 100 * c.nh), c.nh - sy));
+    const src = await getPhoto(c.pid);
+    // 화면에 작게 떠 있는 <img>가 아니라 원본 파일에서 바로 뜬다 — 폰 웹뷰가 화면용으로
+    // 줄여 디코드한 그림을 자르면 결과가 희미해질 수 있다 (v1.7.6)
+    let bmp = null;
+    try { if (src && src.blob && window.createImageBitmap) bmp = await createImageBitmap(src.blob); } catch (e) { bmp = null; }
     const canvas = document.createElement('canvas');
     canvas.width = cw;
     canvas.height = ch;
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, cw, ch);
-    ctx.drawImage(img, sx, sy, cw, ch, 0, 0, cw, ch);
-    const src = await getPhoto(c.pid);
+    ctx.drawImage(bmp || img, sx, sy, cw, ch, 0, 0, cw, ch);
+    if (bmp && bmp.close) bmp.close();
     // 원본 화질 그대로 — 자른 픽셀을 줄이지도, 뭉개지지도 않게 (v1.3.3: 일간 사진도)
     const quality = PHOTO_QUALITY;
     // 썸네일은 자른 캔버스에서 바로 뽑는다 — 저장된 사진을 다시 읽어 디코드하지 않아 빠르다 (v1.2.3)
     const thumbCanvas = document.createElement('canvas');
     drawTo(thumbCanvas, canvas, 240);
     const [blob, thumb] = await Promise.all([canvasBlob(canvas, quality), canvasBlob(thumbCanvas, 0.7)]);
+    canvas.width = 0; canvas.height = 0;               // 큰 캔버스 메모리를 바로 놓아 준다 (v1.7.6)
+    thumbCanvas.width = 0; thumbCanvas.height = 0;
     if (!blob) { toast('자르지 못했습니다', 2600); return null; }
     const rec = src || await getPhoto(c.pid);
     if (!rec) { toast('사진을 찾지 못했습니다', 2600); return null; }
