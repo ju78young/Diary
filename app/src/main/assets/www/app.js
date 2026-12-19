@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.7.7';
-    } catch (e) { return '1.7.7'; }
+      return v || '1.7.8';
+    } catch (e) { return '1.7.8'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -814,6 +814,7 @@
     weatherPlace: null,               // ☁️ 날씨 지역 { name, lat, lon } — 비어 있으면 서울 (v1.5.7)
     dayFields: null,                  // 📋 일간 화면에 보일 항목 (v1.5.9) — null 이면 모두 보임
     dayOrder: null,                   // ⇅ 일간 화면 카드 순서 (v1.7.2) — null 이면 기본 순서
+    photoSaveMode: 'optimized',       // 🖼️ 사진 저장 화질·용량 (v1.7.8) — optimized(기본) | original
     dayFieldsAt: 0,                   // 이 설정을 마지막으로 바꾼 시각 (동기화에서 새것이 이긴다)
     lastExportAt: 0, lastBackupAt: 0, lastSyncAt: 0,
     /* 📅 구글 캘린더 비공개 iCal 주소 (v1.7.1) — 개인 비밀 주소라 이 기기 localStorage 에만 둔다.
@@ -821,6 +822,70 @@
     icsUrl: '', icsLastFetchAt: 0, icsLastCount: 0, icsLastAdded: 0, icsLastError: ''
   }, readJSON(localStorage.getItem(SETTINGS_KEY)) || {});
   function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* 용량 초과 등 */ } }
+
+  /* ============================================================
+     🖼️ 사진 저장 화질·용량 (v1.7.8)
+     — 비공개 저장소 백업이 한 달도 안 돼 66MB 넘게 차오른 원인은 일반 사진을 폰 원본
+       해상도(4000px)·JPEG 95% 그대로 담았기 때문이다(장당 3.4~4.5MB).
+     — 기본값 'optimized': 일반 사진은 긴 변 1600px·JPEG 85%, 계좌 캡처는 긴 변 1200px·82%.
+       (계좌 캡처 OCR 은 저장 전에 '원본 파일'에서 먼저 읽는다 — 글자 인식 정확도 유지)
+     — 'original' 은 예전처럼 원본 해상도·화질 그대로(다시 담을 때 JPEG 95%).
+     — 이미 저장·동기화된 사진은 건드리지 않고, 새로 추가·자르기하는 사진부터 적용한다.
+     — 저장: localStorage(settings.photoSaveMode) · JSON 백업(prefs) · 동기화(prefs)
+     ============================================================ */
+  const PHOTO_SAVE_SPEC = {
+    optimized: {
+      day: { maxSide: 1600, quality: 0.85 },
+      account: { maxSide: 1200, quality: 0.82 },
+      cropMaxSide: 1600
+    },
+    original: {
+      day: { maxSide: 0, quality: 0.95 },
+      account: { maxSide: 0, quality: 0.95 },
+      cropMaxSide: 0
+    }
+  };
+  function normalizePhotoSaveMode(v) { return v === 'original' ? 'original' : 'optimized'; }
+  function photoSaveMode() { return normalizePhotoSaveMode(settings.photoSaveMode); }
+  function photoSaveSpec(cat) {
+    const m = photoSaveMode();
+    const spec = PHOTO_SAVE_SPEC[m] || PHOTO_SAVE_SPEC.optimized;
+    return Object.assign({ mode: m, cropMaxSide: spec.cropMaxSide },
+      (cat === 'account' ? spec.account : spec.day));
+  }
+  function photoSaveShortText() {
+    return photoSaveMode() === 'original'
+      ? '원본 화질 그대로 저장됩니다'
+      : '용량 최적화로 저장됩니다 (긴 변 1600px · JPEG 85%)';
+  }
+  function setPhotoSaveMode(mode) {
+    settings.photoSaveMode = normalizePhotoSaveMode(mode);
+    settings.dayFieldsAt = Date.now();    // 항목 표시 설정과 같은 시각 하나로 동기화 경쟁을 가린다
+    saveSettings();
+    paintPhotoSaveMode();
+  }
+  function paintPhotoSaveMode() {
+    const mode = photoSaveMode();
+    $$('#photoSaveSeg .seg-btn').forEach(b => {
+      const on = b.dataset.photoMode === mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const note = $('#photoSaveNote');
+    if (note) {
+      note.textContent = mode === 'original'
+        ? '지금은 원본 화질 그대로 — 고른 사진을 다시 줄이지 않고 보관합니다 (다시 담을 때 JPEG 95%). 새 사진부터 적용됩니다.'
+        : '지금은 용량 최적화 — 일반 사진은 긴 변 1600px · JPEG 85%, 계좌 캡처는 OCR을 원본에서 먼저 읽은 뒤 긴 변 1200px · 82%로 보관합니다. 새 사진부터 적용됩니다.';
+    }
+    const dh = $('#dayPhotoHint');
+    if (dh) dh.textContent = photoSaveMode() === 'original'
+      ? '사진은 원본 화질 그대로 저장됩니다 (설정에서 용량 최적화로 바꿀 수 있습니다).'
+      : '사진은 용량 최적화로 저장됩니다 (긴 변 1600px · JPEG 85%) · 설정에서 원본 화질로 바꿀 수 있습니다.';
+    const mh = $('#memoHint');
+    if (mh) mh.textContent = '종이처럼 보는 화면입니다 · 🖼️ 사진 배치를 켜면 옮기고 크기를 바꿉니다 · ＋ 사진은 ' + photoSaveShortText();
+    const ma = $('#memoAddPhoto');
+    if (ma) ma.title = photoSaveShortText();
+  }
 
   /* ============================================================
      📋 일간 화면 항목 켜고 끄기 (v1.5.9)
@@ -1002,7 +1067,8 @@
     const ts = Number(prefs.updatedAt || prefs.dayFieldsAt || 0);
     const hasFields = !!(prefs.dayFields && typeof prefs.dayFields === 'object');
     const hasOrder = Array.isArray(prefs.dayOrder);
-    if (!hasFields && !hasOrder) return false;
+    const hasPhoto = prefs.photoSaveMode === 'optimized' || prefs.photoSaveMode === 'original';
+    if (!hasFields && !hasOrder && !hasPhoto) return false;
     if (ts && ts <= Number(settings.dayFieldsAt || 0)) return false;
     if (hasFields) {
       const next = {};
@@ -1013,9 +1079,11 @@
       const ord = normalizeDayOrder(prefs.dayOrder);
       settings.dayOrder = isDefaultDayOrder(ord) ? null : ord;
     }
+    if (hasPhoto) settings.photoSaveMode = normalizePhotoSaveMode(prefs.photoSaveMode);
     settings.dayFieldsAt = ts || Date.now();
     saveSettings();
     paintDayFields();
+    paintPhotoSaveMode();
     refreshAfterFieldChange();
     return true;
   }
@@ -1023,6 +1091,7 @@
     return {
       dayFields: dayFieldsComplete(),
       dayOrder: dayOrderList(),
+      photoSaveMode: photoSaveMode(),
       updatedAt: Number(settings.dayFieldsAt || 0)
     };
   }
@@ -1185,27 +1254,48 @@
   const PHOTO_MAX_SIDE = 1080;      // 예전 일간 사진 규격 — 새 사진에는 쓰지 않는다(백업 호환용으로만 남김)
   const PHOTO_QUALITY = 0.95;       // 다시 담아야 할 때(브라우저가 못 읽는 형식)의 화질
   const MEMO_PHOTO_QUALITY = 0.95;  // 월별 메모와 같은 값 — 이름만 옛 호환용
-  /** 사진 파일을 원본 해상도·화질 그대로 담는다 (일간·계좌·월별 메모 모두) */
+  /** 사진 파일을 담는다 — 설정(용량 최적화/원본)에 따라 해상도·화질을 정한다 (v1.7.8)
+      · 용량 최적화(기본): 일반 사진 긴 변 1600px · JPEG 85%, 계좌 캡처 긴 변 1200px · 82%
+        (이미 그보다 작은 사진은 키우지 않고, 다시 담은 JPEG 이 원본보다 커지면 원본을 둔다)
+      · 원본 화질 그대로: 예전처럼 고른 파일을 다시 인코딩하지 않고 그대로 담는다 */
   async function importPhotoFile(file, dayDate, cat) {
     const { img, url } = await loadImage(file);
     try {
       const nw = img.naturalWidth || img.width || 1, nh = img.naturalHeight || img.height || 1;
-      // 원본 해상도·화질 그대로 — 다시 인코딩하지 않고 고른 파일을 그대로 담는다.
-      // (브라우저가 읽을 수 있는 다른 형식만 원본 픽셀 수 그대로 JPEG 로 담는다)
+      const opt = photoSaveSpec(cat);
+      const keepType = /^image\/(jpeg|png|webp)$/i.test(file.type || '');
       let blob = file;
-      if (!/^image\/(jpeg|png|webp)$/i.test(file.type || '')) {
+      let outW = nw, outH = nh;
+      if (opt.maxSide > 0) {
+        const longSide = Math.max(nw, nh);
+        const shrunk = longSide > opt.maxSide;
+        const targetW = shrunk ? Math.max(1, Math.round(nw * opt.maxSide / longSide)) : nw;
+        const targetH = shrunk ? Math.max(1, Math.round(nh * opt.maxSide / longSide)) : nh;
+        const full = document.createElement('canvas');
+        drawTo(full, img, opt.maxSide);          // maxSide 넘을 때만 비율 유지 축소(작은 사진은 그대로)
+        const made = await canvasBlob(full, opt.quality);
+        full.width = 0; full.height = 0;          // 큰 캔버스 메모리를 바로 놓아 준다
+        // 축소하지 않은 작은 사진이 원본보다 커지면(이미 작게 압축된 PNG 등) 원본을 그대로 둔다.
+        // 축소한 사진은 해상도를 낮춘 것이 목적이라 만든 JPEG 을 쓴다.
+        if (made && (shrunk || !keepType || made.size < file.size)) {
+          blob = made; outW = targetW; outH = targetH;
+        }
+      } else if (!keepType) {
+        // 원본 화질 — 브라우저가 읽을 수 있는 다른 형식만 원본 픽셀 수 그대로 JPEG 95% 로 담는다
         const full = document.createElement('canvas');
         drawTo(full, img, Math.max(nw, nh));      // 해상도 축소 없음
-        const made = await canvasBlob(full, PHOTO_QUALITY);
+        const made = await canvasBlob(full, opt.quality);
+        full.width = 0; full.height = 0;
         if (made) blob = made;
       }
       const thumb = document.createElement('canvas');
       drawTo(thumb, img, 240);
       const tBlob = await canvasBlob(thumb, 0.7);
+      thumb.width = 0; thumb.height = 0;
       try { img.src = ''; } catch (e) { /* 무시 */ }
       const rec = {
         id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-        day: dayDate, cat: cat || 'day', blob, thumb: tBlob, w: nw, h: nh, ts: Date.now()
+        day: dayDate, cat: cat || 'day', blob, thumb: tBlob, w: outW, h: outH, ts: Date.now()
       };
       await putPhoto(rec);
       return { id: rec.id, w: rec.w, h: rec.h, ts: rec.ts };
@@ -1446,31 +1536,40 @@
       window.addEventListener('pointercancel', up);
     });
   }
-  /** 자른 결과를 사진에 다시 담는다 — 원본 해상도 그대로(일간은 긴 변 1080px 이내) JPEG,
-      월별 메모 사진은 자른 영역의 원본 픽셀 그대로를 높은 화질(0.95)로 담는다 (v1.2.3) */
+  /** 자른 결과를 사진에 다시 담는다 (v1.7.8)
+      · 자른 영역의 실제 픽셀을 createImageBitmap(원본 파일)에서 바로 뜬다 (v1.7.6 유지)
+      · 용량 최적화가 켜져 있고 자른 결과가 긴 변 1600px 를 넘을 때만 비율 유지로 1600px 로 줄인다.
+        1600px 이내면 다시 줄이지 않고 화질 0.95 로 담아, 한 번 최적화된 사진을 자를 때
+        또 압축해 뭉개지지 않게 한다 (v1.7.6 자르기 화질 유지). */
   async function applyCrop() {
     if (!cropState) return null;
     const c = cropState;
     const img = $('#cropImg');
+    const shot = photoSaveSpec('day');
     const sx = Math.max(0, Math.round(c.box.x / 100 * c.nw));
     const sy = Math.max(0, Math.round(c.box.y / 100 * c.nh));
     const cw = Math.max(8, Math.min(Math.round(c.box.w / 100 * c.nw), c.nw - sx));
     const ch = Math.max(8, Math.min(Math.round(c.box.h / 100 * c.nh), c.nh - sy));
+    const cropLimit = shot.cropMaxSide || 0;
+    const longCrop = Math.max(cw, ch);
+    const shrunk = cropLimit > 0 && longCrop > cropLimit;
+    const cwOut = shrunk ? Math.max(1, Math.round(cw * cropLimit / longCrop)) : cw;
+    const chOut = shrunk ? Math.max(1, Math.round(ch * cropLimit / longCrop)) : ch;
     const src = await getPhoto(c.pid);
     // 화면에 작게 떠 있는 <img>가 아니라 원본 파일에서 바로 뜬다 — 폰 웹뷰가 화면용으로
     // 줄여 디코드한 그림을 자르면 결과가 희미해질 수 있다 (v1.7.6)
     let bmp = null;
     try { if (src && src.blob && window.createImageBitmap) bmp = await createImageBitmap(src.blob); } catch (e) { bmp = null; }
     const canvas = document.createElement('canvas');
-    canvas.width = cw;
-    canvas.height = ch;
+    canvas.width = cwOut;
+    canvas.height = chOut;
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, cw, ch);
-    ctx.drawImage(bmp || img, sx, sy, cw, ch, 0, 0, cw, ch);
+    ctx.fillRect(0, 0, cwOut, chOut);
+    ctx.drawImage(bmp || img, sx, sy, cw, ch, 0, 0, cwOut, chOut);
     if (bmp && bmp.close) bmp.close();
-    // 원본 화질 그대로 — 자른 픽셀을 줄이지도, 뭉개지지도 않게 (v1.3.3: 일간 사진도)
-    const quality = PHOTO_QUALITY;
+    // 1600px 로 줄인 경우만 0.88, 그 밖에는 화질 0.95 — 자른 픽셀을 다시 뭉개지 않는다
+    const quality = shrunk ? 0.88 : PHOTO_QUALITY;
     // 썸네일은 자른 캔버스에서 바로 뽑는다 — 저장된 사진을 다시 읽어 디코드하지 않아 빠르다 (v1.2.3)
     const thumbCanvas = document.createElement('canvas');
     drawTo(thumbCanvas, canvas, 240);
@@ -1482,22 +1581,22 @@
     if (!rec) { toast('사진을 찾지 못했습니다', 2600); return null; }
     rec.blob = blob;
     rec.thumb = thumb;
-    rec.w = cw;
-    rec.h = ch;
+    rec.w = cwOut;
+    rec.h = chOut;
     rec.ts = Date.now();
     delete rec.screen;                       // 원본이 바뀌었으니 예전 선명한 사본은 버린다 (v1.3.12)
     screenPhotoCache.delete(c.pid);
     await putPhoto(rec);
-    await syncPhotoDims(c.pid, cw, ch);
+    await syncPhotoDims(c.pid, cwOut, chOut);
     closeCropModal();
     revokeAll();
-    toast(`사진을 ${cw}×${ch}로 잘랐습니다`, 3000);
+    toast(`사진을 ${cwOut}×${chOut}로 잘랐습니다`, 3000);
     if (!$('#lightbox').classList.contains('hidden')) await paintLightbox();
     const view = state.view;
     if (view === 'memo') await renderMemo();
     else if (view === 'week') await renderWeek();
     else { state.dayData = await getDay(state.day); await renderDay(); }
-    return { w: cw, h: ch };
+    return { w: cwOut, h: chOut };
   }
   /** 사진을 다시 잘라 비율이 바뀌면 그 사진을 쓰는 모든 기록의 크기 정보를 맞춘다 */
   async function syncPhotoDims(pid, w, h) {
@@ -5315,7 +5414,7 @@ ${esc(wm.note || '')}</textarea>
     if (!list.length) {
       const d = document.createElement('div');
       d.className = 'photo-empty';
-      d.textContent = '계좌 캡처 없음 · ‘＋ 계좌 캡처 첨부’로 추가하세요 (원본 화질 그대로 담김)';
+      d.textContent = '계좌 캡처 없음 · ‘＋ 계좌 캡처 첨부’로 추가하세요 (' + photoSaveShortText() + ')';
       host.appendChild(d);
     }
   }
@@ -5323,6 +5422,19 @@ ${esc(wm.note || '')}</textarea>
   /* ---------------- 계좌 캡처 한국어 OCR (앱 전용) ---------------- */
   /** 네이티브 ML Kit 브리지가 있는지 (브라우저 미리보기에는 없음) */
   const OCR_READY = !!(Bridge && Bridge.ocrBegin);
+  /* v1.7.8 — 미리보기 점검용 OCR 대체(테스트에서만). 실제 앱은 늘 네이티브 ocrCall 을 쓴다. */
+  let ocrCallOverride = null;
+  function ocrAvailable() { return OCR_READY || !!ocrCallOverride; }
+  function runOcr(blob) {
+    if (ocrCallOverride) return Promise.resolve().then(() => ocrCallOverride(blob));
+    return ocrCall(blob);
+  }
+  /** 새로 고른 캡처 파일 — 저장본을 줄이기 전에 '원본 파일'에서 바로 글자를 읽는다 (v1.7.8) */
+  async function ocrOriginalFile(file) {
+    if (!ocrAvailable()) return null;
+    try { return await runOcr(file); }
+    catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
+  }
 
   /** 사진 Blob 을 청크로 넘겨 네이티브 ML Kit 한국어 OCR 로 글자·금액을 읽는다. */
   function ocrCall(blob) {
@@ -5349,11 +5461,11 @@ ${esc(wm.note || '')}</textarea>
     });
   }
 
-  /** 사진 한 장을 읽어 금액 후보를 돌려준다. */
+  /** 저장된 사진 한 장을 읽어 금액 후보를 돌려준다. (다시 읽기 · 예전 캡처) */
   async function ocrPhoto(meta) {
     const rec = await getPhoto(meta.id);
     if (!rec || !rec.blob) return null;
-    return await ocrCall(rec.blob);
+    return await runOcr(rec.blob);
   }
 
   /**
@@ -5455,17 +5567,19 @@ ${esc(wm.note || '')}</textarea>
     return { filled, pending: base.pending };
   }
 
-  /** 새로 붙인 캡처들을 차례로 읽어 칸을 채운다. 캡처별 목표(aim)가 있으면 그 칸에 넣는다. */
-  async function readAmountsFromCaptures(list, dayArg) {
+  /** 새로 붙인 캡처들을 차례로 읽어 칸을 채운다. 캡처별 목표(aim)가 있으면 그 칸에 넣는다.
+      preOcr: 방금 원본 파일에서 미리 읽어 둔 결과 { [photoId]: result } (v1.7.8 — 원본 OCR) */
+  async function readAmountsFromCaptures(list, dayArg, preOcr) {
     const target = dayArg || dayForEdit();
-    if (!OCR_READY || !target) return false;
+    if (!ocrAvailable() || !target) return false;
     let filledAll = [];
     let pendingAny = null;
     busy(true, '캡처에서 금액을 읽는 중…');
     try {
       for (const meta of list) {
         try {
-          const res = await ocrPhoto(meta);
+          const hasPre = !!(preOcr && meta && Object.prototype.hasOwnProperty.call(preOcr, meta.id));
+          const res = hasPre ? preOcr[meta.id] : await ocrPhoto(meta);
           if (res && res.ok) {
             const r = await applyOcrResult(target, res, meta && meta.aim ? { aim: meta.aim } : null);
             filledAll = filledAll.concat(r.filled || []);
@@ -5513,7 +5627,7 @@ ${esc(wm.note || '')}</textarea>
     el.classList.remove('ok');
     const ocr = day && day.account && day.account.ocr;
     if (!ocr) {
-      el.textContent = OCR_READY
+      el.textContent = ocrAvailable()
         ? '계좌 캡처를 올리면 앱이 글자를 읽어 빈 칸을 채워 줍니다. 퇴직연금·ISA 칸의 📷 로 올리면 그 칸에 바로 들어갑니다.'
         : '금액 자동 인식은 앱(APK)에서 동작합니다. 지금은 직접 입력해 주세요.';
       return;
@@ -8866,6 +8980,7 @@ ${esc(wm.note || '')}</textarea>
     paintGoogle();
     updateSyncLabels();
     paintAccMode();
+    paintPhotoSaveMode();
     paintDayFields();
     paintWeatherPlace();
     paintICS();
@@ -9570,6 +9685,13 @@ ${esc(wm.note || '')}</textarea>
       paintAccMode();
       if (state.view === 'day' && state.dayData) renderAccount(state.dayData);
     }));
+    // v1.7.8 — 🖼️ 사진 저장 화질·용량 (용량 최적화 ↔ 원본 화질 그대로)
+    $$('#photoSaveSeg .seg-btn').forEach(b => b.addEventListener('click', () => {
+      const m = normalizePhotoSaveMode(b.dataset.photoMode);
+      if (m === photoSaveMode() && settings.photoSaveMode === m) return;
+      setPhotoSaveMode(m);
+      toast(m === 'original' ? '사진 저장: 원본 화질 그대로 (새 사진부터)' : '사진 저장: 용량 최적화 (새 사진부터)', 2400);
+    }));
     // v1.2.3 — 상단 캘린더·백업 버튼은 없어졌다. 캘린더 동기화는 설정 안의 버튼(#calSync)에서 실행한다.
     $('#googleConnect').addEventListener('click', googleConnectNative);
     $('#googleDisconnect').addEventListener('click', googleDisconnectAll);
@@ -9931,14 +10053,15 @@ ${esc(wm.note || '')}</textarea>
       if (!file || !day || !aim) return;
       busy(true, `${AIM_LABEL[aim]} 캡처를 읽는 중…`);
       try {
+        // v1.7.8 — OCR 은 저장본(긴 변 1200px)이 아니라 고른 원본 파일에서 먼저 읽는다
+        const res = await ocrOriginalFile(file);
         const meta = await importPhotoFile(file, day.date, 'account');
         meta.aim = aim;
         day.account.photos.push(meta);
         await putDay(day);
         revokeAll();
         if (state.dayData === day) await renderAccPhotos(day);
-        if (!OCR_READY) { toast('금액 자동 인식은 앱(APK)에서 동작합니다 · 직접 입력해 주세요', 3600); return; }
-        const res = await ocrPhoto(meta);
+        if (!ocrAvailable()) { toast('금액 자동 인식은 앱(APK)에서 동작합니다 · 직접 입력해 주세요', 3600); return; }
         if (!res || !res.ok) throw new Error((res && res.error) || '금액을 읽지 못했습니다');
         const r = await applyOcrResult(day, res, { aim });
         if (r.filled && r.filled.length) toast(`${AIM_LABEL[aim]} 칸에 ${r.filled[0]} 을 넣었습니다`, 4200);
@@ -9955,12 +10078,16 @@ ${esc(wm.note || '')}</textarea>
       if (!files.length || !day) return;
       busy(true, `계좌 캡처 ${files.length}장 저장 중…`);
       const metas = [];
+      const preOcr = {};
       try {
         for (const f of files) {
           if (!/^image\//.test(f.type)) continue;
+          // v1.7.8 — 글자는 원본 파일에서 먼저 읽고, 저장본은 가볍게(긴 변 1200px · 82%) 담는다
+          const res = await ocrOriginalFile(f);
           const meta = await importPhotoFile(f, day.date, 'account');
           day.account.photos.push(meta);
           metas.push(meta);
+          if (res) preOcr[meta.id] = res;
         }
         await putDay(day);
         revokeAll();
@@ -9968,14 +10095,14 @@ ${esc(wm.note || '')}</textarea>
         toast(`계좌 캡처 ${metas.length}장을 추가했습니다`);
       } catch (err) { toast('저장 실패: ' + err.message, 4000); }
       finally { busy(false); }
-      // 사진을 올린 뒤 앱에서 글자를 읽어 금액을 채운다(빈 칸만)
-      if (metas.length) await readAmountsFromCaptures(metas, day);
+      // 사진을 올린 뒤 원본에서 읽어 둔 글자로 금액을 채운다(빈 칸만)
+      if (metas.length) await readAmountsFromCaptures(metas, day, preOcr);
     });
 
     $('#accOcrRun').addEventListener('click', async () => {
       const day = dayForEdit();
       if (!day) return;
-      if (!OCR_READY) { toast('금액 자동 인식은 앱(APK)에서 동작합니다', 3200); return; }
+      if (!ocrAvailable()) { toast('금액 자동 인식은 앱(APK)에서 동작합니다', 3200); return; }
       const list = (day.account.photos || []);
       if (!list.length) { toast('계좌 캡처를 먼저 첨부해 주세요', 3000); return; }
       const ok = await readAmountsFromCaptures(list.slice(-2), day);
@@ -10240,7 +10367,10 @@ ${esc(wm.note || '')}</textarea>
     dayOrder: () => dayOrderList(),
     setDayOrder: list => { setDayOrder(list); return dayOrderList(); },
     resetDayOrder: () => { resetDayOrder(); return dayOrderList(); },
-    moveDayField: (k, d) => { return moveDayField(k, d) ? dayOrderList() : null; }
+    moveDayField: (k, d) => { return moveDayField(k, d) ? dayOrderList() : null; },
+    // 🖼️ 사진 저장 화질·용량 (v1.7.8)
+    photoSaveMode: () => photoSaveMode(),
+    setPhotoSaveMode: m => { setPhotoSaveMode(m); return photoSaveMode(); }
   };
 
   /* ---------------- 시작 ---------------- */
@@ -10334,6 +10464,13 @@ ${esc(wm.note || '')}</textarea>
     photoMeta: async pid => { const r = await getPhoto(pid); return r ? { w: r.w, h: r.h, size: r.blob ? r.blob.size : 0, type: r.blob ? r.blob.type : '' } : null; },
     photoPickMode: () => photoPickMode,
     setPhotoPickMode,
+    // 🖼️ 사진 저장 화질·용량 (v1.7.8)
+    photoSaveMode: () => photoSaveMode(),
+    setPhotoSaveMode: m => { setPhotoSaveMode(m); return photoSaveMode(); },
+    photoSaveSpec: cat => photoSaveSpec(cat || 'day'),
+    importPhotoFile: (file, dayDate, cat) => importPhotoFile(file, dayDate, cat),
+    setOcrReader: fn => { ocrCallOverride = typeof fn === 'function' ? fn : null; return !!ocrCallOverride; },
+    ocrAvailable: () => ocrAvailable(),
     setPhotoMode,
     setMemoPhotoMode,
     syncPhotoHeights,
@@ -10641,6 +10778,7 @@ ${esc(wm.note || '')}</textarea>
   async function init() {
     bind();
     paintWeatherPlace();
+    paintPhotoSaveMode();
     await refreshGoogleState();
     await updateSyncLabels();
     await setView('week', { silent: true });

@@ -173,6 +173,9 @@ def main():
             seed()
             page.evaluate("""() => window.NurungjiTest.goDay('2026-11-30')""")
             page.wait_for_timeout(700)
+            # v1.7.8 — 기본값이 '용량 최적화'라, 이 점검(v1.3.3 원본 화질 그대로)은 원본 모드를 고른 뒤 확인한다
+            page.evaluate("""() => window.NurungjiTest.setPhotoSaveMode('original')""")
+            page.wait_for_timeout(200)
             page.set_input_files("#photoInput", str(sample))
             page.wait_for_timeout(1800)
             day = page.evaluate("""async () => await window.NurungjiTest.getDay('2026-11-30')""")

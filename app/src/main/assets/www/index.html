@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
-<link rel="stylesheet" href="styles.css?v=1.7.7">
+<link rel="stylesheet" href="styles.css?v=1.7.8">
 <style id="pageRule"></style>
 </head>
 <body>
@@ -86,7 +86,7 @@
         <button class="mini-btn" id="wpbDelete">🗑 삭제</button>
         <button class="mini-btn solid" id="wpbDone">완료</button>
       </div>
-      <!-- 주간 MEMO 칸 ＋ 사진 — 고른 사진은 그 주 일요일 기록에 원본 화질로 담긴다 -->
+      <!-- 주간 MEMO 칸 ＋ 사진 — 고른 사진은 그 주 일요일 기록에 설정한 화질(기본 용량 최적화)로 담긴다 (v1.7.8) -->
       <input type="file" id="wmPhotoInput" accept="image/*" multiple hidden>
       <div class="wd-scroll" id="wdScroll">
         <!-- v1.5.2 — 확대는 zoom 이 아니라 transform: scale 로 한다.
@@ -111,7 +111,7 @@
 
       <!-- 캔버스 위 툴바 -->
       <div class="memo-topbar">
-        <button class="mini-btn solid" id="memoAddPhoto" title="원본 화질 그대로 저장됩니다">＋ 사진</button>
+        <button class="mini-btn solid" id="memoAddPhoto" title="용량 최적화로 저장됩니다 (긴 변 1600px · JPEG 85%)">＋ 사진</button>
         <button class="mini-btn" id="memoAddNote">＋ 글상자</button>
         <button class="mini-btn" id="memoZoom" aria-pressed="false">확대</button>
         <!-- v1.2.2 — 사진 배치 토글. 꺼짐이면 종이처럼 보기만 하고, 켜면 사진·글상자를 옮기고 크기를 바꾼다 -->
@@ -146,7 +146,7 @@
         <button class="mini-btn solid" id="mmDone">완료</button>
       </div>
 
-      <div class="memo-hint" id="memoHint">종이처럼 보는 화면입니다 · 🖼️ 사진 배치를 켜면 옮기고 크기를 바꿉니다 · ＋ 사진은 원본 화질 그대로</div>
+      <div class="memo-hint" id="memoHint">종이처럼 보는 화면입니다 · 🖼️ 사진 배치를 켜면 옮기고 크기를 바꿉니다 · ＋ 사진은 용량 최적화로 저장됩니다 (긴 변 1600px · JPEG 85%)</div>
 
       <!-- 그 달 한 줄 메모 -->
       <div class="memo-line">
@@ -290,7 +290,7 @@
             <button class="mini-btn" id="addPhoto">＋ 사진</button>
           </div>
           <div id="photoGrid" class="photo-grid"></div>
-          <div class="photo-hint">사진은 일반 이미지로 자동 압축 저장됩니다 (긴 변 1080px · JPEG).</div>
+          <div class="photo-hint" id="dayPhotoHint">사진은 용량 최적화로 저장됩니다 (긴 변 1600px · JPEG 85%) · 설정에서 원본 화질로 바꿀 수 있습니다.</div>
           <input type="file" id="photoInput" accept="image/*" multiple hidden>
         </div>
 
@@ -484,6 +484,16 @@
             <button class="seg-btn" data-mode="always">항상 표시</button>
           </div>
           <div class="field-note" id="accModeNote">—</div>
+        </section>
+
+        <section class="sect" id="photoSaveSect">
+          <div class="sect-title">🖼️ 사진 저장 화질 · 용량</div>
+          <p class="sect-desc">새로 추가하는 사진(일간·월별 메모·계좌 캡처)과 자르기에 적용됩니다. 이미 저장·동기화된 사진은 그대로 둡니다.</p>
+          <div class="seg photo-save-seg" id="photoSaveSeg" role="group" aria-label="사진 저장 화질">
+            <button type="button" class="seg-btn" data-photo-mode="optimized" aria-pressed="true">용량 최적화 <span class="ps-tag">권장</span></button>
+            <button type="button" class="seg-btn" data-photo-mode="original" aria-pressed="false">원본 화질 그대로</button>
+          </div>
+          <div class="field-note" id="photoSaveNote">—</div>
         </section>
 
         <section class="sect">
@@ -872,7 +882,7 @@
 <!-- 1년 다이어리 인쇄 전용 영역 — 화면에는 보이지 않고 인쇄에만 쓰인다(#app 밖에 둬야 인쇄에서 숨김에 걸리지 않는다) -->
 <div id="yearPrint" class="year-print hidden" aria-hidden="true"></div>
 
-<script src="app.js?v=1.7.7"></script>
-<script src="sync.js?v=1.7.7"></script>
+<script src="app.js?v=1.7.8"></script>
+<script src="sync.js?v=1.7.8"></script>
 </body>
 </html>

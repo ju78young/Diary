@@ -235,8 +235,10 @@ def main():
                  abs(m["layer"]["y"] - m["body"]["y"]) <= 1,
                  "레이어가 본문 전체(글 입력칸 위·옆·아래)를 덮는다",
                  json.dumps({"layer": m["layer"], "body": m["body"]}, ensure_ascii=False))
-            c.ok(m["ta"] and abs(m["ta"]["h"] - m["body"]["h"]) <= 1,
-                 "글 입력칸도 칸 본문 전체 높이를 쓴다 (사진이 아래 칸을 빼앗지 않음)",
+            # v1.7.7 — 입력칸은 종이색 막을 사진 전체에 깔지 않도록 '쓴 줄만큼'만 차지한다(엔터만 쳐도 희미해지지 않게).
+            # 사진 레이어는 여전히 본문 전체를 덮으므로(v1.5.3) 겹침 확인은 그대로다.
+            c.ok(m["ta"] and m["ta"]["h"] <= m["body"]["h"] and m["ta"]["h"] < m["body"]["h"] - 4,
+                 "글 입력칸은 쓴 줄만큼만 차지해 사진을 덮지 않는다 (v1.7.7)",
                  json.dumps(m["ta"], ensure_ascii=False))
             c.ok(m["taIndex"] >= 0 and m["layerIndex"] > m["taIndex"],
                  "사진 레이어가 글 입력칸 다음에 그려져 그 위에 얹힌다",

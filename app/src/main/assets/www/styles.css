@@ -2411,3 +2411,9 @@ body.web-mode .topbar-actions .chip.today{flex:0 0 auto}
 .wd-photo-bar .mini-btn{min-height:42px;padding:9px 13px;font-size:13.5px}
 .memo-tools .mini-btn{min-height:42px;padding:9px 12px;font-size:13px}
 .memo-topbar .mini-btn{min-height:42px;padding:9px 13px;font-size:13.5px}
+
+/* ══ v1.7.8 ══════════════════════════════════════════════════════════
+   🖼️ 사진 저장 화질·용량 — 설정의 두 가지 선택 (용량 최적화 / 원본 화질 그대로) */
+.photo-save-seg .seg-btn{display:flex;align-items:center;justify-content:center;gap:5px;line-height:1.25;white-space:normal}
+.photo-save-seg .ps-tag{display:inline-block;padding:1px 6px;border-radius:7px;background:var(--accent);color:#fff;font-size:10.5px;font-weight:800;letter-spacing:.02em;flex:none}
+#photoSaveNote{word-break:keep-all}
