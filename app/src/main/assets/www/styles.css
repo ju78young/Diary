@@ -525,7 +525,9 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 .wd-wm-add:active{background:#F1E9D8}
 .wd-wm-body{position:relative;overflow:hidden;display:flex;flex-direction:column}
 .wd-wm-input{
-  flex:1 1 auto;min-height:0;width:100%;box-sizing:border-box;
+  /* v1.7.7 — 입력칸은 쓴 줄만큼만 차지한다. 칸 전체를 덮으면 엔터 한 번에도
+     종이색 막이 사진 전체에 깔려 사진이 희미해 보였다(사용자 제보). */
+  flex:0 1 auto;min-height:0;max-height:100%;width:100%;box-sizing:border-box;
   margin:0;border:0;background:transparent;resize:none;display:block;
   font-family:inherit;font-size:var(--wk-body-size);line-height:var(--wk-rule-1);
   color:#4A5450;padding:0 1.4mm;letter-spacing:-.01em;
@@ -536,8 +538,8 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
 }
 .wd-wm-input::placeholder{color:#C2B7A2}
 /* 사진이 깔린 칸은 종이색을 살짝 깔고 글자에 종이색 테두리를 둘러 사진 위에서도 읽힌다.
-   글이 없을 때(:placeholder-shown)는 깔지 않아 사진이 그대로 보인다 — 쓰기 시작하면 생긴다. */
-.wd-wm-body.wm-has-photo .wd-wm-input:not(:placeholder-shown){
+   실제 글자가 있을 때만(.wm-has-text) 깐다 — 엔터·빈 줄만으로는 깔지 않는다 (v1.7.7). */
+.wd-wm-body.wm-has-photo.wm-has-text .wd-wm-input{
   background:rgba(252,250,244,.62);
   text-shadow:0 0 2px #FCFAF4,0 0 3px #FCFAF4,0 0 1px rgba(252,250,244,.95);
 }
@@ -571,7 +573,7 @@ body.wd-paper .wd-scroll{overscroll-behavior-x:contain}
   font-size:var(--wk-body-size);line-height:var(--wk-rule-1);color:#4A5450;
   padding:0 1.4mm;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;
 }
-.yw-wm-body.wm-has-photo .yw-wm-note:not(:empty){
+.yw-wm-body.wm-has-photo.wm-has-text .yw-wm-note{
   background:rgba(252,250,244,.72);border-radius:.4mm;padding:0 1.2mm;
   -webkit-print-color-adjust:exact;print-color-adjust:exact;
 }

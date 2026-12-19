@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.7.6';
-    } catch (e) { return '1.7.6'; }
+      return v || '1.7.7';
+    } catch (e) { return '1.7.7'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -1838,8 +1838,9 @@
     const photos = hasPhoto
       ? await photoLayerHtml({ date: weekMemoKeyOf(ds), photos: wm.photos }, prefix, urlFn)
       : '';
-    const bodyCls = 'wd-wm-body' + (hasPhoto ? ' wm-has-photo' : '');
-    const pdfBodyCls = 'yw-wm-body' + (hasPhoto ? ' wm-has-photo' : '');
+    const hasText = !!(wm.note && String(wm.note).trim());
+    const bodyCls = 'wd-wm-body' + (hasPhoto ? ' wm-has-photo' : '') + (hasText ? ' wm-has-text' : '');
+    const pdfBodyCls = 'yw-wm-body' + (hasPhoto ? ' wm-has-photo' : '') + (hasText ? ' wm-has-text' : '');
     // ✍️ MEMO 칸 손글씨 (v1.5.7) — 화면·PDF 같은 canvas
     const wmDraw = drawHasInk(wm.draw) ? (drawMap.set('m:' + ds, wm.draw), drawCanvasHtml(prefix, 'm:' + ds)) : '';
     // 🔍 는 글 입력칸(z-index 2)보다 위(z-index 3)에 따로 얹는다 — 사진 위에 있어도 눌린다
@@ -1864,7 +1865,8 @@
           <button type="button" class="wd-wm-add" aria-label="이번 주 메모에 사진 추가">＋ 사진</button></div>
         <div class="wd-memo-body ${bodyCls}">
           <textarea class="wd-wm-input" rows="1" maxlength="4000" spellcheck="false"
-            placeholder="이번 주 메모…" aria-label="이번 주 메모">${esc(wm.note || '')}</textarea>
+            placeholder="이번 주 메모…" aria-label="이번 주 메모">
+${esc(wm.note || '')}</textarea>
           ${photos}
           ${zooms}
           ${wmDraw}
@@ -1960,6 +1962,18 @@
     updateHeader();
   }
 
+  /** MEMO 글 입력칸 높이를 쓴 줄만큼으로 맞춘다 (v1.7.7)
+      칸 전체를 덮던 입력칸이 종이색 막을 사진 전체에 깔아, 엔터만 쳐도
+      사진이 희미해 보였다. 이제 막은 글자 줄 뒤에만 깔린다(PDF 와 같은 모양). */
+  function fitWeekMemoInput(ta) {
+    if (!ta) return;
+    const body = ta.closest ? ta.closest('.wd-wm-body') : null;
+    if (body) body.classList.toggle('wm-has-text', !!String(ta.value || '').trim());
+    ta.style.height = 'auto';
+    const cap = body ? body.clientHeight : 0;
+    const h = ta.scrollHeight;
+    ta.style.height = (cap > 0 ? Math.min(h, cap) : h) + 'px';
+  }
   /** 주간 MEMO 칸 조작 — 칸을 눌러 글쓰기, ＋ 사진으로 사진 붙이기 (v1.4.0) */
   function bindWeekMemoCell() {
     const cell = $('#wdPage .wd-wm');
@@ -1968,7 +1982,8 @@
     const ta = $('.wd-wm-input', cell);
     const body = $('.wd-wm-body', cell);
     if (ta) {
-      ta.addEventListener('input', () => scheduleWeekMemoSave(key, ta.value));
+      fitWeekMemoInput(ta);
+      ta.addEventListener('input', () => { fitWeekMemoInput(ta); scheduleWeekMemoSave(key, ta.value); });
       ta.addEventListener('blur', () => { flushWeekMemoSave(key, ta.value).catch(() => { /* 다음 입력에서 다시 */ }); });
     }
     if (body && ta) {
@@ -2248,7 +2263,7 @@
       return;
     }
     if (state.photoMode) {
-      hint.textContent = '사진을 눌러 선택한 뒤 끌어 옮기고, 모서리를 끌거나 아래 버튼으로 크기를 바꿉니다 · 이 자리 그대로 PDF에 찍힙니다';
+      hint.textContent = '사진을 눌러 선택한 뒤 끌어 옮기고, 아래 버튼으로 크기·자르기·삭제를 합니다 · 이 자리 그대로 PDF에 찍힙니다';
       return;
     }
     if (state.penMode) {
@@ -2933,7 +2948,7 @@
     const cur = selectedPhoto();
     const bar = $('#wdPhotoBar');
     if (bar) bar.classList.toggle('hidden', !state.photoMode);
-    ['#wpbSmall', '#wpbNormal', '#wpbLarge', '#wpbMinus', '#wpbPlus', '#wpbCrop', '#wpbReset'].forEach(id => {
+    ['#wpbSmall', '#wpbNormal', '#wpbLarge', '#wpbMinus', '#wpbPlus', '#wpbCrop', '#wpbReset', '#wpbDelete'].forEach(id => {
       const b = $(id);
       if (b) b.disabled = !cur;
     });
@@ -3133,6 +3148,41 @@
     await renderWeekDiary();
     selectPhoto(cur.date, cur.pid);
     toast('사진을 기본 자리로 되돌렸습니다', 2200);
+  }
+  /** 배치 바 [🗑 삭제] — 고른 사진을 바로 지운다 (v1.7.7)
+      예전에는 크게 보기(🔍) 안 휴지통으로만 지울 수 있어, 주간 메모에 붙인
+      사진을 지울 방법이 안 보였다(사용자 제보). 되돌리기는 그대로 있다. */
+  async function deleteSelectedPhoto() {
+    const cur = selectedPhoto();
+    if (!cur) { toast('먼저 사진을 눌러 선택하세요', 2400); return; }
+    if (cur.kind === 'diaryMemo') { await deleteDiaryMemoPhoto(cur.item); return; }
+    state.photoSel = null;
+    if (cur.kind === 'weekMemo') {
+      await deleteWeekMemoPhoto(weekMemoDateOf(cur.date), cur.pid);
+      return;
+    }
+    await deleteWeekDayPhoto(cur.date, cur.pid);
+  }
+  /** 주간 날짜 칸 사진을 그 날짜 기록에서 지운다 (일간 화면을 거치지 않는다) */
+  async function deleteWeekDayPhoto(dateKey, pid) {
+    const day = await getDay(dateKey);
+    const list = day.photos || [];
+    const idx = list.findIndex(p => p.id === pid);
+    if (idx < 0) return;
+    const meta = list[idx];
+    day.photos = list.filter(p => p.id !== pid);
+    await putDay(day);
+    if (state.weekDays) state.weekDays[dateKey] = day;
+    if (state.dayData && state.dayData.date === dateKey) state.dayData = day;
+    closeLightbox();
+    await removePhotoNow(pid, async () => {
+      const d2 = await getDay(dateKey);
+      d2.photos = d2.photos || [];
+      d2.photos.splice(Math.min(idx, d2.photos.length), 0, meta);
+      await putDay(d2);
+      if (state.weekDays) state.weekDays[dateKey] = d2;
+      await renderWeekDiary();
+    }, () => renderWeekDiary());
   }
   /** ○월 메모 장은 종이 한 장이 화면에 통째로 들어오게 폭을 맞춘다 —
       v1.5.2 부터 주간 장과 같은 transform: scale 로 확대한다(zoom 은 Safari 에서
@@ -9406,6 +9456,7 @@
     $('#wpbMinus').addEventListener('click', () => scaleSelectedPhoto('minus'));
     $('#wpbPlus').addEventListener('click', () => scaleSelectedPhoto('plus'));
     $('#wpbReset').addEventListener('click', () => resetSelectedPhoto());
+    $('#wpbDelete').addEventListener('click', () => deleteSelectedPhoto());
     $('#wpbFront').addEventListener('click', bringSelectedPhotoFront);
     $('#wpbDone').addEventListener('click', () => setPhotoMode(false));
     // 사진 자르기 — 종이 다이어리·월별 메모·전체화면 어디서든
@@ -9507,7 +9558,8 @@
         const day = state.weekDays ? state.weekDays[ph.dataset.date] : null;
         const list = (day && day.photos) || [];
         if (!list.length) return;
-        openLightbox(list, Math.max(0, list.findIndex(x => x.id === ph.dataset.pid)), 'day');
+        openLightbox(list, Math.max(0, list.findIndex(x => x.id === ph.dataset.pid)), 'day',
+          { date: ph.dataset.date });
       }, true);
     }
     bindWeekPinch();
@@ -9971,6 +10023,13 @@
       if (cat === 'week') {
         const ctx = state.lightbox.ctx || {};
         await deleteWeekMemoPhoto(ctx.date || ymd(weekFirstDay(state.weekStart)), p.id);
+        return;
+      }
+      const ctx2 = state.lightbox.ctx || {};
+      // 주간 칸에서 연 사진은 그 날짜 기록에서 지운다 — 일간 기록(state.dayData)이
+      // 다른 날이면 엉뚱한 날을 건드리거나 못 지웠다 (v1.7.7)
+      if (ctx2.date && (!state.dayData || state.dayData.date !== ctx2.date)) {
+        await deleteWeekDayPhoto(ctx2.date, p.id);
         return;
       }
       await deleteDayPhoto(p.id);
