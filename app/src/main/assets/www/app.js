@@ -12,8 +12,8 @@
     try {
       const b = window.NurungjiBridge;
       const v = (b && typeof b.appVersion === 'function') ? String(b.appVersion() || '') : '';
-      return v || '1.7.3';
-    } catch (e) { return '1.7.3'; }
+      return v || '1.7.4';
+    } catch (e) { return '1.7.4'; }
   })();
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const WEATHERS = [
@@ -170,13 +170,15 @@
   const firstOfMonth = d => new Date(d.getFullYear(), d.getMonth(), 1);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const todayStr = () => ymd(new Date());
+  /** 주차 — 다이어리 종이·월 색인(1~12)과 같은 규칙으로 센다: 일~토 주, 그 주 목요일이 속한 달의 N번째 주.
+      monday 는 state.weekStart(월요일) 그대로 받는다 — 목요일은 월요일 + 3일. */
+  function weekLabelParts(monday) {
+    const thu = addDays(monday, 3);
+    return { year: thu.getFullYear(), month: thu.getMonth() + 1, nth: Math.ceil(thu.getDate() / 7) };
+  }
   function weekTitleOf(monday) {
-    const y = monday.getFullYear(), m = monday.getMonth();
-    const firstDom = new Date(y, m, 1);
-    const offset = (8 - firstDom.getDay()) % 7;      // 이 달의 첫 월요일까지의 일수
-    const firstMon = new Date(y, m, 1 + offset);
-    const nth = Math.floor((monday - firstMon) / 604800000) + 1;
-    return `${y}년 ${m + 1}월 ${nth}주차`;
+    const p = weekLabelParts(monday);
+    return `${p.year}년 ${p.month}월 ${p.nth}주차`;
   }
   function rangeLabel(monday) {
     const sun = addDays(monday, 6);
@@ -1552,12 +1554,35 @@
   }
 
   /* ---------------- 화면 전환 ---------------- */
+  /** 주간 화면 가운데 머리줄 — 월간의 ‘◀ 12월 2026년 ▶ · [이번 달]’ 과 같은 자리·같은 모양 (v1.7.4)
+      ◀ ▶ 는 상단 공통 ‹ › 와 같은 함수(navPrev/navNext)를 써서 다이어리·목록·○월 메모 장 어디서나 똑같이 움직인다. */
+  function paintWeekNav() {
+    const bar = $('#wkNavBar');
+    if (!bar) return;
+    const on = state.view === 'week';
+    bar.classList.toggle('hidden', !on);
+    if (!on) return;
+    const num = $('#wkMonthNum'), lbl = $('#wkWeekLbl'), todayBtn = $('#wkTodayBtn');
+    let isCurrent = false;
+    if (state.weekMode === 'diary' && state.diaryPage === 'memo') {
+      const ym = memoYearMonth(state.diaryMonth || memoMonthKey(new Date()));
+      if (num) num.textContent = String(ym.month);
+      if (lbl) lbl.textContent = '메모';
+    } else {
+      const p = weekLabelParts(state.weekStart);
+      if (num) num.textContent = String(p.month);
+      if (lbl) lbl.textContent = `${p.nth}주차`;
+      isCurrent = ymd(state.weekStart) === ymd(weekStartOfDate(new Date()));
+    }
+    if (todayBtn) todayBtn.classList.toggle('hidden', isCurrent);      // 이번 주를 보고 있으면 숨김
+  }
   function updateHeader() {
     const t = $('#viewTitle'), r = $('#viewRange');
     // v1.4.1 — 화면과 탭을 하나로: ○월 메모 장이면 상단도 ‘월별 메모’가 켜진다
     const tabView = (state.view === 'week' && state.weekMode === 'diary' && state.diaryPage === 'memo')
       ? 'memo' : state.view;
     $$('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === tabView));
+    paintWeekNav();
     if (state.view === 'week' && state.weekMode === 'diary' && state.diaryPage === 'memo') {
       const ym = memoYearMonth(state.diaryMonth || memoMonthKey(new Date()));
       t.textContent = `${ym.year}년 ${ym.month}월 메모`;
@@ -2046,14 +2071,7 @@
       const d = new Date(ym.year, ym.month, 1);
       return goDiaryMonthWeeks(d.getFullYear(), d.getMonth() + 1);
     }
-    const wk = diaryWeekInfo();
-    const month = weekMonthOf(wk.start);
-    const weeks = weeksOfMonth(wk.year, month);
-    const idx = weeks.findIndex(w => ymd(w.start) === ymd(wk.start));
-    if (idx >= 0 && idx === weeks.length - 1) {
-      const d = new Date(wk.year, month, 1);         // month 는 1~12 → 다음 달의 1일
-      return goDiaryMonthWeeks(d.getFullYear(), d.getMonth() + 1);
-    }
+    // v1.7.4 — 주간 장은 늘 정확히 7일씩 넘긴다 (weeksOfYear 목록을 거치면 1월 1일이 목요일인 해에 연말 주가 건너뛰어진다)
     state.weekStart = addDays(state.weekStart, 7);
     await renderWeekDiary();
   }
@@ -2066,18 +2084,7 @@
       await renderWeekDiary();
       return;
     }
-    const wk = diaryWeekInfo();
-    const month = weekMonthOf(wk.start);
-    const weeks = weeksOfMonth(wk.year, month);
-    const idx = weeks.findIndex(w => ymd(w.start) === ymd(wk.start));
-    if (idx === 0) {
-      const prev = new Date(wk.year, month - 2, 1);
-      const prevWeeks = weeksOfMonth(prev.getFullYear(), prev.getMonth() + 1);
-      if (prevWeeks.length) {
-        state.weekStart = addDays(prevWeeks[prevWeeks.length - 1].start, 1);
-        return renderWeekDiary();
-      }
-    }
+    // v1.7.4 — diaryGoNext 와 같은 이유로 목록을 거치지 않고 7일씩 되돌아간다
     state.weekStart = addDays(state.weekStart, -7);
     await renderWeekDiary();
   }
@@ -9293,6 +9300,13 @@
     if (moPrev) moPrev.addEventListener('click', () => monthStep(-1));
     const moNext = $('#moNextBtn');
     if (moNext) moNext.addEventListener('click', () => monthStep(1));
+    // 주간 화면 — 가운데 ◀ ▶ 로 이전/다음 주, [이번 주] 로 돌아오기 (v1.7.4) · 상단 공통 ‹ › 와 같은 동작
+    const wkPrev = $('#wkPrevBtn');
+    if (wkPrev) wkPrev.addEventListener('click', () => navPrev());
+    const wkNext = $('#wkNextBtn');
+    if (wkNext) wkNext.addEventListener('click', () => navNext());
+    const wkToday = $('#wkTodayBtn');
+    if (wkToday) wkToday.addEventListener('click', () => goToday());
     // v1.5.5 — 설정 [업데이트 확인]
     const updBtn = $('#updateCheckBtn');
     if (updBtn) updBtn.addEventListener('click', () => { checkForUpdate({ silent: false }); });
